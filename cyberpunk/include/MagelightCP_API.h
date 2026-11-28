@@ -2,7 +2,7 @@
 // MagelightCP's C++ API for other RED4ext plugins. Get it once the game has loaded the plugins:
 //   auto get = reinterpret_cast<MagelightCP::GetApiFn>(GetProcAddress(GetModuleHandleW(L"MagelightCP.dll"),
 //                                                                      "MagelightCP_GetApi"));
-//   const MagelightCP::Api1* api = get ? get(1) : nullptr;
+//   auto api = get ? static_cast<const MagelightCP::Api1*>(get(1)) : nullptr;
 // A view is named by its mod id (the folder under r6/magelight) and its name in the manifest. Every call returns at
 // once: it queues work for the page thread or reads what that thread published. Listeners run on the game thread,
 // never while a game is loading.
@@ -27,5 +27,15 @@ struct Api1 {
     void (*AddListener)(const char* mod, ListenerFn fn, void* user);
 };
 
-using GetApiFn = const Api1* (*)(std::uint32_t version);
+// What came after Api1, asked for on its own: get(2) is nullptr on a MagelightCP that does not have it.
+struct Api2 {
+    std::uint32_t version;   // 2
+    // Views with "curve": true drawn bent like the game's HUD (on), or flat. Every mod's views; settings.json's
+    // "curve" sets it at start.
+    void (*SetCurve)(bool on);
+    bool (*CurveOn)();
+};
+
+// get(1) is an Api1, get(2) an Api2.
+using GetApiFn = const void* (*)(std::uint32_t version);
 }

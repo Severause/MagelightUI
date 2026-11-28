@@ -3,6 +3,7 @@
 //   view_test.exe <stage root> <out.bmp>     (stage root holds red4ext\plugins\MagelightCP and r6\magelight)
 #include "../src/Api.h"
 #include "../src/Bridge.h"
+#include "../src/Curve.h"
 #include "../src/Input.h"
 #include "../src/Log.h"
 #include "../src/Manifest.h"
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <map>
 #include <string>
@@ -118,7 +120,7 @@ std::filesystem::path MakeModsRoot(const std::filesystem::path& stageMods) {
     };
     write(root / L"MlcpTest" / L"manifest.json",
           R"({"modId":"MlcpTest","views":{"other":{"path":"views/other/index.html","layer":"panel",)"
-          R"("x":600,"y":40,"w":200,"h":100,"hotkey":"F9"}}})");
+          R"("x":600,"y":40,"w":200,"h":100,"hotkey":"F9","curve":true}}})");
     write(root / L"MlcpTest" / L"views" / L"other" / L"index.html",
           "<!doctype html><body>other<script>console.log('ml-secret-log');"
           "setTimeout(function(){throw new Error('ml-test-throw');},0);</script></body>");
@@ -208,6 +210,39 @@ int wmain(int argc, wchar_t** argv) {
     Check(hud->visible && !panel->visible, "hud starts shown, panel hidden");
     Check(hud->x == 1920 - 24 - 260 && hud->y == 24, "hud anchored top-right at 24,24");
     Check(hud->layer < panel->layer && rows.front().id == hudId, "hud draws below panel");
+    const views::Row* bent = Named(rows, "other");
+    Check(bent && bent->curve && !hud->curve, "\"curve\": true reaches the layout, and only that view's");
+
+    // The bend: the centre and the middle lines stay put, a corner moves out, and Unbend undoes it.
+    const auto mid = curve::Bend(960, 300, 1920, 1080), corner = curve::Bend(0, 0, 1920, 1080);
+    Check(mid.x == 960 && curve::Bend(200, 540, 1920, 1080).y == 540, "the middle row and column are not bent");
+    Check(std::abs(corner.y - -540 * curve::kY) < 0.01 && std::abs(corner.x - -960 * curve::kX) < 0.01,
+          "a corner moves out by kY of the half height and kX of the half width");
+    double worst = 0;
+    for (int y = 0; y <= 2160; y += 135)
+        for (int x = 0; x <= 3840; x += 240) {
+            const auto b = curve::Bend(x, y, 3840, 2160), u = curve::Unbend(b.x, b.y, 3840, 2160);
+            worst = std::max({worst, std::abs(u.x - x), std::abs(u.y - y)});
+        }
+    Check(worst < 0.01, "Unbend undoes Bend to a hundredth of a pixel at 4K");
+
+    // The player's switch: settings.json at start, then the C++ export.
+    Check(curve::On() && api::Exported2()->CurveOn(), "the curve starts on");
+    const auto settings = std::filesystem::temp_directory_path() / L"mlcp_view_test_settings.json";
+    auto writeSettings = [&](const char* text) {
+        FILE* f = _wfopen(settings.c_str(), L"wb");
+        std::fputs(text, f);
+        std::fclose(f);
+    };
+    writeSettings("{ \"curve\": false }");
+    api::ReadSettings(settings);
+    Check(!curve::On(), "settings.json's \"curve\": false turns it off");
+    api::Exported2()->SetCurve(true);
+    Check(curve::On() && api::Exported2()->CurveOn(), "SetCurve(true) turns it back on");
+    writeSettings("{ not json");
+    api::ReadSettings(settings);
+    Check(curve::On(), "a broken settings.json changes nothing");
+    std::filesystem::remove(settings);
 
     Check(!input::OnMouse(5, 5, 0, 0), "the mouse is the game's while no view holds UI mode");
     Press(VK_F11);

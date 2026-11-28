@@ -41,7 +41,7 @@ void Read(const json& o, const char* key, T& out, const std::string& where) {
 }
 
 const std::set<std::string> kViewKeys = {"path", "layer", "anchor", "x", "y", "w", "h", "fullscreen", "clickThrough",
-                                         "startVisible", "hotkey"};
+                                         "startVisible", "hotkey", "curve"};
 // Magelight keys this host does not do yet: named once, never an error.
 const std::set<std::string> kLaterKeys = {"vr", "vrHotkey", "hotkeyPause", "prepaint", "mainMenu", "loadOnShow",
                                           "cursor", "hiddenTimers", "hibernateMs", "gamepad", "polledKeys",
@@ -80,6 +80,7 @@ bool ParseView(const std::string& mod, const std::string& name, const json& v, V
     Read(v, "h", out.h, where);
     Read(v, "fullscreen", out.fullscreen, where);
     Read(v, "clickThrough", out.clickThrough, where);
+    Read(v, "curve", out.curve, where);
     Read(v, "startVisible", out.startVisible, where);
     if (!out.fullscreen && (out.w <= 0 || out.h <= 0 || out.w > 7680 || out.h > 4320)) {
         Log("manifest %s: 'w' and 'h' are required (1..7680 x 1..4320) unless 'fullscreen', view skipped", where.c_str());

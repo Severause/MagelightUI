@@ -1,5 +1,6 @@
 #include "Compositor.h"
 
+#include "Curve.h"
 #include "Input.h"
 #include "Log.h"
 
@@ -19,19 +20,26 @@ namespace {
 using Microsoft::WRL::ComPtr;
 
 constexpr const char* kShader = R"(
-cbuffer Rect : register(b0) { float4 rect; };
+cbuffer Rect : register(b0) { float4 rect; float2 bend; float curved; };
 Texture2D page : register(t0);
 SamplerState pointClamp : register(s0);
+SamplerState linearClamp : register(s1);
 struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+static const uint kCells = 24;   // a grid, so the bend (Curve.h) can bow the page's edges
+static const uint2 kCorner[6] = {uint2(0, 0), uint2(1, 0), uint2(0, 1), uint2(0, 1), uint2(1, 0), uint2(1, 1)};
 V vs(uint id : SV_VertexID) {
-    float2 uv = float2(id & 1, id >> 1);
+    const uint cell = id / 6;
+    float2 uv = float2(cell % kCells + kCorner[id % 6].x, cell / kCells + kCorner[id % 6].y) / kCells;
+    float2 p = float2(lerp(rect.x, rect.z, uv.x), lerp(rect.y, rect.w, uv.y));
+    p *= float2(1 + bend.x * p.y * p.y, 1 + bend.y * p.x * p.x);
     V o;
-    o.pos = float4(lerp(rect.x, rect.z, uv.x), lerp(rect.y, rect.w, uv.y), 0, 1);
+    o.pos = float4(p, 0, 1);
     o.uv = uv;
     return o;
 }
-float4 ps(V i) : SV_Target { return page.Sample(pointClamp, i.uv); }
+float4 ps(V i) : SV_Target { return curved > 0 ? page.Sample(linearClamp, i.uv) : page.Sample(pointClamp, i.uv); }
 )";
+constexpr UINT kGridVertices = 24 * 24 * 6;
 
 constexpr UINT kSlots = 3;
 constexpr UINT kMaxTextures = 64;     // SRV heap size; the cursor takes the last
@@ -130,17 +138,20 @@ bool Init(ID3D12CommandQueue* queue) {
     D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
     D3D12_ROOT_PARAMETER params[2]{};
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    params[0].Constants = {0, 0, 4};
-    params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+    params[0].Constants = {0, 0, 7};
+    params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     params[1].DescriptorTable = {1, &range};
     params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-    D3D12_STATIC_SAMPLER_DESC sampler{};
-    sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
-    sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-    sampler.MaxLOD = D3D12_FLOAT32_MAX;
-    sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
-    D3D12_ROOT_SIGNATURE_DESC rs{2, params, 1, &sampler, D3D12_ROOT_SIGNATURE_FLAG_NONE};
+    D3D12_STATIC_SAMPLER_DESC samplers[2]{};
+    for (UINT i = 0; i < 2; ++i) {   // s0 point: a flat page is 1:1; s1 linear: a bent one is resampled
+        samplers[i].Filter = i ? D3D12_FILTER_MIN_MAG_MIP_LINEAR : D3D12_FILTER_MIN_MAG_MIP_POINT;
+        samplers[i].AddressU = samplers[i].AddressV = samplers[i].AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        samplers[i].MaxLOD = D3D12_FLOAT32_MAX;
+        samplers[i].ShaderRegister = i;
+        samplers[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    }
+    D3D12_ROOT_SIGNATURE_DESC rs{2, params, 2, samplers, D3D12_ROOT_SIGNATURE_FLAG_NONE};
     ComPtr<ID3DBlob> blob, errors;
     hr = D3D12SerializeRootSignature(&rs, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors);
     if (FAILED(hr)) return Fail("D3D12SerializeRootSignature", hr), false;
@@ -330,13 +341,18 @@ bool RecordUploads(Slot& s, const std::vector<Upload>& ups) {
     return true;
 }
 
-void DrawQuad(Texture& t, int x, int y, float W, float H) {
+void DrawQuad(Texture& t, int x, int y, float W, float H, bool curved = false) {
     SetState(t, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    const float rect[4] = {2.f * x / W - 1.f, 1.f - 2.f * y / H, 2.f * (x + float(t.w)) / W - 1.f,
-                           1.f - 2.f * (y + float(t.h)) / H};
-    g.list->SetGraphicsRoot32BitConstants(0, 4, rect, 0);
+    const float c[7] = {2.f * x / W - 1.f,
+                        1.f - 2.f * y / H,
+                        2.f * (x + float(t.w)) / W - 1.f,
+                        1.f - 2.f * (y + float(t.h)) / H,
+                        curved ? curve::kX : 0.f,
+                        curved ? curve::kY : 0.f,
+                        curved ? 1.f : 0.f};
+    g.list->SetGraphicsRoot32BitConstants(0, 7, c, 0);
     g.list->SetGraphicsRootDescriptorTable(1, GpuSrv(t.srv));
-    g.list->DrawInstanced(4, 1, 0, 0);
+    g.list->DrawInstanced(kGridVertices, 1, 0, 0);
 }
 
 bool RecordSnapshot(ID3D12Resource* back, const D3D12_RESOURCE_DESC& bd, UINT w, UINT h);
@@ -392,14 +408,16 @@ void RecordDraws(IDXGISwapChain3* swapChain, const std::vector<views::Row>& rows
     g.list->SetPipelineState(pso);
     g.list->SetGraphicsRootSignature(g.rootSig.Get());
     g.list->SetDescriptorHeaps(1, heaps);
-    g.list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    g.list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
     UINT coverW = 0, coverH = 0;
     for (const auto& r : rows) {
         auto it = g.textures.find(r.id);
         if (!r.visible || it == g.textures.end() || !it->second.hasContent) continue;
-        DrawQuad(it->second, r.x, r.y, W, H);
-        Cover(coverW, coverH, r.x, r.y, it->second.w, it->second.h, bd);
+        const bool bent = r.curve && curve::On();
+        DrawQuad(it->second, r.x, r.y, W, H, bent);
+        const UINT bow = bent ?UINT(H * curve::kY / 2) : 0;   // how far a bent corner can move
+        Cover(coverW, coverH, r.x, r.y, it->second.w + bow, it->second.h + bow, bd);
     }
     if (cursorTex) {
         const int cx = cursor.x - int(g.cursorArt.hotX), cy = cursor.y - int(g.cursorArt.hotY);

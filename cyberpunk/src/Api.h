@@ -3,6 +3,7 @@
 
 #include "Views.h"
 
+#include <filesystem>
 #include <string>
 
 // What a script or a plugin can do, once, for the RTTI natives (Natives.cpp) and the C++ export alike. No engine here,
@@ -18,6 +19,10 @@ bool OpenUIMode(const std::string& mod, const std::string& view);
 void CloseUIMode();
 std::string UIModeView();   // "mod/view", "" = none
 bool Reload(const std::string& mod, const std::string& view);
+void SetCurve(bool on);   // every "curve": true view bent (on) or flat; Curve.h
+
+// The player's settings beside the DLL, {"curve": false}; a missing file is the defaults. Never throws.
+void ReadSettings(const std::filesystem::path& file);
 
 // Messages out, on the game thread.
 using RedsFire = bool (*)(const views::Message& m);   // false = could not dispatch (no Codeware, no reds)
@@ -33,4 +38,5 @@ void Pump(bool gameReady);
 std::string NextForCet();
 
 const MagelightCP::Api1* Exported();
+const MagelightCP::Api2* Exported2();
 }

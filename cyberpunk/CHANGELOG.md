@@ -9,6 +9,9 @@ The first version: Magelight manifest mods on Cyberpunk 2077 2.5 (`../docs/CYBER
 
 - Pages drawn over the game in the Present hook, on D3D12, from Ultralight's CPU renderer on a thread of its own.
 - Manifest views: `path`, `layer`, `anchor`, `x`/`y`/`w`/`h`, `fullscreen`, `clickThrough`, `startVisible`, `hotkey`.
+- `"curve": true` draws a view bent like the game's HUD, measured from the game's own HUD layer. A curved view
+  that takes the mouse is hit-tested where it is drawn. Off for every view with `{"curve": false}` in the plugin
+  folder's `settings.json`, or live with `Magelight_SetCurve` / `MagelightCP_GetApi(2)`'s `SetCurve`.
 - UI mode: a panel's hotkey opens and closes it, Escape closes it; the mouse, keys and typed text go to the page and
   the game never sees them; a key or button held before UI mode is released to the game.
 - Keys reach the page with their modifiers (Ctrl+A, Shift+arrows), built with `Input::MakeKeyEvent`.

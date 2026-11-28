@@ -162,6 +162,7 @@ void Create(manifest::ViewSpec spec, int id, int sw, int sh) {
     v.row.name = v.spec.name;
     v.row.layer = v.spec.layer;
     v.row.clickThrough = v.spec.clickThrough;
+    v.row.curve = v.spec.curve;
     v.row.hotkey = v.spec.hotkey;
     v.row.visible = v.spec.startVisible;
     Place(v, sw, sh);

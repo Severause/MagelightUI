@@ -26,6 +26,7 @@ struct Row {
     int layer = 1;
     bool visible = false;
     bool clickThrough = false;   // never takes the pointer or UI mode
+    bool curve = false;          // drawn bent like the game's HUD; the pointer is unbent to reach it
     std::uint32_t hotkey = 0;    // DirectInput scancode
 };
 

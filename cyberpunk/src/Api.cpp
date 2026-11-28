@@ -1,11 +1,15 @@
 #include "Api.h"
 
 #include "Bridge.h"
+#include "Curve.h"
 #include "Input.h"
 #include "Log.h"
 
+#include <nlohmann/json.hpp>
+
 #include <atomic>
 #include <deque>
+#include <fstream>
 #include <mutex>
 #include <vector>
 
@@ -135,6 +139,26 @@ bool Reload(const std::string& mod, const std::string& view) {
     return id != 0;
 }
 
+void SetCurve(bool on) {
+    if (curve::On() != on) Log("curve: %s", on ? "on" : "off");
+    curve::SetOn(on);
+}
+
+void ReadSettings(const std::filesystem::path& file) {
+    std::error_code ec;
+    if (!std::filesystem::exists(file, ec)) return;
+    try {
+        std::ifstream in(file);
+        const auto j = nlohmann::json::parse(in, nullptr, true, true);
+        if (const auto it = j.find("curve"); it != j.end()) {
+            if (it->is_boolean()) SetCurve(it->get<bool>());
+            else Log("settings: 'curve' is not true or false, left on");
+        }
+    } catch (const std::exception& e) {
+        Log("settings: %ls is not valid JSON (%s), defaults used", file.c_str(), e.what());
+    }
+}
+
 void SetRedsFire(RedsFire fire) { g_fire = fire; }
 
 void AddListener(const std::string& mod, MagelightCP::ListenerFn fn, void* user) {
@@ -173,6 +197,15 @@ const MagelightCP::Api1* Exported() {
         [] { CloseUIMode(); },
         [](const char* m, const char* v) { return Reload(S(m), S(v)); },
         [](const char* m, MagelightCP::ListenerFn fn, void* user) { AddListener(S(m), fn, user); },
+    };
+    return &api;
+}
+
+const MagelightCP::Api2* Exported2() {
+    static const MagelightCP::Api2 api{
+        2,
+        [](bool on) { SetCurve(on); },
+        [] { return curve::On(); },
     };
     return &api;
 }

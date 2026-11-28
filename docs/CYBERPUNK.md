@@ -113,9 +113,23 @@ Ultralight class may be built at static initialisation. They ship under Mageligh
 ### 4.1 The manifest
 
 A mod is `<game>/r6/magelight/<ModId>/manifest.json` (`docs/MANIFEST.md`). Supported per view: `path`, `layer`,
-`anchor`, `x`/`y`/`w`/`h`, `fullscreen`, `clickThrough`, `startVisible`, `hotkey`. Positions are 1080p pixels,
-scaled by screen height / 1080. Other keys are logged as unsupported and ignored. Each mod's pages share one storage
-session named after the mod. A page loads only `file://` (inside the mods folder and the plugin's `resources/`),
+`anchor`, `x`/`y`/`w`/`h`, `fullscreen`, `clickThrough`, `startVisible`, `hotkey`, and one key of this host's own,
+`curve`. Positions are 1080p pixels, scaled by screen height / 1080. Other keys are logged as unsupported and ignored.
+
+`"curve": true` draws the view bent like the game's own HUD. The game bends its whole HUD layer: with u, v from -1 to 1
+across the screen, a flat point lands at u(1 + 0.0091 v²), v(1 + 0.0895 u²). The values were measured from a straight
+grid drawn on the HUD layer (2.5, 16:9, 4K): the two numbers fit every line within about 1 px, and a curved page's grid
+drawn over the game's lands within 4 px. The page is drawn as a 24×24 grid bent in the vertex shader and sampled
+smoothly. A curved view that takes the mouse is hit-tested with the pointer unbent (`src/Curve.h`). The game's
+own widgets carry no tilt: the bend is the renderer's, so nothing in the scripts or the widget files names it.
+
+The player can turn every view's curve off: `{"curve": false}` in `red4ext/plugins/MagelightCP/settings.json`, read at
+start (a missing or broken file leaves it on). A mod can switch it live: `Magelight_SetCurve(on)` /
+`Magelight_CurveOn()` in redscript, `SetCurve` / `CurveOn` in the C++ export's `MagelightCP_GetApi(2)`. That is a
+second struct, `Api2`, rather than new fields on `Api1`, so a plugin asking a MagelightCP without it gets null instead
+of reading past the end of the older table.
+
+Each mod's pages share one storage session named after the mod. A page loads only `file://` (inside the mods folder and the plugin's `resources/`),
 `data:` and `blob:` URLs. A folder is read by its UTF-8 name, and nothing in the scan may throw: it runs in the
 Present hook, where an exception turns every page off.
 
@@ -283,8 +297,8 @@ Open before release: does Ultralight's Free licence cover a Cyberpunk mod the wa
 
 ## 8. How it was checked
 
-- **Offline**, `cyberpunk/tools/view_test.cpp`, 66 checks: the real manifest loader, page thread, page API, input
-  routing and script API, driven by raw key and mouse calls, against the renamed DLLs. Among them: delivery held
+- **Offline**, `cyberpunk/tools/view_test.cpp`, 73 checks: the real manifest loader, page thread, page API, input
+  routing and script API, the HUD bend and its inverse, driven by raw key and mouse calls, against the renamed DLLs. Among them: delivery held
   through a load, then every listener kind; every native including its refusals; an up going where its down went; a
   quick double press of a HUD key; a slow mouse at 720p; Ctrl+A and Shift+Left in a field; a right click on selected text; another
   panel's hotkey while one is open; a page's thrown error in the log and its `console.log` not (each of these four
@@ -294,7 +308,7 @@ Open before release: does Ultralight's Free licence cover a Cyberpunk mod the wa
 - **Redscript** compiles offline with redscript's `scc.exe` over the game's base scripts and Codeware's, and in the
   game's own compile.
 - **In game, 2026-11-27** (2.5, 3840x2160, backbuffer format 28):
-  - the hooks attach, the 10 natives register, the tick runs;
+  - the hooks attach, the 10 natives register (12 with the curve's two, seen 2026-11-28), the tick runs;
   - our work in the Present hook is 0.08-0.13 ms a frame; the page thread 0.1-0.17 ms a tick with a still page,
     0.4-5.4 ms with the demo's animated panel (off the game's frame);
   - the demo's redscript heard the panel's `__ready` and each click, and its answers showed on the panel;

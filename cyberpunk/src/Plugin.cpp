@@ -178,6 +178,7 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle, RED4e
 
     std::error_code ec;
     if (fs::exists(g_root / "snapshot.on", ec)) mlcp::gfx::EnableSnapshots(g_root / "snapshot.bmp");
+    mlcp::api::ReadSettings(g_root / "settings.json");
     return true;
 }
 
@@ -194,6 +195,8 @@ RED4EXT_C_EXPORT uint32_t RED4EXT_CALL Supports() {
 }
 
 // include/MagelightCP_API.h. nullptr for a version this build does not have.
-extern "C" __declspec(dllexport) const MagelightCP::Api1* MagelightCP_GetApi(std::uint32_t version) {
-    return version == 1 ? mlcp::api::Exported() : nullptr;
+extern "C" __declspec(dllexport) const void* MagelightCP_GetApi(std::uint32_t version) {
+    return version == 1 ? static_cast<const void*>(mlcp::api::Exported())
+         : version == 2 ? static_cast<const void*>(mlcp::api::Exported2())
+                        : nullptr;
 }

@@ -1,6 +1,7 @@
 #include "Natives.h"
 
 #include "Api.h"
+#include "Curve.h"
 #include "Input.h"
 #include "Log.h"
 #include "Session.h"
@@ -77,6 +78,17 @@ void ReloadFn(IScriptable*, CStackFrame* f, bool* out, int64_t) {
     if (out) *out = ok;
 }
 
+void SetCurveFn(IScriptable*, CStackFrame* f, void*, int64_t) {
+    bool on = true;
+    Read(f, &on);
+    api::SetCurve(on);
+}
+
+void CurveOnFn(IScriptable*, CStackFrame* f, bool* out, int64_t) {
+    f->code++;
+    if (out) *out = curve::On();
+}
+
 void NextMessageFn(IScriptable*, CStackFrame* f, CString* out, int64_t) {
     f->code++;
     const std::string next = api::NextForCet();
@@ -110,7 +122,9 @@ void PostRegisterTypes() {
     Register(rtti, "Magelight_UIModeView", &UIModeViewFn, {}, "String");
     Register(rtti, "Magelight_Reload", &ReloadFn, {mod, view}, "Bool");
     Register(rtti, "Magelight_NextMessage", &NextMessageFn, {}, "String");
-    Log("natives: 10 Magelight_* globals registered");
+    Register(rtti, "Magelight_SetCurve", &SetCurveFn, {{"Bool", "on"}}, nullptr);
+    Register(rtti, "Magelight_CurveOn", &CurveOnFn, {}, "Bool");
+    Log("natives: 12 Magelight_* globals registered");
 }
 
 void RegisterTypes() {}

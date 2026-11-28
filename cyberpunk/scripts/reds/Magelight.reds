@@ -11,5 +11,8 @@ public native func Magelight_OpenUIMode(mod: String, view: String) -> Bool;     
 public native func Magelight_CloseUIMode() -> Void;
 public native func Magelight_UIModeView() -> String;                               // "mod/view", "" = none
 public native func Magelight_Reload(mod: String, view: String) -> Bool;
+// Every view with "curve": true drawn bent like the game's HUD (true) or flat; settings.json's "curve" at start.
+public native func Magelight_SetCurve(on: Bool) -> Void;
+public native func Magelight_CurveOn() -> Bool;
 // The CET door's queue (scripts/cet/magelight); redscript listens through MagelightEvents.reds instead.
 public native func Magelight_NextMessage() -> String;

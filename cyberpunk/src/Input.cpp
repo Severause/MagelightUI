@@ -1,6 +1,7 @@
 #include "Input.h"
 
 #include "Bridge.h"
+#include "Curve.h"
 #include "Log.h"
 #include "Views.h"
 
@@ -171,11 +172,18 @@ void Toggle(const views::Row& r) {
     else Open(r);
 }
 
+// The screen point (x, y) in r's flat backbuffer pixels: a bent view is drawn displaced, so the pointer is unbent.
+curve::Point FlatAt(const views::Row& r, int x, int y) {
+    return r.curve && curve::On() ? curve::Unbend(x, y, g_sw, g_sh) : curve::Point{double(x), double(y)};
+}
+
 // The topmost shown view under the cursor that takes the pointer; the layout is in drawing order.
 const views::Row* Under(const std::vector<views::Row>& rows, int x, int y) {
-    for (auto it = rows.rbegin(); it != rows.rend(); ++it)
-        if (it->visible && !it->clickThrough && x >= it->x && y >= it->y && x < it->x + it->w && y < it->y + it->h)
-            return &*it;
+    for (auto it = rows.rbegin(); it != rows.rend(); ++it) {
+        if (!it->visible || it->clickThrough) continue;
+        const auto p = FlatAt(*it, x, y);
+        if (p.x >= it->x && p.y >= it->y && p.x < it->x + it->w && p.y < it->y + it->h) return &*it;
+    }
     return nullptr;
 }
 
@@ -188,8 +196,9 @@ const views::Row* ById(const std::vector<views::Row>& rows, int id) {
 Event At(Event::Kind kind, const views::Row& r) {
     Event e{kind};
     e.view = r.id;
-    e.x = int((g_cx - r.x) / r.scale);
-    e.y = int((g_cy - r.y) / r.scale);
+    const auto p = FlatAt(r, g_cx, g_cy);
+    e.x = int((p.x - r.x) / r.scale);
+    e.y = int((p.y - r.y) / r.scale);
     return e;
 }
 
