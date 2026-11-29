@@ -48,6 +48,10 @@ the example against them). Scaffold a throwaway mod against your clone with
   in `Documents\My Games\Skyrim Special Edition\SKSE\` (`Skyrim VR` on VR,
   `Skyrim Special Edition GOG` on GOG). There is no automated test suite yet — say in the
   PR what you ran.
+- **The headers shared with the Cyberpunk host:** `src/InputCore.h`, `src/JsBridgeCore.h`,
+  `src/PathTextCore.h`, `src/HotkeyNames.h` and `src/MagelightCursorArt.h` are compiled into
+  `cyberpunk/` too. After changing one, run `.\build.ps1 -Cyberpunk`: it builds `cyberpunk/` and runs
+  its offline test (`mlcp_view_test`) after the Skyrim build. Say in the PR that it passed.
 
 ## The rules that get PRs rejected
 

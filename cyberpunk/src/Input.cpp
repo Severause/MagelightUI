@@ -46,7 +46,7 @@ std::bitset<256> g_legacyTaken;   // WM_KEYDOWN by virtual key
 unsigned short g_gameButtons = 0;   // RI_MOUSE_*_DOWN bits whose down went to the game
 std::int64_t g_fx = 0, g_fy = 0;    // the part of a move below one pixel, in 1080ths, kept for the next
 HWND g_hwnd = nullptr;
-bool g_shift = false, g_ctrl = false, g_alt = false, g_sawChar = false;
+bool g_sawChar = false;
 char32_t g_high = 0, g_lastTyped = 0;
 wchar_t g_deadKey = 0;   // a dead key's spacing form, waiting for the letter it marks
 
@@ -66,7 +66,11 @@ void Push(const Event& e) {
     told = true;
 }
 
-unsigned Mods() { return (g_alt ? kModAlt : 0) | (g_ctrl ? kModCtrl : 0) | (g_shift ? kModShift : 0); }
+// Held while either side is: raw input names both sides VK_SHIFT (VK_CONTROL, VK_MENU), so the last event is not enough.
+bool ShiftHeld() { return g_down[0x2A] || g_down[0x36]; }
+bool CtrlHeld() { return g_down[0x1D] || g_down[0x9D]; }
+bool AltHeld() { return g_down[0x38] || g_down[0xB8]; }
+unsigned Mods() { return (AltHeld() ? kModAlt : 0) | (CtrlHeld() ? kModCtrl : 0) | (ShiftHeld() ? kModShift : 0); }
 
 // The state a key is queued with, by DirectInput code: each modifier's side, then the locks.
 std::uint16_t KeyBitsNow() {
@@ -129,7 +133,6 @@ void LoseFocus() {
     g_taken.reset();
     g_legacyTaken.reset();
     g_gameButtons = g_pageButtons = 0;
-    g_shift = g_ctrl = g_alt = false;
 }
 
 void Close() {
@@ -250,7 +253,7 @@ void Typed(wchar_t ch) {
 void Text(unsigned short vk, unsigned short makeCode) {
     // No WM_CHAR reaches the window (raw input with no legacy messages): the text comes from the key itself.
     bool dead = false;
-    const wchar_t ch = TextOf(vk, makeCode, g_shift, g_ctrl, g_alt, &dead);
+    const wchar_t ch = TextOf(vk, makeCode, ShiftHeld(), CtrlHeld(), AltHeld(), &dead);
     if (!ch) return;
     const wchar_t pending = std::exchange(g_deadKey, wchar_t(0));
     if (dead) {
@@ -369,9 +372,6 @@ bool OnKey(unsigned short vk, unsigned short makeCode, bool e0, bool up) {
     const unsigned dik = (makeCode & 0x7f) | (e0 ? 0x80u : 0u);
     const bool repeat = !up && g_down[dik];
     g_down[dik] = !up;
-    if (vk == VK_SHIFT) g_shift = !up;
-    if (vk == VK_CONTROL) g_ctrl = !up;
-    if (vk == VK_MENU) g_alt = !up;
 
     const auto keyEvent = [&] {
         Event e{Event::Key};
@@ -395,7 +395,7 @@ bool OnKey(unsigned short vk, unsigned short makeCode, bool e0, bool up) {
     if (repeat && !g_taken[dik]) return false;   // held for the game since before UI mode: still the game's
     if (repeat && !g_ui) return true;   // held through UI mode's close: ours to its up, which the game never sees
     // Alt+F4 still closes the game: raw input has no legacy WM_SYSKEYDOWN to let it through.
-    if (vk == VK_F4 && g_alt) return false;
+    if (vk == VK_F4 && AltHeld()) return false;
 
     // In UI mode a key that types is typing, even if a view is bound to it. Otherwise only the open view's own key
     // (closing it) and a HUD's act: another panel's key goes to the page (Magelight's invariant 15).

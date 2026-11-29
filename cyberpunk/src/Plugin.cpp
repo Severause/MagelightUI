@@ -114,6 +114,7 @@ void SafeFrame(std::uintptr_t ref) {
         g_dead = true;
         Log("present: fault 0x%08lx, the pages are off for this session", GetExceptionCode());
         mlcp::input::Disable();
+        mlcp::views::Stop();   // nothing is drawn any more: no CPU on pages nobody sees
     }
 }
 

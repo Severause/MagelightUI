@@ -1,7 +1,8 @@
 # Builds MagelightCP into $Out (default C:\b\mlcp); the stage is $Out\stage, laid out as the game root.
 # Libraries come from vcpkg (vcpkg.json), as the root build.ps1 gets them: standalone vcpkg at VCPKG_ROOT, else C:\vcpkg.
 param(
-    [string] $Out = $(if ($env:MLCP_BUILD_DIR) { $env:MLCP_BUILD_DIR } else { "C:\b\mlcp" })
+    [string] $Out = $(if ($env:MLCP_BUILD_DIR) { $env:MLCP_BUILD_DIR } else { "C:\b\mlcp" }),
+    [switch] $Test   # then run mlcp_view_test against the stage
 )
 $ErrorActionPreference = "Stop"
 
@@ -37,4 +38,6 @@ $env:VCPKG_VISUAL_STUDIO_PATH = $vsPath
 cmake -G Ninja -S $PSScriptRoot -B $Out -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_TOOLCHAIN_FILE=$toolchain"
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 cmake --build $Out -j 4
+if ($LASTEXITCODE -or -not $Test) { exit $LASTEXITCODE }
+& (Join-Path $Out "mlcp_view_test.exe") (Join-Path $Out "stage") (Join-Path $Out "view_test.bmp")
 exit $LASTEXITCODE

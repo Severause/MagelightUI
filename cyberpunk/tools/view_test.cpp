@@ -369,6 +369,19 @@ int wmain(int argc, wchar_t** argv) {
     settle();
     Check(LastClickText() == "ax", "abc, Shift+Left twice, then x leaves 'ax'");
 
+    // Left Shift held, right Shift tapped: raw input names both VK_SHIFT, and Shift is still held.
+    ClickAt(190, 158);
+    Chord(VK_CONTROL, 'A');
+    input::OnKey(VK_SHIFT, 0x2A, false, false);
+    input::OnKey(VK_SHIFT, 0x36, false, false);
+    input::OnKey(VK_SHIFT, 0x36, false, true);
+    input::OnKey('Q', static_cast<unsigned short>(MapVirtualKeyW('Q', MAPVK_VK_TO_VSC)), false, false);
+    input::OnKey('Q', static_cast<unsigned short>(MapVirtualKeyW('Q', MAPVK_VK_TO_VSC)), false, true);
+    input::OnKey(VK_SHIFT, 0x2A, false, true);
+    ClickAt(370, 156);
+    settle();
+    Check(LastClickText() == "Q", "left Shift held through a right Shift tap still types capitals");
+
     // Focus lost with Ctrl held: Windows sends no up, so nothing may stay held.
     ClickAt(190, 158);
     Chord(VK_CONTROL, 'A');

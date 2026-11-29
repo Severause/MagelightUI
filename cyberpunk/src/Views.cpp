@@ -339,12 +339,12 @@ void ThreadMain(fs::path pluginDir, fs::path modsRoot, std::vector<manifest::Vie
     auto next = std::chrono::steady_clock::now();
     while (!g_stop.load(std::memory_order_relaxed)) {
         const auto t0 = std::chrono::steady_clock::now();
+        ApplyCommands(cmds);   // first: Relayout's Publish would write back a show published but not yet applied
         if (g_screenW != sw || g_screenH != sh) {
             sw = g_screenW;
             sh = g_screenH;
             Relayout(sw, sh);
         }
-        ApplyCommands(cmds);
         FireInput(events);
         g_renderer->Update();
         g_renderer->RefreshDisplay(0);
@@ -357,6 +357,7 @@ void ThreadMain(fs::path pluginDir, fs::path modsRoot, std::vector<manifest::Vie
             ticks = 0;
         }
         next += std::chrono::milliseconds(16);
+        if (const auto now = std::chrono::steady_clock::now(); next < now) next = now;   // after a stall, no catch-up burst
         std::this_thread::sleep_until(next);
     }
     Log("views: thread stopped");   // the renderer stays, never destroyed
@@ -366,6 +367,7 @@ void ThreadMain(fs::path pluginDir, fs::path modsRoot, std::vector<manifest::Vie
 // a show, focus or reload.
 constexpr std::size_t kCmdCap = 4096;
 void Queue(Cmd c) {
+    if (g_stop.load(std::memory_order_relaxed)) return;   // nobody would take it
     std::lock_guard lock(g_cmdMutex);
     if (c.kind == Cmd::Send && g_cmds.size() >= kCmdCap) {
         static std::atomic<unsigned> dropped{0};

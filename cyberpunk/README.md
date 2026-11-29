@@ -63,7 +63,7 @@ and writes the pages on a 1920x1080 screen to a BMP.
 
 Needs what the Skyrim build needs: the Ultralight SDK in `../extern/ultralight` (`extern/README.md`) and standalone
 vcpkg (`CONTRIBUTING.md` step 2). The libraries come from vcpkg, listed in `vcpkg.json`: nlohmann-json, and
-RED4ext.SDK through the overlay port `../ports/red4ext-sdk`, pinned to the commit with game 2.5's types
+RED4ext.SDK through the overlay port `ports/red4ext-sdk` (in `cyberpunk/`, not the root's `ports/`, so the Skyrim build's library tree is untouched), pinned to the commit with game 2.5's types
 (`WopsS/RED4ext.SDK` `5246e659`). A new game patch is a new pin there.
 
 ```powershell

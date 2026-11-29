@@ -1,7 +1,7 @@
 # MagelightCP — Magelight on Cyberpunk 2077: manifest mods drawn over the game (README.md).
 # Its own project: the Skyrim host's build is untouched.
 cmake_minimum_required(VERSION 3.24)
-# Libraries come from vcpkg (vcpkg.json; RED4ext.SDK is the overlay port ../ports/red4ext-sdk), as the root's do.
+# Libraries come from vcpkg (vcpkg.json; RED4ext.SDK is the overlay port ports/red4ext-sdk), as the root's do.
 if(NOT DEFINED VCPKG_TARGET_TRIPLET)
     set(VCPKG_TARGET_TRIPLET "x64-windows-static" CACHE STRING "")
 endif()
@@ -86,6 +86,14 @@ add_custom_command(TARGET MagelightCP POST_BUILD
     COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File "${CMAKE_CURRENT_SOURCE_DIR}/tools/rename_ultralight.ps1"
         "${STAGE}/MagelightCP.dll" "${STAGE}/Magelight1.dll" "${STAGE}/Magelight1Core.dll" "${STAGE}/MgWCore.dll"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${ULTRALIGHT_DIR}/resources" "${STAGE}/resources"
+    # License texts, as the Skyrim stage carries them: the Ultralight EULA must travel with the runtime.
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${STAGE}/license"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${STAGE}/license"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/../LICENSE" "${STAGE}/license/LICENSE.txt"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/NOTICES.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_LICENSES.txt" "${ULTRALIGHT_DIR}/license/EULA.txt" "${STAGE}/license"
+    COMMAND ${CMAKE_COMMAND} -E copy "${ULTRALIGHT_DIR}/license/LICENSE.txt" "${STAGE}/license/Ultralight-LICENSE.txt"
+    COMMAND ${CMAKE_COMMAND} -E copy "${ULTRALIGHT_DIR}/license/NOTICES.md" "${STAGE}/license/Ultralight-NOTICES.md"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/scripts/reds"
         "${STAGE_ROOT}/r6/scripts/Magelight"
     # The example mod: its pages, and its redscript half.

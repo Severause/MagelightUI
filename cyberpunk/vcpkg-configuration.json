@@ -5,6 +5,6 @@
     "baseline": "ee12231b20c95013c6638d845d04c91559a1d1ff"
   },
   "overlay-ports": [
-    "../ports"
+    "ports"
   ]
 }

@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <set>
 #include <thread>
 
 namespace mlcp::gfx {
@@ -99,6 +100,7 @@ void Fail(const char* what, HRESULT hr) {
     Log("gfx: %s failed (0x%08lx), the pages are off for this session", what, static_cast<unsigned long>(hr));
     g.broken = true;
     input::Disable();   // nothing can be drawn: UI mode would take the game's input for a page nobody sees
+    views::Stop();      // and the page thread would render for nobody
 }
 
 ComPtr<ID3DBlob> Compile(const char* entry, const char* target) {
@@ -241,7 +243,8 @@ Texture* EnsureTexture(int key, UINT w, UINT h) {
     Texture& t = it->second;
     if (made) {
         if (g.nextSrv >= kMaxTextures - 1 && key != kCursorKey) {
-            Log("gfx: more than %u pages, view %d is not drawn", kMaxTextures - 1, key);
+            static std::set<int> told;   // asked again every frame: said once a view
+            if (told.insert(key).second) Log("gfx: more than %u pages, view %d is not drawn", kMaxTextures - 1, key);
             g.textures.erase(it);
             return nullptr;
         }

@@ -297,7 +297,7 @@ Open before release: does Ultralight's Free licence cover a Cyberpunk mod the wa
 
 ## 8. How it was checked
 
-- **Offline**, `cyberpunk/tools/view_test.cpp`, 73 checks: the real manifest loader, page thread, page API, input
+- **Offline**, `cyberpunk/tools/view_test.cpp`, 74 checks: the real manifest loader, page thread, page API, input
   routing and script API, the HUD bend and its inverse, driven by raw key and mouse calls, against the renamed DLLs. Among them: delivery held
   through a load, then every listener kind; every native including its refusals; an up going where its down went; a
   quick double press of a HUD key; a slow mouse at 720p; Ctrl+A and Shift+Left in a field; a right click on selected text; another

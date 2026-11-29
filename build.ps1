@@ -5,7 +5,8 @@
 
 param(
     [switch]$Clean,
-    [switch]$Examples   # stage examples\<ModId>\ manifest mods under stage\Magelight\
+    [switch]$Examples,  # stage examples\<ModId>\ manifest mods under stage\Magelight\
+    [switch]$Cyberpunk  # then build cyberpunk\ and run its view_test: src\ headers it shares (CONTRIBUTING.md)
 )
 
 $ErrorActionPreference = "Stop"
@@ -424,3 +425,10 @@ if ($Examples) {
 Get-ChildItem (Join-Path $buildDir "stage") -Recurse -File -Filter "README.md" |
     Where-Object { $_.Directory.Name -ne "license" } | Remove-Item -Force
 Write-Host ("  Stage: " + (Join-Path $buildDir "stage") + "  (install as a mod / copy into Data)")
+
+# The Cyberpunk host compiles five of src\'s headers (CONTRIBUTING.md): its build and offline test, on request.
+if ($Cyberpunk) {
+    Write-Host "=== MagelightCP (cyberpunk\) build and view_test ===" -ForegroundColor Cyan
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "cyberpunk\build.ps1") -Test
+    if ($LASTEXITCODE -ne 0) { Write-Host "MagelightCP build or view_test FAILED" -ForegroundColor Red; exit 1 }
+}
