@@ -41,3 +41,6 @@ Please see the accompanying NOTICES.md for full text.
    license texts are in THIRD_PARTY_LICENSES.txt.
    - RED4ext.SDK (MIT), header-only  https://github.com/WopsS/RED4ext.SDK
    - nlohmann/json (MIT), header-only  https://github.com/nlohmann/json
+   - D3D12 Memory Allocator, Advanced Micro Devices (MIT), its declarations
+     through RED4ext.SDK's headers
+     https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator

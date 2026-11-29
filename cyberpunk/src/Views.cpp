@@ -150,7 +150,12 @@ void Publish() {
     std::vector<Row> rows;
     for (const auto& v : g_views) rows.push_back(v.row);
     std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.layer < b.layer; });
-    std::lock_guard lock(g_layoutMutex);
+    // A show published by Show() but not yet applied here keeps its visibility: Show holds both locks too.
+    std::scoped_lock lock(g_cmdMutex, g_layoutMutex);
+    for (const auto& c : g_cmds)
+        if (c.kind == Cmd::Show)
+            for (auto& r : rows)
+                if (r.id == c.id) r.visible = c.on;
     g_layout.swap(rows);
 }
 
@@ -423,12 +428,12 @@ void TakeFrames(std::map<int, std::vector<std::uint8_t>>& buffers, std::map<int,
 }
 
 void Show(int id, bool visible) {
-    {   // published at once, so a second toggle or an IsVisible before the page thread's tick sees it
-        std::lock_guard lock(g_layoutMutex);
-        for (auto& r : g_layout)
-            if (r.id == id) r.visible = visible;
-    }
-    Queue({Cmd::Show, id, visible});
+    // Published at once, so a second toggle or an IsVisible before the page thread's tick sees it; queued under the
+    // same locks, so a Publish in between keeps it.
+    std::scoped_lock lock(g_cmdMutex, g_layoutMutex);
+    for (auto& r : g_layout)
+        if (r.id == id) r.visible = visible;
+    if (!g_stop.load(std::memory_order_relaxed)) g_cmds.push_back({Cmd::Show, id, visible});
 }
 void Focus(int id, bool focused) { Queue({Cmd::Focus, id, focused}); }
 void Send(int id, const std::string& channel, const std::string& text) { Queue({Cmd::Send, id, false, channel, text}); }
