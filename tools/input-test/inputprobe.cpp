@@ -1798,6 +1798,22 @@ static void LostKeysTest()
     }
     {
         LostKeysRun r;
+        r.Key(0x2D, true);
+        r.Key(0x2D, false);
+        r.Key(0xDB, true);
+        r.Key(0x2D, true);
+        r.Polls(60);
+        Expect("a key held with Win does not repeat for the tap before it", r.sent, "2Dd 2Du");
+    }
+    {
+        LostKeysRun r;
+        for (int i = 0; i < 32; ++i) r.Key(0x0E, (i & 1) == 0);
+        r.Key(0x0E, true);
+        r.Polls(60);
+        Expect("nor one whose press the full queue dropped", std::to_string(r.Count('r')), "0");
+    }
+    {
+        LostKeysRun r;
         r.Key(0x0E, true);
         r.Polls(5);
         ++r.repeats;

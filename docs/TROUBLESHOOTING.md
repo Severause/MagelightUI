@@ -218,7 +218,8 @@ reaches a field as `input` events, as on a phone, and only those keys are key ev
 What that costs:
 - **Keys come through the key fallback:** each key arrives a few frames late, left Alt and Windows-key combinations
   are not passed on, and nothing arrives at all with `"keyFallback": false`. From 1.10.1 a held key repeats, except in
-  a text field while SimpleIME types there: its own text repeats, Backspace and the arrows do not.
+  a text field while SimpleIME types there (Japanese, Chinese or Korean, or once it has typed in the field): its own
+  text repeats, Backspace, Enter, the arrows and the other keys do not.
 - **Keys during a composition:** while SimpleIME is composing, Backspace, Enter, the arrows and Escape reach the page
   too, and Escape closes it.
 - **Other mods' hotkeys:** with SimpleIME loaded, a mod that reads the keyboard itself and stands down only for the

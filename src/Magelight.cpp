@@ -4410,9 +4410,10 @@ namespace Magelight {
         if (on) strncpy_s(s_uiModeLabel, Api4::ViewLabel(uiView).c_str(), _TRUNCATE);
         SKSE::log::info("Magelight: SetUIMode({}{}) begin - {}", on, (on && pauseGame) ? ", paused" : "",
                         s_uiModeLabel);
+        // Before s_focused: the keyboard poll must not run the last session's keys in this one.
+        if (on) { s_escLogSession.store(20); s_keySession.fetch_add(1); }
         s_focused.store(on);
         if (!on) s_lastUIModeView.store(uiView);
-        if (on) { s_escLogSession.store(20); s_keySession.fetch_add(1); }
         s_focusMenuHideSeen.store(false);   // a hide from an earlier session is no news about this one
         if (on) s_uiModeEnteredMs.store(GetTickCount64());
         if (!on && s_hwnd) { s_imeCaretX.store(-1); PostMessageW(s_hwnd, kImeCtlMsg, 0, 0); }   // IME follows UI mode off
@@ -5138,7 +5139,8 @@ namespace Magelight {
     {
         const bool down = !((lparam >> 31) & 1);
         // That host's window repeats the text itself, and while it composes the key is the composition's: a held
-        // Backspace would go on into the field's own text.
+        // Backspace would go on into the field's own text. (Not seen: an input method of another language composing
+        // before its first text.)
         if (down && ((lparam >> 30) & 1) && ImeHostTypesText()) return;
         static auto s_session = s_keySession.load() - 1;
         const auto session = s_keySession.load();
@@ -12849,6 +12851,15 @@ float4 ps_straight(VSOut i) : SV_Target {
                                                      : (MlGetKeyState(VK_NUMLOCK) & 1) != 0;
             const Input::ScancodeKey key = Input::FromScancode(scan, numLock);
             if (!key.vk) return false;
+            // An overlay's hook can take a release from the device without an error, and nothing else would end the
+            // repeat. Asked only once the system has shown a passed key down: what keeps keys from the window may keep
+            // them from this state too.
+            static bool s_asyncSeesKeys = false;   // the poll's thread
+            if (down && !(repeat && !s_asyncSeesKeys)) {
+                const bool held = (MlGetAsyncKeyState(static_cast<int>(key.vk)) & 0x8000) != 0;
+                if (repeat && !held) return false;
+                s_asyncSeesKeys |= held;
+            }
             const LPARAM l = key.lparam | 1 | (static_cast<LPARAM>(!down ? 3 : repeat ? 1 : 0) << 30);
             if (!PostMessageW(s_hwnd, kPassedKeyMsg, key.vk, l)) return false;
             if (repeat) return true;

@@ -235,13 +235,7 @@ namespace Magelight::Input {
         // key: the DirectInput scancode.
         void Note(std::uint8_t key, bool down, std::uint64_t nowMs)
         {
-            if (down) {
-                newest_ = key;
-                newestMs_ = nowMs;
-                newestRepeats_ = -1;
-            } else if (key == newest_) {
-                newest_ = -1;
-            }
+            if (down || key == newest_) newest_ = -1;
             if (key == 0x38) { alt_ = down; return; }
             if (key == 0xB8) altGr_ = down;
             if (key == 0xDB || key == 0xDC) { win_ = down; return; }
@@ -249,6 +243,11 @@ namespace Magelight::Input {
             const bool altSystem = key == 0x01 || key == 0x0F || key == 0x39 || key == 0x3E;   // Esc, Tab, Space, F4
             if (heard_ || count_ == kCap || (down && (alt_ || win_ || (altGr_ && altSystem)))) return;
             queue_[(head_ + count_++) % kCap] = { nowMs, 0, key, down };
+            if (down) {
+                newest_ = key;
+                newestMs_ = nowMs;
+                newestRepeats_ = -1;
+            }
         }
 
         // The device lost events, so the held key's release may be among them: nothing repeats until the next press.
@@ -319,7 +318,7 @@ namespace Magelight::Input {
         std::size_t head_ = 0, count_ = 0;
         std::uint64_t base_ = 0, repeatBase_ = 0;
         RepeatTiming timing_{};
-        int newest_ = -1;          // the newest key pressed and still held, -1 none
+        int newest_ = -1;          // the newest key pressed, if it was queued and is still held; -1 none
         std::uint64_t newestMs_ = 0;
         int newestRepeats_ = -1;   // its repeats so far, -1 when it must not repeat
         bool held_[256]{};
