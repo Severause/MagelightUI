@@ -508,8 +508,9 @@ namespace Magelight {
     // 4 attach once SimpleIME has had time to take focus (DeferImeAttach).
     static constexpr UINT kImeCtlMsg = WM_APP + 0x4F46;
     // Lost keys (Input::LostKeys): the message that gives the game window keyboard focus back, and the one that carries
-    // a key the poll passed on (wparam vk, lparam as WM_KEYDOWN / WM_KEYUP have it). A message of our own, not a posted
-    // WM_KEYDOWN: TranslateMessage would make its text from the thread's key state, which is stale here.
+    // a key the poll passed on (wparam vk, lparam as WM_KEYDOWN / WM_KEYUP have it; a press with bit 30 is a repeat). A
+    // message of our own, not a posted WM_KEYDOWN: TranslateMessage would make its text from the thread's key state,
+    // which is stale here.
     static constexpr UINT kKeyFocusMsg = WM_APP + 0x4F4A;
     static constexpr UINT kPassedKeyMsg = WM_APP + 0x4F4B;
     static bool s_handlingPassedKey = false;   // window thread
@@ -517,6 +518,7 @@ namespace Magelight {
     // time it goes out, and the thread's key state is stale here. The window thread writes it; the poll reads NumLock.
     static std::atomic<std::uint16_t> s_passedBits{ 0 };
     static std::atomic<std::uint64_t> s_windowKeyPresses{ 0 };   // first presses through the window proc
+    static std::atomic<std::uint64_t> s_windowKeyRepeats{ 0 };   // auto-repeated presses through it
     static std::atomic<std::uint32_t> s_keySession{ 0 };         // bumped on UI-mode entry
     static std::atomic<bool> s_imeAttached{ false };
     static std::atomic<bool> s_imeComposing{ false };
@@ -3612,18 +3614,8 @@ namespace Magelight {
     static bool VrKeyRepeatDue(std::uint32_t scan, float heldSecs)
     {
         if (scan >= s_vrKeyRepeats.size() || s_vrKeyRepeats[scan] < 0) return false;
-        static const float s_delay = []() {
-            int d = 1;   // 0..3 = 250..1000 ms
-            SystemParametersInfoW(SPI_GETKEYBOARDDELAY, 0, &d, 0);
-            return 0.25f * static_cast<float>(std::clamp(d, 0, 3) + 1);
-        }();
-        static const float s_rate = []() {
-            DWORD r = 31;   // 0..31 = about 2.5..30 per second
-            SystemParametersInfoW(SPI_GETKEYBOARDSPEED, 0, &r, 0);
-            return 2.5f + 27.5f * static_cast<float>(std::min<DWORD>(r, 31)) / 31.0f;
-        }();
-        if (heldSecs < s_delay) return false;
-        const int due = 1 + static_cast<int>((heldSecs - s_delay) * s_rate);
+        static const auto s_timing = Input::RepeatTiming::OfWindows();
+        const int due = s_timing.Due(heldSecs);
         if (due <= s_vrKeyRepeats[scan]) return false;
         s_vrKeyRepeats[scan] = due;   // one message a frame at most; a slow frame does not queue a burst
         return true;
@@ -5145,6 +5137,9 @@ namespace Magelight {
     static void HandlePassedKey(WPARAM vk, LPARAM lparam)
     {
         const bool down = !((lparam >> 31) & 1);
+        // That host's window repeats the text itself, and while it composes the key is the composition's: a held
+        // Backspace would go on into the field's own text.
+        if (down && ((lparam >> 30) & 1) && ImeHostTypesText()) return;
         static auto s_session = s_keySession.load() - 1;
         const auto session = s_keySession.load();
         const std::uint16_t was = session == s_session ? s_passedBits.load() : CaptureKeyBits(false);
@@ -5179,7 +5174,8 @@ namespace Magelight {
             if (s_focused.load() && !s_renderDead.load()) HandlePassedKey(wparam, lparam);
             return 0;
         }
-        if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !(lparam & (1 << 30))) s_windowKeyPresses.fetch_add(1);
+        if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
+            (lparam & (1 << 30) ? s_windowKeyRepeats : s_windowKeyPresses).fetch_add(1);
         if (msg == WM_SETFOCUS || msg == WM_KILLFOCUS) s_imeWindowFocused = msg == WM_SETFOCUS;
         // A game that stops presenting in the background would otherwise leave the clip on the desktop.
         if (msg == WM_KILLFOCUS || (msg == WM_ACTIVATEAPP && !wparam) || msg == WM_DESTROY)
@@ -12846,15 +12842,16 @@ float4 ps_straight(VSOut i) : SV_Target {
         }
 
         // Forward for Input::LostKeys.
-        bool PassLostKey(std::uint8_t scan, bool down)
+        bool PassLostKey(std::uint8_t scan, bool down, bool repeat)
         {
             if (!s_hwnd || GetForegroundWindow() != s_hwnd) return false;
             const bool numLock = s_lostKeys.Passed() ? (s_passedBits.load() & Input::kKbNumLock) != 0
                                                      : (MlGetKeyState(VK_NUMLOCK) & 1) != 0;
             const Input::ScancodeKey key = Input::FromScancode(scan, numLock);
             if (!key.vk) return false;
-            const LPARAM l = key.lparam | 1 | (down ? 0 : (static_cast<LPARAM>(3) << 30));
+            const LPARAM l = key.lparam | 1 | (static_cast<LPARAM>(!down ? 3 : repeat ? 1 : 0) << 30);
             if (!PostMessageW(s_hwnd, kPassedKeyMsg, key.vk, l)) return false;
+            if (repeat) return true;
             if (down && s_lostKeys.Passed() == 0) {
                 LogKeyFocus("key lost");
                 PostMessageW(s_hwnd, kKeyFocusMsg, 0, 0);
@@ -12905,16 +12902,19 @@ float4 ps_straight(VSOut i) : SV_Target {
                     const bool firstRead = session != s_lostKeysSession;
                     if (firstRead) {
                         s_lostKeysSession = session;
-                        s_lostKeys.Begin(s_windowKeyPresses.load());
+                        s_lostKeys.Begin(s_windowKeyPresses.load(), s_windowKeyRepeats.load(),
+                                         Input::RepeatTiming::OfWindows());
                         LogKeyFocus("at UI mode entry");
                     }
                     auto& rd = self->GetRuntimeData();
                     if (auto* dev = reinterpret_cast<REX::W32::IDirectInputDevice8A*>(rd.dInputDevice)) {
                         REX::W32::DIDEVICEOBJECTDATA buf[32];
+                        bool lostEvents = false;   // not acquired, input lost or the device's buffer overflowed
                         for (int guard = 0; guard < 16; ++guard) {
                             std::uint32_t n = 32;
                             const auto hr = dev->GetDeviceData(sizeof(REX::W32::DIDEVICEOBJECTDATA), buf, &n, 0);
                             LogKeyDeviceRead(static_cast<std::int32_t>(hr));
+                            if (hr != 0) lostEvents = true;
                             if (hr < 0 || n == 0) break;   // not acquired / input lost: nothing to drain
                             for (std::uint32_t i = 0; i < n; ++i) {
                                 const std::uint32_t k = buf[i].ofs;
@@ -12925,10 +12925,11 @@ float4 ps_straight(VSOut i) : SV_Target {
                             }
                             if (n < 32) break;
                         }
+                        if (lostEvents) s_lostKeys.StopRepeat();
                     }
                     if (s_keyFallback) {
                         const bool heard = s_lostKeys.WindowHeard();
-                        s_lostKeys.Poll(s_windowKeyPresses.load(), now, PassLostKey);
+                        s_lostKeys.Poll(s_windowKeyPresses.load(), s_windowKeyRepeats.load(), now, PassLostKey);
                         if (!heard && s_lostKeys.WindowHeard() && s_lostKeys.Passed() > 0)
                             SKSE::log::info("Magelight: the window hears keys again, after {} passed on",
                                             s_lostKeys.Passed());

@@ -73,6 +73,17 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 | 0.11.0 | — | Sessions / manifest docs |
 | 0.10.0 | — | API v4 (`MagelightApi4`): per-mod registration, texture images, UI mode, events |
 
+## 1.10.1 - Unreleased
+
+### What players notice
+
+- **Held keys repeat when the game's window gets no keys.** On some PCs, and with SimpleIME, Magelight passes keys to
+  the page itself (`Magelight.log`: `reached DirectInput but not the window - passed on`). A key held down there acted
+  once, so Backspace had to be tapped for every letter. It now repeats at the player's Windows keyboard delay and rate;
+  Escape, the modifiers and the lock keys do not. Flat only: VR already did. With SimpleIME typing into a field its
+  text still repeats by itself, and Backspace and the arrows still do not: while it is composing they would go on
+  into the text around the composition.
+
 ## 1.10.0 - Unreleased
 
 ### What players notice
