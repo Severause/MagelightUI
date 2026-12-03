@@ -18,8 +18,9 @@ manifest whose `modId` differs from its folder name is refused with a log line n
 a folder whose name is not a valid slug (`My HUD`, say) cannot hold a manifest mod: rename the
 folder. A manifest can claim only the slug of the folder it sits in, and the folder is the
 identity: a `manifest.json` added to another mod's folder claims that mod's slug, and a DLL that
-registers the slug after the manifests load (kDataLoaded) adopts the views it declares. A plugin
-whose DLL adopts a manifest mod should ship that manifest itself. Everything the manifest
+registers the slug adopts the views it declares, whether it registers before or after Magelight
+reads the manifests (see "What happens at runtime"). A plugin whose DLL adopts a manifest mod
+should ship that manifest itself. Everything the manifest
 references must live inside the folder (relative paths only, no `..`).
 
 ## Schema
@@ -107,6 +108,15 @@ view never stops the other views or other mods.
   ([PAPYRUS.md](PAPYRUS.md#which-mods-a-script-can-drive)). Adopt at `kDataLoaded` at the
   latest: a script that touches the mod first (`RegisterMod`, `CreateView`,
   `SetNetworkPolicy`) owns it for the session, and your `RegisterMod` then returns `InvalidMod`.
+- SKSE sends `kDataLoaded` to plugins in load order, by DLL file name, so a DLL whose name sorts
+  before `Magelight.dll` registers before the manifests are read. Its `RegisterMod` returns its
+  mod as usual and the manifest's views join that mod when Magelight reads the folder, at its own
+  `kDataLoaded` (host 1.10.1+; before, the manifest was refused and its views never existed). The
+  views do not exist yet when your `RegisterMod` returns, so look them up with `FindView` later:
+  on their `ViewDomReady`, which reaches your event sink, or at `kPostLoadGame` / `kNewGame`. The
+  mod keeps the session you registered (a different manifest `session` is logged) and the name and
+  version you gave, a `SetNetworkPolicy` you called first stands over the manifest's `network`, and
+  an error in one of the manifest's views reaches your `onLog` as well as `Magelight.log`.
 
 ## Sessions
 

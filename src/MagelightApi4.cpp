@@ -83,6 +83,7 @@ namespace Magelight::Api4 {
             // a manifest mod, cleared when a DLL adopts the manifest mod.
             bool scriptOwned = false;
             Magelight::NetLevel net = Magelight::NetLevel::File;   // NetworkPolicy, pushed to every view of the mod
+            bool netChosen = false;   // SetNetworkPolicy was called: a manifest that joins the mod later keeps it
             Magelight::CursorSet cursor;   // 0.31.0: the manifest's default cursor, pushed to every view of the mod
             std::vector<std::filesystem::path> pageRoots;   // 1.9.2 AddPageRoot, Normalize'd; served at `net`
             std::map<ViewId, ViewRec> views;
@@ -614,10 +615,11 @@ namespace Magelight::Api4 {
     static Result RegisterImpl(const char* modId, const char* displayName, std::uint32_t version,
                                std::uint32_t minHost, CallbackThread thread, EventFn onEvent, LogFn onLog,
                                void* user, const char* sessionName, Registrar by, const char* manifestDir,
-                               ModId* outMod)
+                               ModId* outMod, bool* outJoined = nullptr)
     {
         const bool manifest = (by == Registrar::Manifest);
         if (outMod) *outMod = 0;
+        if (outJoined) *outJoined = false;
         if (!outMod) return Result::InvalidArgument;
         if (!ValidSlug(modId)) {
             SKSE::log::warn("Magelight[v4]: RegisterMod refused — modId must be 1..{} chars of [A-Za-z0-9_.-] and a valid folder name (not dot-only, dot-terminated or a device name)",
@@ -657,6 +659,25 @@ namespace Magelight::Api4 {
                     if (by == Registrar::Plugin) recordJar = m.sessionName;
                     sink = SinkOf(m);
                     break;
+                }
+                // SKSE sends kDataLoaded in plugin load order, so a DLL whose name sorts before Magelight.dll can
+                // register its slug before the manifests are read: the manifest's views join that plugin's mod, as
+                // if the plugin had adopted them. The plugin's session and network choice stand, and its name and
+                // version unless it gave none (RegisterImpl stored the slug and 0).
+                if (manifest && !m.manifestOnly && !m.scriptOwned && m.manifestDir.empty()) {
+                    m.manifestDir = manifestDir ? manifestDir : "";
+                    if (m.displayName == m.modId && displayName && *displayName) m.displayName = displayName;
+                    if (!m.version) m.version = version;
+                    *outMod = m.id;
+                    if (outJoined) *outJoined = true;
+                    const std::string asked = ResolveSession(sessionName, modId);
+                    if (Lower(asked) != Lower(m.sessionName))
+                        SKSE::log::warn("Magelight[v4]: manifest of '{}' asks for session '{}'; its views use the plugin's "
+                                        "session '{}'", m.modId, asked.empty() ? "default" : asked,
+                                        m.sessionName.empty() ? "default" : m.sessionName);
+                    SKSE::log::info("Magelight[v4]: mod {} ('{}') was registered by a plugin before the manifests loaded; "
+                                    "the views of {} join it", m.id, m.modId, m.manifestDir);
+                    return Result::Ok;
                 }
                 // A script re-registering its own mod (every load) gets it back;
                 // a plugin's mod is refused to scripts (the Papyrus tier logs it).
@@ -730,10 +751,17 @@ namespace Magelight::Api4 {
 
     Result RegisterManifestMod(const char* modId, const char* displayName, std::uint32_t version,
                                std::uint32_t minHostVersion, const char* sessionName, const char* manifestDir,
-                               ModId* outMod)
+                               ModId* outMod, bool* outJoined)
     {
         return RegisterImpl(modId, displayName, version, minHostVersion, CallbackThread::GameThread,
-                            nullptr, nullptr, nullptr, sessionName, Registrar::Manifest, manifestDir, outMod);
+                            nullptr, nullptr, nullptr, sessionName, Registrar::Manifest, manifestDir, outMod, outJoined);
+    }
+
+    bool NetworkPolicyChosen(ModId mod)
+    {
+        std::lock_guard<std::mutex> lk(s_mutex);
+        const Mod* m = FindLocked(mod);
+        return m && m->netChosen;
     }
 
     Result RegisterModEx(const char* modId, const char* displayName, std::uint32_t version, CallbackThread thread,
@@ -1580,6 +1608,7 @@ namespace Magelight::Api4 {
             if (!m) return Result::InvalidMod;
             changed = (m->net != level);
             m->net = level;
+            m->netChosen = true;
             name = m->modId;
             for (const auto& [id, rec] : m->views) views.push_back(id);
         }
