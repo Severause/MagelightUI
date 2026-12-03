@@ -16,7 +16,7 @@
 #                                   of it (Ultralight's EULA and NOTICES are distribution terms).
 #   MagelightUI-<ver>-DevTools.zip  the WebKit Web Inspector and the host's dev pages
 #                                   (views\probe, views\app, views\*.html), for mod authors.
-#   MagelightUI-<ver>-Examples.zip  Magelight\<ModId>\ (the example mods), for mod authors.
+#   MagelightUI-<ver>-Examples.zip  Magelight\<modId>\ (the example mods), for mod authors.
 # The runtime zip's SKSE\, Interface\ and Scripts\ are also what another mod bundles
 # (docs/DISTRIBUTION.md).
 #

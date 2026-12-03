@@ -17,7 +17,7 @@ remote you mean. No double quotes in commit messages; trailer
 src/Magelight.cpp/.h        the host (hook, thread rules, views, input, cursor, images, events)
 src/MagelightApi4.cpp/.h    the v4 mod registry (identity, events, UI-mode owner, results)
 src/MagelightApiExport.cpp  the exported C ABI tables (v1..v4) — ORDER = struct member order
-src/MagelightManifest.cpp   Data/Magelight/<ModId>/manifest.json loader (docs/MANIFEST.md)
+src/MagelightManifest.cpp   Data/Magelight/<modId>/manifest.json loader (docs/MANIFEST.md)
 src/MagelightPapyrus.cpp    the Papyrus tier natives (papyrus/Magelight.psc, docs/PAPYRUS.md)
 src/MagelightDevWatch.cpp   devMode hot reload (folder watchers -> ReloadView)
 src/MagelightFonts.cpp      the font loader: wraps the SDK's Windows loader (compiled in) with a last resort that always loads (src/fonts: DejaVu Sans, an RCDATA resource)

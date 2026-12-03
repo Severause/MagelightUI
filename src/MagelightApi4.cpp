@@ -1216,7 +1216,7 @@ namespace Magelight::Api4 {
         if (n == "networkdeny") return 1;   // network requests are refused unless the mod opted in
                                             // (SetNetworkPolicy; file-only by default since 0.30.0)
         if (n == "sessions") return 1;      // per-mod persistent Sessions (isolated storage)
-        if (n == "manifest") return 1;      // Data/Magelight/<ModId>/manifest.json mods
+        if (n == "manifest") return 1;      // Data/Magelight/<modId>/manifest.json mods
         if (n == "http") return 0;
         if (n == "vr") return Magelight::VR::IsLive() ? 1 : 0;   // the VR presenter is live (0.17.0)
         if (n == "hotkeys") return 1;       // BindHotkey registry (0.12.0)

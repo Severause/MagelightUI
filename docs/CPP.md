@@ -90,6 +90,10 @@ with `v4()->RegisterJSListenerEx(view, "name", cb, user)`.
 
 ## The rules that bite
 
+- **Names and handles.** `modId` (`ModDesc::modId`, a manifest's `modId`, the page's `__MAGELIGHT__.modId`) is
+  your mod's name, a string. `ModId` is the number `RegisterMod` returns and every per-mod call takes; `ViewId` is a
+  view's number. From 1.10.1 the header also calls them `ModHandle` and `ViewHandle`: the same types, so code
+  written with either name works with any host.
 - **Threads.** Only your `onEvent` (and the wrapper's `onClose`/`onError`)
   and `EvalJS` results arrive on the callback thread you pass to `acquire` —
   default `GameThread`, the only thread where `RE::` engine state is safe.
