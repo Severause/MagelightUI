@@ -395,19 +395,23 @@ surface (SECURITY.md) and would bypass the audio settings.
 ## Asking for UI mode again
 
 `UIModeEntered` says the mode came to a view: a view entered UI mode, or the mode moved to it from another of
-your views. A `RequestUIMode` that moves nothing sends none, so do not wait for one after it.
+your views. A `RequestUIMode` that moves nothing sends none, so do not wait for one after it (the one exception
+is a reclaim, the fourth row). The event is the same in every row: it carries no detail, so a switch and a first
+entry look alike.
 
 | `RequestUIMode(view, flags)` when | Returns | `UIModeEntered` |
 |---|---|---|
 | nobody holds UI mode | `Ok` | one, when the entry runs (or `UIModeRefused`) |
-| another of your views holds it | `Ok` | one, detail `switched` (or `UIModeRefused`) |
-| `view` already holds it | `Ok` | none, with the same flags or others: `kUIModeFlagPause` and `kUIModeFlagPassPolledKeys` are applied in place ("Pause retarget", below) |
-| `view` already holds it, and `kUIModeFlagReclaim` withdrew a release of yours that had not run | `Ok` | one, detail `switched` (or `UIModeRefused`; "A quick close and reopen", below) |
-| your earlier request has not entered yet | `Busy` | none for this call; the earlier request's still arrives |
+| another of your views holds it | `Ok` | one (or `UIModeRefused`) |
+| `view` already holds it | `Ok` | none, with the same flags or others. `kUIModeFlagPause` and `kUIModeFlagPassPolledKeys` take the request's value in place (leaving one out turns it off; "Pause retarget", below); `kUIModeFlagNoTextEntry` stays as it was at entry, and a hidden view is not shown again |
+| `view` already holds it, and `kUIModeFlagReclaim` withdrew a release of yours that had not run | `Ok` | one (or `UIModeRefused`; "A quick close and reopen", below) |
+| your earlier request has not entered yet | `Busy` (`Ok` with `kUIModeFlagQueue`: see below) | none for this call; the earlier request still gets its `UIModeEntered` or `UIModeRefused` |
 | someone else holds it | `Busy`, or `Ok` with `kUIModeFlagQueue` | one when your turn comes, if queued |
 
 Do not repeat a request with `kUIModeFlagQueue` while your earlier one has not entered: the repeat waits behind
-your own entry and enters again once that mode has ended, unless your `ReleaseUIMode` withdrew it first.
+your own entry. It is entered when that mode ends any way but your own release (Escape, for one), so the page
+opens again, or at once if the first entry is refused. `ReleaseUIMode`, `CancelUIModeRequest` or destroying the
+view withdraws it.
 
 ## A quick close and reopen (1.1.0)
 
@@ -415,7 +419,8 @@ your own entry and enters again once that mode has ended, unless your `ReleaseUI
 game-thread task, and a busy frame (a page's first parse, a save's load) can hold it for hundreds of
 milliseconds. Two orders catch a mod that closes and reopens quickly:
 
-- **A close before the entry ran.** `ReleaseUIMode` withdraws nothing that has not entered: it returns
+- **A close before the entry ran.** `ReleaseUIMode` withdraws no entry that is already posted (only your
+  queued requests): it returns
   `Ok` and the entry still runs, so the mod gets a `UIModeEntered` it no longer wants and has to give the
   mode back. Call `CancelUIModeRequest(mod)` instead, before any `ReleaseUIMode`: `Ok` means the entry
   (and any `kUIModeFlagQueue` request of yours) was withdrawn, and no `UIModeEntered` or `UIModeRefused`
@@ -425,7 +430,7 @@ milliseconds. Two orders catch a mod that closes and reopens quickly:
   in place and returns `Ok`, and then the release's queued exit takes the mode away (`UIModeExited`).
   Add `kUIModeFlagReclaim` to the reopen: your release that has not run is withdrawn and the mode is kept,
   retargeted to the new view and pause, with no `UIModeExited` for that release; a `UIModeEntered`
-  "switched" confirms it, the same view included. A view you hid with the release needs `ShowView(view, true)`.
+  confirms it, the same view included. A view you hid with the release needs `ShowView(view, true)`.
 
 Both are opt-in: a mod that never calls `CancelUIModeRequest` or passes the flag sees the earlier
 behaviour, events included. Gate on `hostVersionNumber >= 10100` and `QueryCapability("uimodecancel") == 1`;
@@ -862,8 +867,8 @@ Magelight and the mouse buttons are never hidden). A page that works together wi
 through. A barter page the player haggles on by voice is the case it was made for: the voice mod reads its
 push-to-talk key that way.
 
-- `kUIModeFlagPassPolledKeys` on `RequestUIMode` lets every read through for that UI mode. A re-request (a switch
-  to another of your views, a reclaim) takes the new request's flag.
+- `kUIModeFlagPassPolledKeys` on `RequestUIMode` lets every read through for that UI mode. A re-request (the same view, a
+  switch to another of your views, a reclaim) takes the new request's flag.
 - `SetViewPolledKeys(view, &config)` names what gets through while that view holds UI mode: the plugins in
   `modules` (DLL file names, no path, case-insensitive), the keys in `keys` (Windows virtual-key codes, not
   DirectInput scancodes), or both, in which case a read passes only when its plugin and its key are both listed.

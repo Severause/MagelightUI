@@ -102,9 +102,10 @@ Register with `RegisterForModEvent("Magelight_<Event>", "Handler")` in your per-
 delivers every ModEvent with four arguments, so declare all four:
 `Event Handler(string eventName, string strArg, float numArg, Form sender)`. `strArg` is your
 modId, or `modId|detail` when the event carries text (`ViewLoadFailed`, `FocusDenied` = the asking
-mod, `UIModeRefused` = reason, `UIModeEntered` = `switched` when the mode moved to it from another of
-your views). `numArg` is the view id. `sender` is always None. `RequestUIMode` on the view that already
-holds UI mode returns `true` and sends no `Magelight_UIModeEntered`; it only applies `pauseGame`.
+mod, `UIModeRefused` = reason). `numArg` is the view id. `sender` is always None.
+`Magelight_UIModeEntered` is also sent, with no detail, when the mode moved to the view from another of
+your views. `RequestUIMode` on the view that already holds UI mode returns `true` and sends no
+`Magelight_UIModeEntered`; it only applies `pauseGame`.
 
 `Magelight_ViewDomReady` `Magelight_ViewLoadFailed` `Magelight_ViewReloaded` `Magelight_ViewDestroyed`
 `Magelight_UIModeEntered` `Magelight_UIModeExited` `Magelight_FocusDenied` `Magelight_DisplayResized`

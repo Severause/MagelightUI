@@ -258,8 +258,9 @@ namespace MAGELIGHT_API {
         ViewReloaded = 2,     // the page was replaced: a ReloadView/Navigate landed, a RebuildViewAtScale, or (1.8.0)
                               // the next load of a view the low-memory guard released (DOM ready again; re-send state)
         ViewDestroyed = 3,    // DestroyView completed on the render thread
-        UIModeEntered = 4,    // view = the UI-mode view; detail "switched" when the mode moved to it from another of
-                              // your views, or a reclaim kept it. Not sent when nothing moved: see RequestUIMode
+        UIModeEntered = 4,    // view = the UI-mode view. Also sent, with no detail, when the mode moved to it from
+                              // another of your views or a reclaim kept it. Not sent when nothing moved: see
+                              // RequestUIMode
         UIModeExited = 5,     // every exit path (programmatic, Escape, key, load boundary, render-death)
         FocusDenied = 6,      // another mod asked for UI mode while you own it; detail = its modId
         DisplayResized = 7,   // x = width, y = height (backbuffer pixels)
@@ -354,7 +355,7 @@ namespace MAGELIGHT_API {
                                                             // withdraw it and keep the mode (retargeted to this
                                                             // view and pause) instead of losing it to that exit.
                                                             // No UIModeExited for the withdrawn release, and a
-                                                            // UIModeEntered ("switched") confirms the reclaim,
+                                                            // UIModeEntered confirms the reclaim,
                                                             // the same view included. Re-show a view you hid with
                                                             // the release. Ignored before 1.1.0 (gate on
                                                             // "uiModeCancel").
@@ -619,11 +620,12 @@ namespace MAGELIGHT_API {
                                                             // UIModeRefused says it was not entered. Busy → the
                                                             // holder hears FocusDenied. Hud/click-through → Denied.
                                                             // While YOU hold UI mode, another of your views
-                                                            // switches in place (UIModeEntered, detail "switched").
+                                                            // switches in place (UIModeEntered or UIModeRefused).
                                                             // The view that already holds it: Ok and NO event,
-                                                            // whatever the flags (kUIModeFlagPause is applied in
-                                                            // place); only a kUIModeFlagReclaim that withdrew a
-                                                            // release confirms with one
+                                                            // whatever the flags (kUIModeFlagPause and
+                                                            // kUIModeFlagPassPolledKeys are applied in place);
+                                                            // only a kUIModeFlagReclaim that withdrew a release
+                                                            // is answered, by UIModeEntered or UIModeRefused
         Result (*ReleaseUIMode)(ModId mod);                 // only the owner may release
         ModId  (*GetUIModeOwner)();                         // 0 = none
         Result (*RaiseView)(ViewId view);                   // to the top of its layer
