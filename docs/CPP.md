@@ -392,6 +392,23 @@ UI-mode enter/exit with zero page code; it is off unless you ask. There is
 deliberately no file playback: a loose `.wav` path would be a new attack
 surface (SECURITY.md) and would bypass the audio settings.
 
+## Asking for UI mode again
+
+`UIModeEntered` says the mode came to a view: a view entered UI mode, or the mode moved to it from another of
+your views. A `RequestUIMode` that moves nothing sends none, so do not wait for one after it.
+
+| `RequestUIMode(view, flags)` when | Returns | `UIModeEntered` |
+|---|---|---|
+| nobody holds UI mode | `Ok` | one, when the entry runs (or `UIModeRefused`) |
+| another of your views holds it | `Ok` | one, detail `switched` (or `UIModeRefused`) |
+| `view` already holds it | `Ok` | none, with the same flags or others: `kUIModeFlagPause` and `kUIModeFlagPassPolledKeys` are applied in place ("Pause retarget", below) |
+| `view` already holds it, and `kUIModeFlagReclaim` withdrew a release of yours that had not run | `Ok` | one, detail `switched` (or `UIModeRefused`; "A quick close and reopen", below) |
+| your earlier request has not entered yet | `Busy` | none for this call; the earlier request's still arrives |
+| someone else holds it | `Busy`, or `Ok` with `kUIModeFlagQueue` | one when your turn comes, if queued |
+
+Do not repeat a request with `kUIModeFlagQueue` while your earlier one has not entered: the repeat waits behind
+your own entry and enters again once that mode has ended, unless your `ReleaseUIMode` withdrew it first.
+
 ## A quick close and reopen (1.1.0)
 
 `RequestUIMode` and `ReleaseUIMode` only queue the entry or the exit: the host runs it on a later

@@ -258,7 +258,8 @@ namespace MAGELIGHT_API {
         ViewReloaded = 2,     // the page was replaced: a ReloadView/Navigate landed, a RebuildViewAtScale, or (1.8.0)
                               // the next load of a view the low-memory guard released (DOM ready again; re-send state)
         ViewDestroyed = 3,    // DestroyView completed on the render thread
-        UIModeEntered = 4,    // view = the UI-mode view; detail "switched" when you retargeted an active mode
+        UIModeEntered = 4,    // view = the UI-mode view; detail "switched" when the mode moved to it from another of
+                              // your views, or a reclaim kept it. Not sent when nothing moved: see RequestUIMode
         UIModeExited = 5,     // every exit path (programmatic, Escape, key, load boundary, render-death)
         FocusDenied = 6,      // another mod asked for UI mode while you own it; detail = its modId
         DisplayResized = 7,   // x = width, y = height (backbuffer pixels)
@@ -618,7 +619,11 @@ namespace MAGELIGHT_API {
                                                             // UIModeRefused says it was not entered. Busy → the
                                                             // holder hears FocusDenied. Hud/click-through → Denied.
                                                             // While YOU hold UI mode, another of your views
-                                                            // switches in place (UIModeEntered, detail "switched")
+                                                            // switches in place (UIModeEntered, detail "switched").
+                                                            // The view that already holds it: Ok and NO event,
+                                                            // whatever the flags (kUIModeFlagPause is applied in
+                                                            // place); only a kUIModeFlagReclaim that withdrew a
+                                                            // release confirms with one
         Result (*ReleaseUIMode)(ModId mod);                 // only the owner may release
         ModId  (*GetUIModeOwner)();                         // 0 = none
         Result (*RaiseView)(ViewId view);                   // to the top of its layer
