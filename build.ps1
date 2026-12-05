@@ -5,7 +5,7 @@
 
 param(
     [switch]$Clean,
-    [switch]$Examples,  # stage examples\<ModId>\ manifest mods under stage\Magelight\
+    [switch]$Examples,  # stage examples\<modId>\ manifest mods under stage\Magelight\
     [switch]$Cyberpunk  # then build cyberpunk\ and run its view_test: src\ headers it shares (CONTRIBUTING.md)
 )
 
@@ -382,7 +382,7 @@ if (Test-Path $inspSrc) {
     Copy-Item $inspSrc -Destination $inspDst -Recurse -Force
     Write-Host "  Inspector assets staged"
 }
-# Example manifest mods (examples\<ModId>\) -> stage\Magelight\<ModId>\ - opt-in:
+# Example manifest mods (examples\<modId>\) -> stage\Magelight\<modId>\ - opt-in:
 # A build without -Examples must not carry what an earlier -Examples run staged.
 if (-not $Examples) {
     Remove-Item (Join-Path $buildDir "stage\Magelight") -Recurse -Force -ErrorAction SilentlyContinue

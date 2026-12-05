@@ -13,7 +13,7 @@ const modId = args.find(a => !a.startsWith('--'));
 const valid = modId && /^[A-Za-z0-9_.-]{1,32}$/.test(modId) && /[A-Za-z0-9]/.test(modId) &&
   !modId.endsWith('.') && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(modId);
 if (!valid) {
-  console.error('usage: npm create magelight-view <ModId>   (slug: [A-Za-z0-9_.-], 1..32 chars, not dot-only/dot-ended/a device name)');
+  console.error('usage: npm create magelight-view <modId>   (slug: [A-Za-z0-9_.-], 1..32 chars, not dot-only/dot-ended/a device name)');
   process.exit(1);
 }
 const dst = path.resolve(process.cwd(), modId);

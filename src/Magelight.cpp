@@ -12256,7 +12256,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                                                                                                     : SwapChainKind::kWrapper);
         }
         RegisterFocusMenu();
-        // Manifest mods (Data/Magelight/<ModId>/manifest.json): folders that
+        // Manifest mods (Data/Magelight/<modId>/manifest.json): folders that
         // are mods. Registered through the v4 path like any DLL consumer.
         Manifest::LoadAll();
 

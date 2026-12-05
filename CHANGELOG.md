@@ -13,6 +13,7 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 
 | Added | Gate | Feature |
 |---|---|---|
+| 1.10.1 | — | `ModHandle` and `ViewHandle` in `MagelightUI_API.h`: other names for `ModId` and `ViewId` (the header only: no `minHost` needed) |
 | 1.10.1 | 11001 | A manifest's views join the mod of a DLL that registered its slug before Magelight read the manifests (a DLL whose name sorts before `Magelight.dll`); before, the manifest was refused |
 | 1.10.0 | 11000 | Loading-screen pages: `SetViewLoadingScreen(view, on)` lets a view draw while the game's loading screen is up (opt-in per view, off by default), manifest `"loadingScreen"`, `QueryCapability("loadingScreen")` (flat, page thread); `Magelight.json` `"loadingScreenPages": false` turns it off |
 | 1.10.0 | 11000 | Screen readers: `SetAccessibilityListener(mod, fn, user)` hears what a screen reader would say about every mod's shown pages (focus, active items, states, edits, live regions, dialogs, the page on UI-mode entry), read by the page core while a listener exists; page `window.magelight.a11y.announce(text, { assertive })` and `data-ml-a11y="off"`; `QueryCapability("a11y")` |
@@ -94,13 +95,17 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 
 - **A DLL that registers before Magelight reads the manifests adopts its manifest mod.** SKSE sends `kDataLoaded`
   in load order, by DLL file name, so a plugin whose name sorts before `Magelight.dll` could register its slug
-  before Magelight read `Data/Magelight/<ModId>/manifest.json`. The manifest was then refused ("modId already
+  before Magelight read `Data/Magelight/<modId>/manifest.json`. The manifest was then refused ("modId already
   registered by a DLL") and its views were never created, so `FindView` found nothing. The manifest's views now join
   the plugin's mod when Magelight reads the folder. They exist only after Magelight's own `kDataLoaded`: find them
   on their `ViewDomReady` or later. The mod keeps the plugin's session, and its name and version when it gave them; a
   network policy the plugin set first stands over the manifest's `network`, and an error in one of the manifest's
   views reaches the plugin's `onLog` too. Gate on `hostVersionNumber >= 11001`. See "What happens at runtime" in
   `docs/MANIFEST.md`.
+- **`ModHandle` and `ViewHandle`.** `ModId`, the number `RegisterMod` returns, differs from `modId`, the mod's name,
+  only by a capital letter. The header now also names the two handle types `ModHandle` and `ViewHandle`. They are
+  the same types (`using`), so nothing changes for a built plugin and `ModId` and `ViewId` stay. Code that uses the new
+  names needs the 1.10.1 header to compile, and runs on any host, 1.10.0 and older included.
 
 ## 1.10.0 - Unreleased
 

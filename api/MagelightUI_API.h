@@ -105,7 +105,10 @@ struct ID3D11ShaderResourceView;
 
 namespace MAGELIGHT_API {
 
-    using ViewId = std::uint64_t;  // 0 = invalid
+    // The handle of a view (CreateView, CreateViewEx, FindView, ...); 0 = invalid. ViewHandle (1.10.1) is the same type under a
+    // name that cannot be mistaken for a view's name; use either.
+    using ViewId = std::uint64_t;
+    using ViewHandle = ViewId;
     using ImageId = std::uint32_t; // 0 = invalid
     using JsListenerFn = void (*)(const char* argument);
     using DomReadyFn = void (*)(ViewId view);
@@ -205,7 +208,10 @@ namespace MAGELIGHT_API {
     // (the consumer then no-ops — never fail hard). hostVersionNumber at the
     // end of the struct is the running host's packed version.
 
-    using ModId = std::uint32_t;   // 0 = invalid
+    // The handle RegisterMod returns, which every per-mod call takes; 0 = invalid. Not the mod's name: that is
+    // ModDesc::modId, a string. ModHandle (1.10.1) is the same type under a name that cannot be mistaken for it.
+    using ModId = std::uint32_t;
+    using ModHandle = ModId;
 
     enum class Result : std::int32_t {
         Ok = 0,

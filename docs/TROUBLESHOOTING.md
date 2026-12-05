@@ -468,7 +468,7 @@ Keep such boxes opaque or drop the radius. Known engine defect.
 | Settings | `<My Games>\SKSE\Magelight.json`, created by hand (see "Magelight.json" below) |
 | Page storage | `<My Games>\SKSE\Magelight-cache\<modId>\`: one folder per mod, shared by every save, character and mod-manager profile, not rolled back when a save loads. Delete a mod's folder (game closed) to reset it |
 | Runtime | `Data\SKSE\Plugins\Magelight\` |
-| Manifest mods | `Data\Magelight\<ModId>\` |
+| Manifest mods | `Data\Magelight\<modId>\` |
 
 ## Magelight.json
 

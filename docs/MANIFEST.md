@@ -1,4 +1,4 @@
-# Manifest mods — `Data/Magelight/<ModId>/manifest.json`
+# Manifest mods — `Data/Magelight/<modId>/manifest.json`
 
 A folder under `Data/Magelight/` is a Magelight mod. Its `manifest.json` names the pages the
 host should create at data-load, with no DLL and no script. A static HUD widget is a zero-code
