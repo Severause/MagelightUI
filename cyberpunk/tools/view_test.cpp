@@ -5,6 +5,7 @@
 #include "../src/Bridge.h"
 #include "../src/Curve.h"
 #include "../src/Input.h"
+#include "../src/Launcher.h"
 #include "../src/Log.h"
 #include "../src/Manifest.h"
 #include "../src/Views.h"
@@ -26,13 +27,16 @@ using namespace std::chrono_literals;
 namespace {
 int g_failed = 0;
 std::vector<views::Message> g_heard;
-int g_otherHeard = 0, g_reds = 0, g_all = 0;
+int g_otherHeard = 0, g_reds = 0, g_all = 0, g_host = 0;
 
 void Heard(const char* mod, const char* view, const char* channel, const char* payload, void*) {
     g_heard.push_back({mod, view, channel, payload});
 }
 void HeardOther(const char*, const char*, const char*, const char*, void*) { ++g_otherHeard; }
-void HeardAll(const char*, const char*, const char*, const char*, void*) { ++g_all; }
+void HeardAll(const char* mod, const char*, const char*, const char*, void*) {
+    ++g_all;
+    if (launcher::IsHostMod(mod)) ++g_host;
+}
 bool FakeReds(const views::Message&) { return ++g_reds, true; }
 
 void Check(bool ok, const char* what) {
@@ -48,6 +52,13 @@ void Press(unsigned short vk) {
     Key(vk, false);
     Key(vk, true);
     std::this_thread::sleep_for(60ms);
+}
+
+// Page Up, the mod list's key: an extended key, which MapVirtualKey's code alone would make Numpad 9.
+void PressPageUp() {
+    input::OnKey(VK_PRIOR, 0x49, true, false);
+    input::OnKey(VK_PRIOR, 0x49, true, true);
+    std::this_thread::sleep_for(300ms);
 }
 
 void Type(const char* text) {
@@ -479,6 +490,35 @@ int wmain(int argc, wchar_t** argv) {
     for (int i = 0; i < 25; ++i, std::this_thread::sleep_for(20ms)) api::Pump(true);
     Check(g_heard.size() == 1 && g_heard[0].channel == "__ready" && g_heard[0].view == "hud", "the reload told '__ready'");
     Check(api::Exported()->version == 1 && api::Exported()->HasView("MagelightDemo", "panel"), "the C++ export works");
+
+    // The mod list: the demo's panel is listed, so the host's key opens the list and a pick opens the panel.
+    const int listId = views::IdOf("Magelight", "launcher");
+    Check(listId != 0 && launcher::View() == listId, "a listed view gives the host its mod list");
+    Check(!api::HasView("Magelight", "launcher") && !api::OpenUIMode("magelight", "launcher") &&
+              !api::Send("Magelight", "launcher", "__launcher", "{}"),
+          "a script cannot drive the host's page");
+    PressPageUp();
+    Check(input::UiModeView() == listId && Named(views::Layout(), "launcher")->visible, "Page Up opens the mod list");
+    Check(api::UIModeView() == "Magelight/launcher", "Magelight_UIModeView names it");
+    Press(VK_RETURN);
+    std::this_thread::sleep_for(300ms);
+    Check(input::UiModeView() == panelId, "Enter opens the listed panel from the list");
+    Check(!Named(views::Layout(), "launcher")->visible && Named(views::Layout(), "panel")->visible,
+          "the list is hidden and the panel shown");
+    PressPageUp();
+    Check(input::UiModeView() == panelId, "the list's key leaves another open panel alone");
+    Press(VK_ESCAPE);
+    std::this_thread::sleep_for(200ms);
+    PressPageUp();
+    PressPageUp();
+    Check(input::UiModeView() == 0 && !Named(views::Layout(), "launcher")->visible, "Page Up closes the list it opened");
+    PressPageUp();
+    Press(VK_ESCAPE);
+    std::this_thread::sleep_for(200ms);
+    Check(input::UiModeView() == 0, "Escape closes the list");
+    api::Pump(true);
+    Check(g_host == 0, "nothing of the host's page reaches a listener");
+    g_heard.clear();
 
     // Last: the host giving up (a fault, a compositor that could not start) is not ready, and refuses UI mode.
     Check(api::IsReady(), "a working host is ready");

@@ -91,6 +91,7 @@ namespace Magelight::Api4 {
     // the view, its row or its callback is gone, or the callback faulted.
     bool RunLauncherOpen(ViewId view);
     std::vector<LauncherRow> LauncherRows();   // every listed view that still exists, in no order. Any thread.
+    std::string ModIdOfView(ViewId view);      // the slug of the view's mod, "" = no such view. Any thread.
 
     // Page globals (InstallBridgeShims): the view's identity and the host's
     // capability table as JSON fragments for window.__MAGELIGHT__.

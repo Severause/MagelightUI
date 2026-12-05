@@ -2,6 +2,7 @@
 
 #include "Bridge.h"
 #include "Input.h"
+#include "Launcher.h"
 #include "Log.h"
 #include "Platform.h"
 
@@ -87,7 +88,7 @@ public:
         Log("views: %s ready", Utf8(url).c_str());
         auto* v = Find(caller);
         if (!v) return;
-        bridge::Post(v->spec.mod, v->spec.name, "__ready", "");
+        if (!v->spec.host) bridge::Post(v->spec.mod, v->spec.name, "__ready", "");   // scripts hear nothing of the host's page
         if (v->uiMode && !v->told) {   // loaded or reloaded while it holds UI mode: the new page holds it too
             v->told = true;
             caller->Focus();
@@ -187,7 +188,9 @@ void Create(manifest::ViewSpec spec, int id, int sw, int sh) {
     v.ul->set_network_listener(platform::FileOnly());
     v.ul->set_visible(v.row.visible);
     // Escaped as a URL: a '#' or '%' in the manifest's path is part of the file name.
-    const std::string url = Magelight::PathText::ToRelativeFileUrl(v.spec.mod + "/" + v.spec.path);
+    // The host's own page is under <plugin>/resources, which the file system maps "resources/" to.
+    const std::string url = Magelight::PathText::ToRelativeFileUrl((v.spec.host ? std::string("resources") : v.spec.mod) +
+                                                                   "/" + v.spec.path);
     g_views.push_back(std::move(v));
     g_views.back().ul->LoadURL(url.c_str());
     Log("views: %s/%s id %d, %dx%d at %d,%d (scale %.2f), layer %d%s", g_views.back().spec.mod.c_str(),
@@ -384,6 +387,7 @@ void Queue(Cmd c) {
 }
 
 void Start(const fs::path& pluginDir, const fs::path& modsRoot, std::vector<manifest::ViewSpec> specs) {
+    launcher::Prepare(pluginDir, specs);
     std::thread(ThreadMain, pluginDir, modsRoot, std::move(specs)).detach();
 }
 

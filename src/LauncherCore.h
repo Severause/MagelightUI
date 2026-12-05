@@ -1,7 +1,9 @@
 #pragma once
 // The mod list's rules (MagelightLauncher.h): what a listed view's title may hold, which entries the player hid, the
-// order of the list, the message the list page gets and the pick it sends back. std only, no game and no Ultralight:
-// tools/launcher-test runs it.
+// order of the list, the message the list page gets, the pick it sends back, the chords that open it without a
+// keyboard and what is listed at the main menu. std only, no game and no Ultralight: tools/launcher-test runs it.
+
+#include "GamepadCore.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -164,6 +166,63 @@ namespace Magelight::Launcher {
         open = static_cast<std::uint32_t>(o);
         index = static_cast<std::size_t>(n);
         return true;
+    }
+
+    // ── Chords (Magelight.json "launcher": "vrChord" / "padChord"): one control held, one pressed ──
+    inline constexpr std::uint32_t kUnknownName = 0xFFFFFFFFu;
+
+    // A VR controller button's name -> MAGELIGHT_API::kVRButton* (OpenVR's button ids). 0 for "" and "none",
+    // kUnknownName for a name that is none of them. Any letter case.
+    inline std::uint32_t VRButtonFromName(std::string_view raw)
+    {
+        const std::string s = LowerAscii(raw);
+        if (s.empty() || s == "none") return 0;
+        if (s == "menu" || s == "b" || s == "y" || s == "by") return 1;
+        if (s == "grip" || s == "squeeze") return 2;
+        if (s == "a" || s == "x" || s == "ax") return 7;
+        if (s == "stick" || s == "stickclick" || s == "thumbstick") return 32;
+        if (s == "trigger") return 33;
+        if (s == "touchpad" || s == "pad") return 35;
+        return kUnknownName;
+    }
+
+    // A pad control's name (Gamepad::ControlName: "start", "leftShoulder", "south", ..) -> Gamepad::Control's value.
+    // The buttons and the two triggers only: a stick's axes are no press, so "leftStick" is unknown ("leftThumb" is
+    // its click). 0 for "" and "none". Any letter case.
+    inline std::uint32_t PadControlFromName(std::string_view raw)
+    {
+        const std::string s = LowerAscii(raw);
+        if (s.empty() || s == "none") return 0;
+        for (std::uint32_t i = 1; i <= static_cast<std::uint32_t>(Gamepad::Control::RightTrigger); ++i)
+            if (LowerAscii(Gamepad::ControlName(static_cast<Gamepad::Control>(i))) == s) return i;
+        return kUnknownName;
+    }
+
+    // Why a chord cannot be used; nullptr when it can. A chord has both halves: a bare button would open the list
+    // on every ordinary press of it.
+    inline const char* ChordProblem(std::uint32_t button, std::uint32_t modifier)
+    {
+        if (button == kUnknownName) return "'button' is not a known name";
+        if (modifier == kUnknownName) return "'modifier' is not a known name";
+        if (!button) return "'button' is missing";
+        if (!modifier) return "'modifier' is missing (a chord is one control held and one pressed)";
+        if (button == modifier) return "'button' and 'modifier' are the same control";
+        return nullptr;
+    }
+
+    // The VR chord's own rule on top: B / Y ("menu") is the way out of every page, so a chord holding it would close
+    // the page that is up and open the list in one press.
+    inline const char* VRChordProblem(std::uint32_t button, std::uint32_t modifier)
+    {
+        if (const char* why = ChordProblem(button, modifier)) return why;
+        if (button == 1 || modifier == 1) return "'menu' (B / Y) leaves every page, so it cannot be part of the chord";
+        return nullptr;
+    }
+
+    // Over the main menu a page opens only when its mod made it a main-menu page, so only those are listed there.
+    inline bool ListedHere(bool atMainMenu, bool mainMenuPage)
+    {
+        return !atMainMenu || mainMenuPage;
     }
 
 }  // namespace Magelight::Launcher

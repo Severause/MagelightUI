@@ -60,8 +60,11 @@ namespace Magelight::Launcher {
         std::vector<Entry> Build()
         {
             std::vector<Entry> out;
+            const bool atMenu = Magelight::AtMainMenu();
+            if (atMenu && !Magelight::MainMenuPagesAvailable()) return out;   // nothing opens over the main menu
             for (const Api4::LauncherRow& row : Api4::LauncherRows()) {
                 if (!Magelight::IsViewValid(row.view)) continue;
+                if (!ListedHere(atMenu, Magelight::IsMainMenuPage(row.view))) continue;
                 // A view of the host's own mod would take UI mode from the list by a switch, not through the queue.
                 if (LowerAscii(row.modId) == kHostSlug) continue;
                 Entry e;
@@ -120,12 +123,6 @@ namespace Magelight::Launcher {
             return id;
         }
 
-        bool ListHoldsUIMode()
-        {
-            const ViewId list = static_cast<ViewId>(s_view.load());
-            return list && Magelight::IsUIModeActive() && Magelight::GetUIModeView() == list;
-        }
-
         // A new list for the page: a new number, so a pick made in the one before it is dropped.
         void SendList(ViewId list, const std::vector<Entry>& entries)
         {
@@ -139,7 +136,7 @@ namespace Magelight::Launcher {
 
         void Close(ViewId list)
         {
-            if (IsView(list) && ListHoldsUIMode()) Api4::DispatchViewAction(list, kHotkeyActionToggleUIMode, "launcher");
+            if (IsView(list) && HoldsUIMode()) Api4::DispatchViewAction(list, kHotkeyActionToggleUIMode, "launcher");
         }
 
         // Game thread. The picked view is queued behind the list, then the list lets go: the queue enters the view
@@ -147,7 +144,7 @@ namespace Magelight::Launcher {
         // mod opens is not queued: the list lets go, and OnHostUIModeExited calls the mod once that exit has run.
         void Pick(std::uint32_t open, std::size_t index)
         {
-            if (open != s_open || index >= s_targets.size() || !ListHoldsUIMode()) return;
+            if (open != s_open || index >= s_targets.size() || !HoldsUIMode()) return;
             const ViewId list = static_cast<ViewId>(s_view.load());
             const Target t = s_targets[index];
             // What stops a hotkey stops a pick: a menu the game raised over the open list.
@@ -203,17 +200,46 @@ namespace Magelight::Launcher {
         return s_enabled.load();
     }
 
+    bool HoldsUIMode()
+    {
+        const ViewId list = static_cast<ViewId>(s_view.load());
+        return list && Magelight::IsUIModeActive() && Magelight::GetUIModeView() == list;
+    }
+
+    void Toggle(const char* source)
+    {
+        const std::string src = source ? source : "chord";
+        GameTask::Post([src]() {
+            if (Magelight::IsUIModeActive()) {
+                if (HoldsUIMode()) Close(static_cast<ViewId>(s_view.load()));
+                return;
+            }
+            if (Open()) return;
+            static bool s_logged = false;   // game thread only
+            if (!s_logged) SKSE::log::info("Magelight[launcher]: chord pressed ({}) - the list is off or nothing is listed here", src);
+            s_logged = true;
+        });
+    }
+
     bool Open()
     {
         if (!s_enabled.load()) return false;
         s_pendingOpen = 0;
         const std::vector<Entry> entries = Build();
         if (entries.empty()) return false;
-        if (Api4::HotkeyOpenBlocked(0)) {
+        ViewId list = 0;
+        if (Magelight::AtMainMenu()) {
+            // Only a main-menu page opens over the main menu, so there the list is one: made before the question
+            // below, which lets a main-menu page through that menu's own pause.
+            list = EnsureView();
+            if (!list) return false;
+            if (!Magelight::IsMainMenuPage(list)) Magelight::SetViewMainMenu(list, true);
+        }
+        if (Api4::HotkeyOpenBlocked(list)) {
             SKSE::log::info("Magelight[launcher]: not opened - an engine menu, the console or text entry is open");
             return true;
         }
-        const ViewId list = EnsureView();
+        if (!list) list = EnsureView();
         if (!list) return false;
         SendList(list, entries);
         Api4::DispatchViewAction(list, kHotkeyActionToggleUIMode, "toggle");

@@ -1079,9 +1079,12 @@ if (api->hostVersionNumber >= 11100) {
   the card rounds its corners. An icon that is missing or too large is not an error: the card shows the title's
   first letter.
 - **The title** is shown as one or two lines, at most 48 characters, with control characters removed.
-- **Keep your own way in.** `QueryCapability("launcher")` is 0 when the player turned the list or the toggle key
-  off (`Magelight.json`), and the player can hide single rows. The list also has no VR or gamepad button of its
-  own yet. So a page the list is the only way to reach cannot be opened on those installs.
+- **Keep your own way in.** `QueryCapability("launcher")` is 0 when the player turned the list off, or turned the
+  toggle key off and set no chord for the list (`Magelight.json`), and the player can hide single rows. On VR and
+  on a gamepad the list opens only with a chord the player set there (`launcher.vrChord`, `launcher.padChord`);
+  none is set by default. So a page the list is the only way to reach cannot be opened on those installs.
+- **At the main menu** the list shows only views that are main-menu pages (`SetViewMainMenu`, or a manifest's
+  `mainMenu`), since no other page opens there. Your `open` callback runs there too, for such a view.
 - The entry is kept across reloads, hibernation and `RebuildViewAtScale`. Calling again replaces it, `nullptr`
   removes it, `DestroyView` ends it. A Hud or click-through view cannot be listed.
 

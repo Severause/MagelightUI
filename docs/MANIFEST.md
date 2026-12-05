@@ -71,7 +71,7 @@ references must live inside the folder (relative paths only, no `..`).
 | `vr` | — | VR only. Per-view placement: `{ "mode": "lazy"｜"head"｜"world", "distance": 1.6, "width": 1.4, "heightOffset": -0.15 }`. `lazy` (default for panels) places the panel level in front of you and lets it stay put until your gaze drifts ~30° or you move ~0.5 m, then it glides back. `head` glues it to your view (HUD widgets). `width` is the panel's width in metres; its height follows the page aspect. `"atGaze": true` (1.6.1) places it where you are looking, pitch included, tilted to face you, instead of level at eye height (best with `world`). Ignored on a flat runtime |
 | `vrHotkey` | — | VR only. Open the view with a CONTROLLER instead of a key: `{ "button": "a", "modifier": "grip", "hand": "either" }`. Buttons: `menu` (B/Y), `grip`, `a` (A/X), `stick`, `trigger`, `touchpad`. `hand`: `either`｜`left`｜`right`. A bare button with no `modifier` also fires during gameplay, so prefer a modifier. Same gates as a key binding: never over an engine menu, the console or game text entry |
 | `hotkeyPause` | false | On a non-hud view: pause the game while the view holds UI mode, whether its `hotkey` or the mod list opened it |
-| `launcher` | — | Host 1.11.0+. Lists the view in the host's mod list, which the host's toggle key opens (see "The mod list"). `true`: listed under the mod's `name`. `{ "title": "Compass Plus", "icon": "icon.png" }`: `title` is the row's text (default: the mod's `name`; at most 48 characters, shown as plain text), `icon` a `.png` or `.jpg` inside the mod folder, relative path, at most 256 KB and best kept small (the row draws it about 48 pixels square at 1080p; 128 a side is plenty); a missing or refused icon is logged and the row gets a drawn letter. Only a view that can take UI mode can be listed: a `hud` or click-through view is refused. With it, `hotkey` is optional. The Cyberpunk host does not have the list yet |
+| `launcher` | — | Host 1.11.0+. Lists the view in the host's mod list, which the host's toggle key opens (see "The mod list"). `true`: listed under the mod's `name`. `{ "title": "Compass Plus", "icon": "icon.png" }`: `title` is the row's text (default: the mod's `name`; at most 48 characters, shown as plain text), `icon` a `.png` or `.jpg` inside the mod folder, relative path, at most 256 KB and best kept small (the row draws it about 48 pixels square at 1080p; 128 a side is plenty); a missing or refused icon is logged and the row gets a drawn letter. Only a view that can take UI mode can be listed: a `hud` or click-through view is refused. With it, `hotkey` is optional. The Cyberpunk host reads it too (its list has its own key, `docs/CYBERPUNK.md`) |
 | `prepaint` | false | Host 0.31.11+. Paint the page while hidden, about 1.5 s after it loads (and, from 1.5.0, once more when it settles, which is the paint with its images), so its first show does not paint the whole page in one frame (see [CPP.md](CPP.md), "A painted first open"). The texture stays allocated while the view lives, unless it hibernates or the game runs low on memory (1.8.0) |
 | `mainMenu` | false | Host 1.7.1+, flat with the page thread. The page loads at the main menu and the view's `hotkey` opens it there. There is no world behind it: no player, no cell. See "Pages at the main menu" in `CPP.md` |
 | `loadingScreen` | false | Host 1.10.0+, flat with the page thread. The view draws while the game's loading screen is up (when shown), and its page loads ahead of the world. It takes no input there: make it `clickThrough`. The game's main thread is loading meanwhile, so send the page its data before the load. See "Pages on loading screens" in `CPP.md` |
@@ -147,15 +147,27 @@ view `"launcher"` and it gets a row in the host's mod list:
 - **Older hosts** log `launcher` as an unknown key and ignore it. A mod whose page has no `hotkey` and relies on
   the list must set `"minHost": "1.11.0"`, or on an older host the page cannot be opened at all.
 - **The player's say** (`Magelight.json`): `"launcher": { "enabled": false }` turns the list off, and
-  `"launcher": { "hide": ["CompassPlus/config"] }` leaves rows out, by `ModId/viewName` as in `hotkeys`. The list
-  opens only with the toggle key, so `"toggleKey": 0` turns it off as well. A page that has no `hotkey` cannot be
-  opened on an install where the list is off or its row is hidden.
-- **A view your plugin creates** is listed with `SetViewLauncherEntry` instead (`docs/CPP.md`, "The mod list").
-- **Not in it yet:** a view created by a script, a controller or VR button that opens the list, and the main menu.
+  `"launcher": { "hide": ["CompassPlus/config"] }` leaves rows out, by `ModId/viewName` as in `hotkeys`. A page
+  that has no `hotkey` cannot be opened on an install where the list is off or its row is hidden.
+- **Without a keyboard** the list opens with a chord the player sets, one control held and one pressed; none is
+  set by default. In VR: `"launcher": { "vrChord": { "modifier": "grip", "button": "a", "hand": "left" } }`
+  (the names of `vrHotkey` except `menu`, since B / Y leaves every page; `hand` is optional), which also closes
+  the list. On a gamepad:
+  `"launcher": { "padChord": { "modifier": "leftShoulder", "button": "start" } }` (the gamepad
+  layer's names for the buttons and triggers; `TROUBLESHOOTING.md` lists them); it opens the list, and B closes it. The pad chord's button
+  press is kept from the game, but the held control's own press reaches it, so the player should hold one that does
+  little alone. With `"toggleKey": 0` and no chord, nothing opens the list.
+- **At the main menu** the list shows only the views that are main-menu pages (`"mainMenu": true`), since no other
+  page opens there. With none, the key does nothing there.
+- **A view your plugin creates** is listed with `SetViewLauncherEntry` instead (`docs/CPP.md`, "The mod list"),
+  and one a script creates with `Magelight.SetLauncherEntry` (`docs/PAPYRUS.md`).
+- **Cyberpunk.** MagelightCP reads the same key. Its list has a key of its own, Page Up unless
+  `settings.json` sets `launcherKey` (`docs/CYBERPUNK.md`).
 
 The list is a launcher and nothing more: it draws no settings for you. `QueryCapability("launcher")` (a page:
 `__MAGELIGHT__.capabilities.launcher`) is 1 while the player can open the list, and 0 when `Magelight.json` turned
-the list or the toggle key off.
+the list off, or turned the toggle key off with no chord set for this runtime. It does not say whether a player
+with only a controller can reach the list: with the key on and no chord set it is 1 on VR too.
 
 ## Sessions
 

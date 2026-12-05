@@ -7,6 +7,7 @@
 #include "MagelightSound.h"
 #include "MagelightManifest.h"
 #include "MagelightLauncher.h"
+#include "LauncherCore.h"
 #include "MagelightDevWatch.h"
 #include "MagelightCursorArt.h"
 #include "MagelightFonts.h"
@@ -155,7 +156,9 @@ namespace Magelight {
     //   "cursorFile": "", "cursorHeight": 24, "cursorHotspotX": 0, "cursorHotspotY": 0   // the host cursor
     //   "cursorForce": false, "modCursors": true   // 0.31.0: the player's say over mod cursors (Per-view cursors)
     //   "hotkeys": { "ModId/viewName": "F7", "Other/hud": 0 }   // rebind (or 0 = disable) any mod's hotkey
-    //   "launcher": { "enabled": true, "hide": ["ModId/viewName"] }   // 1.11.0: the mod list the toggle key opens
+    //   "launcher": { "enabled": true, "hide": ["ModId/viewName"],    // 1.11.0: the mod list the toggle key opens
+    //                 "vrChord": { "modifier": "grip", "button": "a", "hand": "left" },      // and the chords that
+    //                 "padChord": { "modifier": "leftShoulder", "button": "start" } }        // open it (none by default)
     //   "gamepad": { "enabled": true, "deadZone": 0.25, "exitDeadZone": 0.18, "cursorSpeed": 900,
     //                "repeatDelay": 0.35, "repeatInterval": 0.09, "glyphs": "xbox", "trace": false }
     //                         // 1.6.0: the gamepad layer for views that opt in, flat only (GamepadCore.h);
@@ -228,6 +231,10 @@ namespace Magelight {
     // stays closed there, so frames draw at Present, or in the UI pass in engine mode. MenuSink keeps s_mainMenuOpen;
     // s_viewsReleased turns on at the first in-game frame, when the other views load.
     static std::atomic<bool> s_mainMenuOpen{ false };
+    // 1.11.0 Magelight.json launcher.padChord / launcher.vrChord: the chord that opens the mod list. The pad's is
+    // Gamepad::Control values, button | modifier << 8, 0 = none; the VR one lives in VR::BindHostChord.
+    static std::atomic<std::uint32_t> s_listPadChord{ 0 };
+    static std::atomic<bool> s_listVrChord{ false };
     static std::atomic<bool> s_anyMainMenuPage{ false };   // written under s_viewsMutex
     static std::atomic<bool> s_viewsReleased{ false };
     static std::atomic<bool> s_mainPresenting{ false };
@@ -733,8 +740,49 @@ namespace Magelight {
                     } else if (h != it->end()) {
                         SKSE::log::warn("Magelight: launcher.hide ignored - it must be a list of \"ModId/viewName\"");
                     }
+                    // The list without a keyboard: one control held and one pressed. Off unless set.
+                    const auto chord = [&](const char* key, bool vr, std::uint32_t& button, std::uint32_t& modifier,
+                                           std::uint8_t& hand) {
+                        button = modifier = 0;
+                        hand = 0;
+                        const auto c = it->find(key);
+                        if (c == it->end() || c->is_null() || (c->is_boolean() && !c->get<bool>())) return;
+                        const auto name = [&](const char* k) {
+                            const auto f = c->is_object() ? c->find(k) : c->end();
+                            return c->is_object() && f != c->end() && f->is_string() ? f->get<std::string>() : std::string();
+                        };
+                        std::uint32_t b = 0, m = 0;
+                        if (c->is_object()) {
+                            b = vr ? Launcher::VRButtonFromName(name("button")) : Launcher::PadControlFromName(name("button"));
+                            m = vr ? Launcher::VRButtonFromName(name("modifier")) : Launcher::PadControlFromName(name("modifier"));
+                        }
+                        if (const char* why = !c->is_object() ? "it must be { \"button\", \"modifier\" }"
+                                              : vr ? Launcher::VRChordProblem(b, m) : Launcher::ChordProblem(b, m)) {
+                            SKSE::log::warn("Magelight: launcher.{} ignored - {} ({})", key, why,
+                                            vr ? "grip | a | stick | trigger | touchpad"
+                                               : "start | back | leftShoulder | rightShoulder | leftThumb | rightThumb | "
+                                                 "south | east | west | north | dpadUp | dpadDown | dpadLeft | dpadRight | "
+                                                 "leftTrigger | rightTrigger");
+                            return;
+                        }
+                        button = b;
+                        modifier = m;
+                        const std::string h = HotkeyNames::Lower(name("hand"));
+                        hand = h == "left" ? 1 : h == "right" ? 2 : 0;
+                    };
+                    // A chord is read (and a wrong one named) with the list off too, but only armed with it on: the
+                    // pad's would keep its button from the game for a list that never opens.
+                    std::uint32_t button = 0, modifier = 0;
+                    std::uint8_t hand = 0;
+                    chord("vrChord", true, button, modifier, hand);
+                    if (!enabled) button = 0;
+                    s_listVrChord.store(button != 0);
+                    VR::BindHostChord(button, modifier, hand, button ? +[](ViewId, void*) { Launcher::Toggle("vr"); } : nullptr);
+                    chord("padChord", false, button, modifier, hand);
+                    s_listPadChord.store(enabled ? button | (modifier << 8) : 0);
                 } else {
-                    SKSE::log::warn("Magelight: launcher ignored - it must be false or {{ \"enabled\", \"hide\" }}");
+                    SKSE::log::warn("Magelight: launcher ignored - it must be false or {{ \"enabled\", \"hide\", "
+                                    "\"vrChord\", \"padChord\" }}");
                 }
                 Launcher::Configure(enabled, std::move(hide));
             }
@@ -850,13 +898,17 @@ namespace Magelight {
                             "loadStagger={}, loadBudgetMs={}, cursorForce={}, modCursors={}, msaa={}, ulFiberMB={}, "
                             "pageThread={}, pageGpu={}, exceptionTelemetry={}, memoryLogMinutes={}, lowMemoryFloorMB={}, clipCursor={}, "
                             "gamepad={}, videoMemoryGuard={}, rendererThreads={}, throttleHiddenTimers={}, "
-                            "hibernateNeverShown={}, launcher={})",
+                            "hibernateNeverShown={}, launcher={}, launcherChord={})",
                 s_toggleKey.load(), s_demoViews, s_imageProbe, s_devMode.load(), kConsoleLogNames[ConsoleLogLevel()],
                 s_loadStagger.load(), s_loadBudgetMs.load(), s_cursorForce.load(), s_modCursors.load(), s_msaa,
                 s_ulFiberMb, s_pageThreadMode.load() != PageThread::Mode::Off, s_pageAsyncWanted ? "async" : "deferred",
                 s_exceptionTelemetry.load(), s_memLogMinutes.load(), s_lowMemoryFloorMb.load(), s_clipCursorCfg.load(),
                 s_gamepadTuning.enabled, s_videoGuardOn.load(), s_rendererThreads.load(), s_throttleHiddenTimers.load(),
-                s_hibernateNeverShown.load(), Launcher::Enabled());
+                s_hibernateNeverShown.load(), Launcher::Enabled(),
+                // The chord this runtime reads, now that the gamepad layer's switch is known.
+                REL::Module::IsVR() ? (s_listVrChord.load() ? "vr" : "none")
+                                    : !s_listPadChord.load() ? "none"
+                                    : s_gamepadTuning.enabled ? "pad" : "pad (not read: the gamepad layer is off)");
             if (s_gamepadTuning.enabled) {
                 static constexpr const char* kGlyphNames[] = { "xbox", "playstation", "generic" };
                 const Gamepad::Tuning& t = s_gamepadTuning;
@@ -12800,6 +12852,28 @@ float4 ps_straight(VSOut i) : SV_Target {
         }
     };
 
+    // 1.11.0: the pad chord that opens the mod list (Magelight.json launcher.padChord). GamepadSink only. True: the
+    // event is the chord's and the game must not act on it - the press that completed the chord, then that button's
+    // held repeats and its release. Only with no page up: the chord opens the list, and B closes it like any page.
+    // The modifier's own press reached the game before the chord was known.
+    static bool ListPadChordTakes(Gamepad::Control c, const RE::ButtonEvent& b)
+    {
+        static bool s_taken = false;   // the chord's button is still down from the press that opened the list
+        const std::uint32_t chord = s_listPadChord.load();
+        const std::uint32_t button = chord & 0xFF, modifier = chord >> 8;
+        if (!button || Gamepad::Index(c) != button) return false;
+        if (b.IsDown()) {
+            s_taken = false;
+            if (s_focused.load() || !(s_gamepadHeld.load() & (1u << modifier))) return false;
+            s_taken = true;
+            Launcher::Toggle("gamepad");
+            return true;
+        }
+        if (!s_taken) return false;
+        if (b.IsUp()) s_taken = false;
+        return true;
+    }
+
     // The gamepad layer's sink (1.6.0), put AHEAD of the engine's own input sinks (PrependEventSink): a pad event the
     // router consumes is unlinked before MenuControls and PlayerControls see it, so the game never acts on a button
     // the page owns. The engine names pad buttons from the top input context, which while a page is open is the
@@ -12834,6 +12908,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                         const auto control = Gamepad::FromSkseKeycode(SKSE::InputMap::GamepadMaskToKeycode(b->GetIDCode()));
                         NoteGamepadControl(control, b->Value() >= 0.1f);
                         consumed = s_gamepadRouter.Button(control, b->Value());
+                        if (ListPadChordTakes(control, *b)) consumed = true;
                     } else if (b && b->GetDevice() == RE::INPUT_DEVICE::kMouse && b->IsDown()) {
                         if (b->GetIDCode() == RE::BSWin32MouseDevice::Key::kLeftButton) s_mouseLeftInBatch = true;
                         s_gamepadRouter.OtherDeviceActivity();
@@ -13886,6 +13961,22 @@ float4 ps_straight(VSOut i) : SV_Target {
     }
 
     bool MainMenuPagesAvailable() { return PageThreadActive(); }
+
+    bool AtMainMenu() { return s_mainMenuOpen.load(); }
+
+    bool IsMainMenuPage(ViewId view)
+    {
+        std::lock_guard<PageThread::OwnedMutex> lk(s_viewsMutex);
+        const MlView* v = FindViewLocked(view);
+        return v && v->mainMenu && !v->destroyPending;
+    }
+
+    bool ListChordUsable()
+    {
+        EnsureHostSettings();   // a plugin can ask from its own kDataLoaded, before Magelight's reads them
+        if (REL::Module::IsVR()) return s_listVrChord.load();
+        return s_listPadChord.load() != 0 && s_gamepadTuning.enabled;
+    }
 
     bool SetViewPrepaint(ViewId view, bool on)
     {

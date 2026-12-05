@@ -58,18 +58,12 @@ namespace Magelight::Manifest {
             return Layer::Panel;
         }
 
-        std::uint32_t ParseVRButton(const std::string& raw)
-        {
-            const std::string s = Lower(raw);
-            if (s.empty() || s == "none") return MAGELIGHT_API::kVRButtonNone;
-            if (s == "menu" || s == "b" || s == "y" || s == "by") return MAGELIGHT_API::kVRButtonMenu;
-            if (s == "grip" || s == "squeeze") return MAGELIGHT_API::kVRButtonGrip;
-            if (s == "a" || s == "x" || s == "ax") return MAGELIGHT_API::kVRButtonA;
-            if (s == "stick" || s == "stickclick" || s == "thumbstick") return MAGELIGHT_API::kVRButtonStickClick;
-            if (s == "trigger") return MAGELIGHT_API::kVRButtonTrigger;
-            if (s == "touchpad" || s == "pad") return MAGELIGHT_API::kVRButtonTouchpad;
-            return 0xFFFFFFFFu;   // named but unknown — the caller reports it
-        }
+        static_assert(MAGELIGHT_API::kVRButtonMenu == 1 && MAGELIGHT_API::kVRButtonGrip == 2 &&
+                      MAGELIGHT_API::kVRButtonA == 7 && MAGELIGHT_API::kVRButtonStickClick == 32 &&
+                      MAGELIGHT_API::kVRButtonTrigger == 33 && MAGELIGHT_API::kVRButtonTouchpad == 35,
+                      "LauncherCore.h VRButtonFromName holds these ids as numbers");
+        // 0xFFFFFFFF = named but unknown: the caller reports it.
+        std::uint32_t ParseVRButton(const std::string& raw) { return Magelight::Launcher::VRButtonFromName(raw); }
 
         Anchor ParseAnchor(const std::string& s)
         {

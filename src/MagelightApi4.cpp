@@ -1240,8 +1240,12 @@ namespace Magelight::Api4 {
         if (n == "http") return 0;
         if (n == "vr") return Magelight::VR::IsLive() ? 1 : 0;   // the VR presenter is live (0.17.0)
         if (n == "hotkeys") return 1;       // BindHotkey registry (0.12.0)
-        // The mod list, manifest "launcher" (1.11.0): 0 when the player turned it or the toggle key off.
-        if (n == "launcher") return Magelight::Launcher::Enabled() && Magelight::GetToggleKey() != 0 ? 1 : 0;
+        // The mod list, manifest "launcher" (1.11.0): 0 when the player turned it off, or the toggle key with no
+        // chord set to open it instead.
+        if (n == "launcher") {
+            const bool chord = Magelight::ListChordUsable();   // first: it loads the settings the other two read
+            return Magelight::Launcher::Enabled() && (Magelight::GetToggleKey() != 0 || chord) ? 1 : 0;
+        }
         if (n == "ime") return Magelight::VR::IsLive() ? 0 : 1;   // the IME attaches to text fields (0.27.0); flat only, VR has its keyboards (1.5.0)
         if (n == "loopback") return 1;      // http(s)/ws(s) to localhost|127.0.0.1 at LoopbackOnly (0.28.0; opt-in since 0.30.0; a CSP since 0.31.5)
         if (n == "csp") return 1;           // the network policy is a Content-Security-Policy written into every page (0.31.5)
@@ -1473,6 +1477,13 @@ namespace Magelight::Api4 {
             }
         }
         return out;
+    }
+
+    std::string ModIdOfView(ViewId view)
+    {
+        std::lock_guard<std::mutex> lk(s_mutex);
+        const Mod* m = FindLocked(OwnerLocked(view));
+        return m ? m->modId : std::string();
     }
 
     namespace {

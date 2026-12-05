@@ -1,5 +1,5 @@
 // The mod list's rules (src/LauncherCore.h): a title's cleaning and clamp, the hide list, the icon kinds, the order,
-// the page's message and its pick. Exit 0 when every check passes.
+// the page's message and its pick, the chords and the main-menu rule. Exit 0 when every check passes.
 #include "LauncherCore.h"
 
 #include <cstdio>
@@ -123,6 +123,37 @@ int main()
         Check(!L::ParsePick("1:9999999999", open, index), "an index too long to be one is refused");
     }
 
-    std::printf(g_fails ? "\n%d check(s) FAILED\n" : "\nALL PASSED\n", g_fails);
+    // The chords that open the list without a keyboard
+    {
+        Check(L::VRButtonFromName("Grip") == 2 && L::VRButtonFromName("a") == 7 && L::VRButtonFromName("MENU") == 1 &&
+                  L::VRButtonFromName("stick") == 32 && L::VRButtonFromName("trigger") == 33 &&
+                  L::VRButtonFromName("touchpad") == 35,
+              "the VR button names give OpenVR's ids, any letter case");
+        Check(L::VRButtonFromName("") == 0 && L::VRButtonFromName("none") == 0, "no VR button is 0");
+        Check(L::VRButtonFromName("shoulder") == L::kUnknownName, "an unknown VR button is reported");
+        Check(L::PadControlFromName("start") == 5 && L::PadControlFromName("LeftShoulder") == 9 &&
+                  L::PadControlFromName("south") == 11 && L::PadControlFromName("rightTrigger") == 16,
+              "the pad control names give Gamepad::Control's values");
+        Check(L::PadControlFromName("leftStick") == L::kUnknownName && L::PadControlFromName("select") == L::kUnknownName,
+              "a stick's axes and an unknown name are no pad button");
+        Check(L::ChordProblem(5, 9) == nullptr, "a held control and a pressed one make a chord");
+        Check(L::ChordProblem(5, 0) != nullptr, "a bare button is refused");
+        Check(L::ChordProblem(0, 9) != nullptr, "a chord with no button is refused");
+        Check(L::ChordProblem(5, 5) != nullptr, "one control twice is refused");
+        Check(L::ChordProblem(L::kUnknownName, 9) != nullptr && L::ChordProblem(5, L::kUnknownName) != nullptr,
+              "an unknown name is refused");
+        Check(L::VRChordProblem(7, 2) == nullptr, "grip held and A pressed is a VR chord");
+        Check(L::VRChordProblem(1, 2) != nullptr && L::VRChordProblem(7, 1) != nullptr,
+              "B / Y is no half of a VR chord: it leaves every page");
+        Check(L::VRChordProblem(7, 0) != nullptr, "a VR chord needs both halves too");
+    }
+
+    // The main menu
+    {
+        Check(L::ListedHere(false, false) && L::ListedHere(false, true), "in the game every listed view is shown");
+        Check(L::ListedHere(true, true) && !L::ListedHere(true, false), "over the main menu only main-menu pages are");
+    }
+
+    std::printf(g_fails ?"\n%d check(s) FAILED\n" : "\nALL PASSED\n", g_fails);
     return g_fails ? 1 : 0;
 }

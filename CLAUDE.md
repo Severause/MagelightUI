@@ -33,11 +33,11 @@ src/HitTestCore.h           content hit testing's rules (1.9.2): which view unde
 src/PageRootCore.h          page roots (1.9.2): the file system's containment test, the folders AddPageRoot takes, which root a page reads from
 src/A11yCore.h              the accessibility channel's rules (1.10.0): which reader messages pass, the per-view rate gate, which views deliver
 src/MagelightLauncher.cpp   the mod list (1.11.0): the host's own page of the views mods listed, the toggle key's open, the hand-over to a picked view
-src/LauncherCore.h          the mod list's rules: a title's cleaning and limit, the hide list, the icon kinds, the order, the page's message and its pick
+src/LauncherCore.h          the mod list's rules: a title's cleaning and limit, the hide list, the icon kinds, the order, the page's message and its pick, the chord names and rules, what is listed at the main menu (also compiled into cyberpunk/)
 src/A11yScript.h            the page core's accessibility reader, window.magelight.a11y (names, roles, states, live regions, dialogs)
 papyrus/Magelight.psc       the script consumers compile against (staged as Scripts/Magelight.pex)
 views/gate/                 the version-gate notice page
-views/launcher/             the mod list's page
+views/launcher/             the mod list's page (also staged into the Cyberpunk host, whose core has no capabilities: keep it working without them)
 examples/                   manifest example mods (build.ps1 -Examples stages them)
 api/MagelightUI_API.h       the PUBLIC header consumers vendor (SA: Native/src/MagelightUI_API.h)
 gpu/                        MagelightGPU.dll — D3D11 GPUDriver adapted from the SDK's reference driver (Zlib), C ABI only
@@ -66,7 +66,7 @@ tools/polledkeys-test/      src/PolledKeysCore.h's rule for the key reads a page
 tools/lowmemory-test/       src/LowMemoryCore.h's needs, floor, hysteresis, growth room and setting clamp, the video-memory guard, ReleasedMayReload and hibernation's clock (build.bat)
 tools/focusshare-test/      src/FocusShareCore.h's press and settle rules (build.bat)
 tools/hittest-test/         src/HitTestCore.h's walk, cursor, mode and answer rules (build.bat)
-tools/launcher-test/        src/LauncherCore.h's title, hide, icon, order, message and pick rules (build.bat)
+tools/launcher-test/        src/LauncherCore.h's title, hide, icon, order, message, pick, chord and main-menu rules (build.bat)
 tools/pageroot-test/        src/PageRootCore.h's containment, folder rules and deepest root (build.bat); ingame/ = MgPageRootTest, AddPageRoot in game (-DMG_TEST_PLUGINS=ON, README)
 tools/a11y-test/            src/A11yCore.h's rules, then the page core's reader in Ultralight's WebKit (build.bat); ingame/ = MgA11yTest, a listener that logs every message (-DMG_TEST_PLUGINS=ON, README)
 tools/pagethread-test/      src/PageThreadCore.h: Decide, a replaced d3d11/dxgi, the handoff (no page frame dropped, the game thread never waits, a stuck page included), OwnedMutex released after a fault; src/CxxThrowCore.h: a thrown exception named and stopped at a mod's call, a fault not (build.bat)
@@ -219,7 +219,7 @@ build.ps1                   build → C:\b\mgl (or MG_BUILD_DIR), stage → <tha
   (never `Compress-Archive`: it writes `\` into entry names).
 - Settings: `My Games\Skyrim Special Edition\SKSE\Magelight.json` (`toggleKey`, `demoViews`, `stallWatchdog`/`stallThresholdMs`, `exceptionTelemetry`, `blockPolledKeys`, `skipGameCursor`, `clipCursor`, `pinGameCursor`,
   `imageProbe`, `forceCpu`, `cursorFile/Height/HotspotX/Y`, `cursorForce`, `modCursors`, `freezeWorld`, `freezeWorldSkipCapture`,
-  `consoleLog`, `loadStagger`/`loadBudgetMs`, `msaa`, `memoryLogMinutes`, `lowMemoryFloorMB`, `videoMemoryGuard`, `hibernateNeverShown`, `rendererThreads`, `throttleHiddenTimers`, `ulFiberMB`, `pageThread`, `loadingScreenPages`, `launcher` (`enabled`, `hide`), `pageGpu` / `asyncBudgetMs` / `asyncBudgetMB`, `keyFallback`, `keyMessages`, `gamepad` (`enabled`, `glyphs`, `trace`, the stick and repeat tuning); `animationTimerDelay` is ignored on 2.0, whose
+  `consoleLog`, `loadStagger`/`loadBudgetMs`, `msaa`, `memoryLogMinutes`, `lowMemoryFloorMB`, `videoMemoryGuard`, `hibernateNeverShown`, `rendererThreads`, `throttleHiddenTimers`, `ulFiberMB`, `pageThread`, `loadingScreenPages`, `launcher` (`enabled`, `hide`, `vrChord`, `padChord`), `pageGpu` / `asyncBudgetMs` / `asyncBudgetMB`, `keyFallback`, `keyMessages`, `gamepad` (`enabled`, `glyphs`, `trace`, the stick and repeat tuning); `animationTimerDelay` is ignored on 2.0, whose
   Free edition caps every View at 60 frames a second). Log: `...\SKSE\Magelight.log`.
 - **Desktop first**: any rendering question goes to `tools/desktop-harness` before a game cycle
   (our driver vs AppCore's on the same page; `inject.js` for live CSS bisects).
@@ -659,4 +659,10 @@ a PR that touches `src/`, `api/`, `gpu/`, `build.ps1` or the SDK.
     titles, and a pick carries only the list's number and an index, so the page cannot name a view to open; it
     shows another mod's text with `textContent`, and its
     `'__launcher'` / `'__launch'` messages are acted on only from the list's own view and on the game thread.
+    A script lists a view with `SetLauncherEntry`, under the script tier's own rule (`ScriptMayDrive`), and its
+    `open` is a ModEvent. The list's chords (`Magelight.json` `launcher.vrChord` / `padChord`, none by default, both
+    halves required) end in `Launcher::Toggle`, which opens the list only with UI mode off and closes only the
+    list: the VR one rides `VR::BindHostChord` (the bindings' key 0), the pad one is read in `GamepadSink`, which
+    keeps the chord's button from the game from that press to its release. Over the main menu the list is a
+    main-menu page and shows only views that are (`LauncherCore.h` `ListedHere`), since nothing else opens there.
     `tools/launcher-test` checks the rules.

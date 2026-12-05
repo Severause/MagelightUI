@@ -9,6 +9,9 @@ The first version: Magelight manifest mods on Cyberpunk 2077 2.5 (`../docs/CYBER
 
 - Pages drawn over the game in the Present hook, on D3D12, from Ultralight's CPU renderer on a thread of its own.
 - Manifest views: `path`, `layer`, `anchor`, `x`/`y`/`w`/`h`, `fullscreen`, `clickThrough`, `startVisible`, `hotkey`.
+- The mod list: a view with `"launcher"` in its manifest gets a card on one page of the host's own, opened with
+  Page Up (`settings.json` `"launcherKey"` moves the key, `"launcher": false` turns the list off). A pick opens the
+  view as its hotkey would. The page and its rules are the Skyrim host's.
 - `"curve": true` draws a view bent like the game's HUD, measured from the game's own HUD layer. A curved view
   that takes the mouse is hit-tested where it is drawn. Off for every view with `{"curve": false}` in the plugin
   folder's `settings.json`, or live with `Magelight_SetCurve` / `MagelightCP_GetApi(2)`'s `SetCurve`.

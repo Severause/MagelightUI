@@ -30,6 +30,7 @@ set(HOST_SOURCES
     src/Bridge.cpp
     src/Input.cpp
     src/Api.cpp
+    src/Launcher.cpp
     src/Log.cpp
     ${ULTRALIGHT_DIR}/platform/src/fonts/FontLoaderWin.cpp
     ${ULTRALIGHT_DIR}/platform/src/fonts/TextAnalysisSource.cpp)
@@ -104,3 +105,12 @@ add_custom_command(TARGET MagelightCP POST_BUILD
         "${STAGE_ROOT}/r6/scripts/MagelightDemo"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/scripts/cet/magelight"
         "${STAGE_ROOT}/bin/x64/plugins/cyber_engine_tweaks/mods/magelight")
+
+# The mod list's page, the Skyrim host's own (Launcher.h): the file system serves "resources/" from the plugin folder.
+# A target of its own, so an edit to the page alone restages it.
+set(LAUNCHER_PAGE "${CMAKE_CURRENT_SOURCE_DIR}/../views/launcher/index.html")
+add_custom_command(OUTPUT "${STAGE}/resources/launcher/index.html"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${STAGE}/resources/launcher"
+    COMMAND ${CMAKE_COMMAND} -E copy "${LAUNCHER_PAGE}" "${STAGE}/resources/launcher/index.html"
+    DEPENDS "${LAUNCHER_PAGE}")
+add_custom_target(mlcp_launcher_page ALL DEPENDS "${STAGE}/resources/launcher/index.html")

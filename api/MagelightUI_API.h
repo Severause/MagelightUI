@@ -691,8 +691,8 @@ namespace MAGELIGHT_API {
                                                             // "uiModeView" (1.10.0), "launcher" (1.11.0:
                                                             // the mod list, manifest "launcher" and
                                                             // SetViewLauncherEntry; 0 when
-                                                            // Magelight.json turned the list or the
-                                                            // toggle key off). The
+                                                            // Magelight.json turned the list off, or
+                                                            // left nothing that opens it). The
                                                             // page-injected window.__MAGELIGHT__.capabilities
                                                             // (SDK: host.can) and the SDK mock carry this same
                                                             // set under the camelCase spellings shown (the page
@@ -1124,9 +1124,11 @@ namespace MAGELIGHT_API {
         // user) on the game thread once UI mode is free: open your page your own way there (the form for a mod whose
         // open does more than show a view). Open it then or not at all; if another page took UI mode meanwhile your
         // RequestUIMode answers Busy as always. The call replaces the view's entry; desc == nullptr removes it.
-        // title and iconPath are copied. QueryCapability("launcher") is 0 when the player turned the list or the
-        // toggle key off: the entry is kept and nothing shows it, so keep your own key or power as well. The list
-        // has no VR or gamepad button of its own yet. Kept across reloads, hibernation and RebuildViewAtScale, ended
+        // title and iconPath are copied. QueryCapability("launcher") is 0 when the player turned the list off, or
+        // turned the toggle key off and set no chord for the list: the entry is kept and nothing shows it, so keep
+        // your own key or power as well. On VR and on a gamepad the list opens only with a chord the player set in
+        // Magelight.json; over the main menu it shows only views that are main-menu pages (SetViewMainMenu). Kept
+        // across reloads, hibernation and RebuildViewAtScale, ended
         // by DestroyView. Any thread. InvalidView for a view that is gone; Denied for a Hud or click-through view;
         // InvalidArgument for a short size, another flag, or an iconPath that is not absolute or not a .png or .jpg
         // (GetLastErrorMessage says which). An icon that is missing, too large or outside the folders pages read is
