@@ -1,5 +1,6 @@
 #include "Bridge.h"
 
+#include "Launcher.h"
 #include "Log.h"
 
 #include "../../src/InputCore.h"
@@ -71,7 +72,13 @@ JSValueRef Native(JSContextRef ctx, void* userData, JSObjectRef, JSObjectRef, si
         Log("bridge: view %d called as view '%s', refused", id, claimed.c_str());
         return JSValueMakeUndefined(ctx);
     }
-    if (channel.rfind("__", 0) == 0) return JSValueMakeUndefined(ctx);   // the host's reserved channels: none yet
+    // The host's own page talks to the host only: its reserved channels are the mod list's, and nothing it sends
+    // reaches a script.
+    if (id == launcher::View()) {
+        if (channel == "__launcher" || channel == "__launch") launcher::OnPageMessage(channel, Arg(ctx, argc, argv, 2));
+        return JSValueMakeUndefined(ctx);
+    }
+    if (channel.rfind("__", 0) == 0) return JSValueMakeUndefined(ctx);   // the host's reserved channels
     // A control character would split the CET door's record ('\x1f' separates its fields).
     if (channel.empty() || std::any_of(channel.begin(), channel.end(), [](unsigned char c) { return c < 0x20; })) {
         Log("bridge: view %d sent on an empty channel or one with a control character, refused", id);

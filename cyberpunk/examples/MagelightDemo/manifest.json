@@ -16,7 +16,8 @@
       "path": "views/panel/index.html",
       "layer": "panel",
       "x": 40, "y": 40, "w": 480, "h": 240,
-      "hotkey": "F11"
+      "hotkey": "F11",
+      "launcher": { "title": "Magelight demo panel" }
     }
   }
 }

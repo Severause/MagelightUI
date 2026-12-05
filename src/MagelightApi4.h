@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace Magelight { struct CursorSet; }   // Magelight.h
 
@@ -66,8 +67,31 @@ namespace Magelight::Api4 {
                                   std::uint32_t width, std::uint32_t height, ImageId* out);
     std::uint32_t HostVersionNumber();
 
+    // The host's own mod ("Magelight"), registered on first use; 0 = refused. Game thread.
+    ModId HostMod();
     // The host's own probe view, created through the v4 path (dogfood).
     ViewId CreateHostProbeView(const char* htmlPath, int x, int y, int w, int h);
+
+    // 1.11.0: the mod list (MagelightLauncher.h). A listed view is opened from the list as its hotkey would open it,
+    // paused when `pause`, or by its mod when `open` is set. title "" = the mod's display name; iconPath absolute,
+    // UTF-8, or "". Denied for a Hud or click-through view. Any thread.
+    Result ListViewInLauncher(ViewId view, const char* title, const char* iconPath, bool pause,
+                              MAGELIGHT_API::LauncherOpenFn open = nullptr, void* user = nullptr);
+    // The API's form of it: checks the desc; nullptr removes the row.
+    Result SetViewLauncherEntry(ViewId view, const MAGELIGHT_API::LauncherEntryDesc* desc);
+    struct LauncherRow {
+        ViewId view = 0;
+        std::string modId, viewName, modName, title, iconPath;
+        bool pause = false;
+        bool callback = false;   // its mod opens it (RunLauncherOpen)
+    };
+    // A view's row as it is now. False when the view is gone or not listed. Any thread.
+    bool LauncherRowOf(ViewId view, LauncherRow& out);
+    // Calls a listed view's open callback, guarded; a callback that faults loses its row. Game thread. False when
+    // the view, its row or its callback is gone, or the callback faulted.
+    bool RunLauncherOpen(ViewId view);
+    std::vector<LauncherRow> LauncherRows();   // every listed view that still exists, in no order. Any thread.
+    std::string ModIdOfView(ViewId view);      // the slug of the view's mod, "" = no such view. Any thread.
 
     // Page globals (InstallBridgeShims): the view's identity and the host's
     // capability table as JSON fragments for window.__MAGELIGHT__.
@@ -100,6 +124,10 @@ namespace Magelight::Api4 {
     // "while focused only this view's own key closes" rule. Shared by the
     // keyboard hotkeys and the VR controller bindings. Any thread.
     void DispatchViewAction(ViewId view, std::uint32_t action, const char* source);
+    // Whether DispatchViewAction would refuse to OPEN this view now: an engine menu, the console or game text entry
+    // is up (invariant 15). view 0 = a view that is no main-menu page. holdsUIMode: the view takes UI mode over from
+    // one that holds it, so the text entry that holder raised does not count. Game thread.
+    bool HotkeyOpenBlocked(ViewId view, bool holdsUIMode = false);
 
     // In-host consumers: RegisterMod without a ModDesc. A manifest mod with
     // the slug is adopted. script = the Papyrus tier: the mod is script-owned,

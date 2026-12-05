@@ -87,6 +87,9 @@ Magelight, current SKSE):
   panel closed and the note shown, Home opens the fullscreen drawer over it: the drawer's button works, and a click
   on the note still reaches it, hover and typing included; a click on the drawer takes the keyboard back and Home
   then closes it (content hit testing, 1.9.2).
+- With no page open, PageUp shows the mod list with two `Magelight.Badge` rows (1.11.0). Enter on `Badge panel`
+  opens the panel and Escape closes it; PageUp again, then Escape, closes the list; with the console open PageUp
+  shows nothing.
 - `Magelight.ReactConfig` opens with F8: UI mode takes the cursor, typing lands in the
   page, Escape closes, game controls resume.
 - A `Magelight.json` override (`toggleKey`) applies.

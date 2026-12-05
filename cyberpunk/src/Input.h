@@ -34,6 +34,10 @@ int UiModeView();                // 0 = none
 // UI mode from a script, as the view's hotkey and Escape do it; both post '__uimode' to the scripts. Any thread.
 bool OpenUIMode(int id);         // false for a HUD or click-through view, or no such view
 void CloseUIMode();
+void CloseUIMode(int id);        // only while `id` holds it
+// `to` takes UI mode from `from`, which closes: only while `from` holds it. False when it does not, or `to` cannot
+// take UI mode. Any thread.
+bool SwitchUIMode(int from, int to);
 // Atomics only, so the hooks that call them take no lock (a fault handler, the engine's state machine); Tick acts.
 void Disable();                  // drawing is off for the session: UI mode closes and never opens again
 bool Disabled();

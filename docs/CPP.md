@@ -330,7 +330,8 @@ change only, so a page that opts out that way cancels every event.
   From 1.9.0 the keyboard's Escape asks the view that has the keyboard (see
   "Sharing the keyboard"), and the gamepad's B the view holding UI mode.
   The host's toggle key (PageUp unless `Magelight.json` sets `toggleKey`)
-  always leaves UI mode, captured or not.
+  always leaves UI mode, captured or not. With UI mode off it opens the mod list when a
+  manifest view is listed (1.11.0, `MANIFEST.md`).
 - **Local servers.** Once the mod has called
   `SetNetworkPolicy(mod, NetworkPolicy::LoopbackOnly)` (required since
   0.30.0, see Network above), a page may `fetch()`
@@ -1047,6 +1048,45 @@ if (api->hostVersionNumber >= 10902 && api->QueryCapability("pageRoot") == 1)
   `UnregisterMod` too.
 - A URL that starts with `/` (`/MyMod/Scripts/Global.js`) does not resolve against the folder. Keep shared files on
   relative paths.
+
+## The mod list (1.11.0)
+
+The host has one page that lists the pages mods put in it. The player opens it with the host's toggle key (PageUp
+unless `Magelight.json` sets `toggleKey`) while no page holds UI mode, chooses a card and the page opens. A page
+listed there needs no key of its own. A manifest view joins with its `"launcher"` key (`MANIFEST.md`, "The mod
+list"); a view your plugin created joins with `SetViewLauncherEntry` (gate `hostVersionNumber >= 11100`):
+
+```cpp
+void OnPicked(MAGELIGHT_API::ViewId, void*) { MyMenu::Open(); }   // game thread
+
+if (api->hostVersionNumber >= 11100) {
+    MAGELIGHT_API::LauncherEntryDesc d{};
+    d.size = sizeof(d);
+    d.title = "Compass Plus";                 // nullptr or "" = your ModDesc.displayName
+    d.iconPath = iconAbsolutePathUtf8;        // a .png or .jpg in your mod's folder; nullptr = a drawn letter
+    d.open = &OnPicked;                       // nullptr = the host opens the view itself
+    api->SetViewLauncherEntry(view, &d);
+}
+```
+
+- **Who opens the view.** With `open` null the host does what a `BindHotkey` toggle does: `RequestUIMode`, paused
+  when `flags` has `kLauncherFlagPause`, and you get the usual `UIModeEntered`. With `open` set the host only closes
+  its list and calls you on the game thread once UI mode is free; open your page your own way there. Use the
+  callback when opening does more than show a view (you gather data first, pass your own UI-mode flags, or show
+  the view yourself). If another page took UI mode in between, your `RequestUIMode` answers `Busy` as always.
+- **The icon** is read by the host's page, so it must lie where pages may read: your mod's folder under
+  `Data\Magelight`, or a folder you gave `AddPageRoot`. PNG or JPEG, at most 256 KB; 256 x 256 is plenty, and
+  the card rounds its corners. An icon that is missing or too large is not an error: the card shows the title's
+  first letter.
+- **The title** is shown as one or two lines, at most 48 characters, with control characters removed.
+- **Keep your own way in.** `QueryCapability("launcher")` is 0 when the player turned the list off, or turned the
+  toggle key off and set no chord for the list (`Magelight.json`), and the player can hide single rows. On VR and
+  on a gamepad the list opens only with a chord the player set there (`launcher.vrChord`, `launcher.padChord`);
+  none is set by default. So a page the list is the only way to reach cannot be opened on those installs.
+- **At the main menu** the list shows only views that are main-menu pages (`SetViewMainMenu`, or a manifest's
+  `mainMenu`), since no other page opens there. Your `open` callback runs there too, for such a view.
+- The entry is kept across reloads, hibernation and `RebuildViewAtScale`. Calling again replaces it, `nullptr`
+  removes it, `DestroyView` ends it. A Hud or click-through view cannot be listed.
 
 ## Screen readers (1.10.0)
 

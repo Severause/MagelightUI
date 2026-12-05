@@ -207,6 +207,10 @@ namespace Magelight::VR {
     void BindHotkey(ViewId view, std::uint32_t button, std::uint32_t modifier,
                     std::uint8_t hand, std::uint32_t action);
     void UnbindView(ViewId view);   // drop bindings + any laser/keyboard state for a destroyed view
+    // 1.11.0: a chord of the host's own, with no view (the mod list's). cb gets view 0 on the PRESENT thread at the
+    // press, as BindHotkeyCallback's; button 0 or a null cb clears it. Never B / Y: the input sink's built-in exit
+    // does not ask about this chord (LauncherCore.h VRChordProblem).
+    void BindHostChord(std::uint32_t button, std::uint32_t modifier, std::uint8_t hand, HotkeyFn cb);
     // Does this view's mod bind `openvrButton` (vr::EVRButtonId) as its own
     // VR hotkey, with or without a modifier? The input sink asks before running
     // the built-in B/Y exit: a mod that bound B/Y owns open/close on that

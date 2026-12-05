@@ -11,7 +11,9 @@ loaded module. Changes are in [`CHANGELOG.md`](CHANGELOG.md).
 
 A mod is a folder `<game>/r6/magelight/<ModId>/` holding Magelight's `manifest.json` (`../docs/MANIFEST.md`) and its
 pages. Supported per view: `path`, `layer`, `anchor`, `x`/`y`/`w`/`h` (1080p pixels, scaled to the screen),
-`fullscreen`, `clickThrough`, `startVisible`, `hotkey`. Other Magelight keys are logged as unsupported and ignored.
+`fullscreen`, `clickThrough`, `startVisible`, `hotkey`, `launcher`. Other Magelight keys are logged as unsupported
+and ignored. A view with `"launcher"` gets a card in the host's mod list, which Page Up opens (`"launcherKey"` in
+the plugin folder's `settings.json` moves the key, `"launcher": false` turns the list off).
 `examples/MagelightDemo` is the example mod: a HUD (F10 shows and hides it) and a panel (F11), with its redscript
 half beside it in `examples/MagelightDemo.reds`. It is here, not in the repo's top-level `examples/`, because
 `build.ps1 -Examples` stages every folder there into the Skyrim build.

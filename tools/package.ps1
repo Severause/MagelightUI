@@ -82,7 +82,8 @@ else { Write-Warning "no examples in the stage (build.ps1 -Examples) - the Examp
 
 # What the runtime zip must still hold once the tools are out of it.
 foreach ($must in @("SKSE\Plugins\Magelight\license\EULA.txt", "SKSE\Plugins\Magelight\views\keyboard\index.html",
-                    "SKSE\Plugins\Magelight\views\gate\index.html", "SKSE\Plugins\Magelight\resources\icudt67l.dat",
+                    "SKSE\Plugins\Magelight\views\gate\index.html", "SKSE\Plugins\Magelight\views\launcher\index.html",
+                    "SKSE\Plugins\Magelight\resources\icudt67l.dat",
                     "SKSE\Plugins\Magelight\MgWCore.dll", "Scripts\Magelight.pex", "Interface\magelightfocus.swf")) {
     if (-not (Test-Path (Join-Path $runtime $must))) { throw "runtime zip is missing $must - the stage is incomplete" }
 }
