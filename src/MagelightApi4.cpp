@@ -1051,7 +1051,7 @@ namespace Magelight::Api4 {
             const bool wantPause = (flags & kUIModeFlagPause) != 0;
             if (switchTask) Magelight::SwitchUIModeView(view);
             Magelight::SetUIModePause(wantPause);
-            return Result::Ok;   // UIModeEntered (detail "switched") confirms a view change or a reclaim
+            return Result::Ok;   // UIModeEntered confirms a view change or a reclaim; a same-view re-request sends none
         }
         if (busy) {
             std::string requester;
