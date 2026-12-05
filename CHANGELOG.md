@@ -77,6 +77,11 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 
 ### What players notice
 
+- **Pages get normal typing when the game holds the keyboard exclusively.** Skyrim asks for the keyboard exclusively for
+  whatever window is active while it starts. On PCs where that succeeds Windows sends the game's window no keys, so a
+  page got none until an alt-tab, or (from 1.7.0) only what the key fallback passed on. Magelight now turns the window's
+  key messages on while a page has the keyboard, and off again after it. `Magelight.log`: `the game holds the keyboard
+  exclusively`. Flat only. `"keyMessages": false` in `Magelight.json` turns it off.
 - **Held keys repeat when the game's window gets no keys.** On some PCs, and with SimpleIME, Magelight passes keys to
   the page itself (`Magelight.log`: `reached DirectInput but not the window - passed on`). A key held down there acted
   once, so Backspace had to be tapped for every letter. It now repeats at the player's Windows keyboard delay and rate;

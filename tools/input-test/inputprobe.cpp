@@ -14,6 +14,7 @@
 //            element in Ultralight's WebKit (pointer-events, <html> and <body>, an iframe), and a page that replaces
 //            elementFromPoint or __mlHit (checked)
 //   lostkeys what the muted keyboard poll passes on, Input::LostKeys: only keys the window never got (checked)
+//   keymessages  turning the window's key messages on and back under an exclusive keyboard, Input::KeyMessages (checked)
 //   keys, dead, state, mouse, wheel   the matrix the design was made from (printed, a few checks): the events
 //            Magelight 1.x built by hand, the bare 2.0 constructor and MakeKeyEvent side by side; the es-419 layout's
 //            AltGr, ñ and dead key, and the dead key a layout holds; when the constructor reads the keyboard state;
@@ -1881,6 +1882,108 @@ static void LostKeysTest()
     }
 }
 
+// Input::KeyMessages over a registration DirectInput keeps: flags 0x230 exclusive, 0x200 with the messages on. Each step
+// as "<result> <flags> <taken> <sets>"; a give-back's result is Nothing 0, Given 1, Theirs 2, Retry 3.
+static void KeyMessagesTest()
+{
+    struct Run {
+        using KM = In::KeyMessages;
+        KM keys;
+        RAWINPUTDEVICE reg{ 1, 6, 0x230, reinterpret_cast<HWND>(1) };
+        KM::Read read = KM::Read::Found;
+        bool refuse = false;
+        int sets = 0;
+        KM::Read Get(RAWINPUTDEVICE& d) const { if (read == KM::Read::Found) d = reg; return read; }
+        bool Set(const RAWINPUTDEVICE& d) { if (refuse) return false; reg = d; ++sets; return true; }
+        std::string Take()
+        {
+            return Now(keys.Take([&](RAWINPUTDEVICE& d) { return Get(d); }, [&](const RAWINPUTDEVICE& d) { return Set(d); }));
+        }
+        std::string GiveBack()
+        {
+            return Now(static_cast<int>(keys.GiveBack([&](RAWINPUTDEVICE& d) { return Get(d); },
+                                                      [&](const RAWINPUTDEVICE& d) { return Set(d); })));
+        }
+        std::string Now(int r) const
+        {
+            char b[48];
+            std::snprintf(b, sizeof(b), "%d %lx %d %d", r, reg.dwFlags, keys.Taken(), sets);
+            return b;
+        }
+    };
+    {
+        Run r;
+        Expect("nothing to give back before it took anything", r.GiveBack(), "0 230 0 0");
+        Expect("an exclusive keyboard loses NOLEGACY alone", r.Take(), "1 200 1 1");
+        Expect("asking again changes nothing", r.Take(), "0 200 1 1");
+        Expect("and gets it back", r.GiveBack(), "1 230 0 2");
+        Expect("once", r.GiveBack(), "0 230 0 2");
+        Expect("the next page takes it again", r.Take(), "1 200 1 3");
+        r.reg.dwFlags = 0x230;
+        Expect("DirectInput reacquired (alt-tab): its registration stays", r.GiveBack(), "2 230 0 3");
+    }
+    {
+        Run r;
+        r.Take();
+        r.reg.dwFlags = 0x230;
+        Expect("reacquired under a page: taken again", r.Take(), "1 200 1 2");
+        Expect("with what it was to go back to", r.GiveBack(), "1 230 0 3");
+    }
+    {
+        Run r;
+        r.Take();
+        r.read = Run::KM::Read::None;
+        Expect("unacquired under a page (alt-tab): nothing to take", r.Take(), "0 200 1 1");
+        Expect("and nothing is registered for it", r.GiveBack(), "0 200 0 1");
+    }
+    {
+        Run r;
+        r.Take();
+        r.read = Run::KM::Read::None;
+        r.Take();
+        r.read = Run::KM::Read::Found;
+        r.reg.dwFlags = 0x230;
+        Expect("reacquired after such a page: the window's keys are over", r.GiveBack(), "2 230 0 1");
+    }
+    {
+        Run r;
+        r.Take();
+        r.read = Run::KM::Read::Failed;
+        Expect("a failed read is tried again", r.GiveBack(), "3 200 1 1");
+        r.read = Run::KM::Read::Found;
+        r.refuse = true;
+        Expect("and so is a refused change", r.GiveBack(), "3 200 1 1");
+        r.refuse = false;
+        Expect("until it goes", r.GiveBack(), "1 230 0 2");
+    }
+    {
+        Run r;
+        r.Take();
+        r.reg.dwFlags = 0x230;
+        r.refuse = true;
+        Expect("a refused second take keeps the first to settle", r.Take(), "0 230 1 1");
+        Expect("which is DirectInput's by then", r.GiveBack(), "2 230 0 1");
+    }
+    {
+        Run r;
+        r.Take();
+        r.reg.hwndTarget = reinterpret_cast<HWND>(2);
+        Expect("another component's registration is left alone", r.GiveBack(), "0 200 0 1");
+    }
+    {
+        Run r;
+        r.reg.dwFlags = 0x100;
+        Expect("a shared keyboard is left alone", r.Take(), "0 100 0 0");
+        r.reg.dwFlags = RIDEV_PAGEONLY;
+        Expect("RIDEV_PAGEONLY is not NOLEGACY", r.Take(), "0 20 0 0");
+        r.reg.dwFlags = 0x230 | RIDEV_APPKEYS;
+        Expect("APPKEYS, which needs NOLEGACY, goes with it", r.Take(), "1 200 1 1");
+        Expect("and comes back", r.GiveBack(), "1 630 0 2");
+        r.refuse = true;
+        Expect("a refused change is not taken", r.Take(), "0 630 0 2");
+    }
+}
+
 // ── hittest: the page function behind content hit testing ────────────────
 // A 700x500 page: a wrapper over the whole window that opts out of the pointer, and in it a panel that opts back in
 // (with a child), a box that does not, a transparent handle that does, and an iframe.
@@ -1940,7 +2043,7 @@ static void HitTestTest()
 
 static int ToolMain(int argc, char** argv)
 {
-    if (argc < 2) { std::printf("usage: inputprobe <sdkDir> [paths|polled|polledcontrol|release|leave|guard|routes|queue|hittest|lostkeys|keys|dead|state|mouse|wheel|contextmenu|menufault|armfault ...]\n"); return 2; }
+    if (argc < 2) { std::printf("usage: inputprobe <sdkDir> [paths|polled|polledcontrol|release|leave|guard|routes|queue|hittest|lostkeys|keymessages|keys|dead|state|mouse|wheel|contextmenu|menufault|armfault ...]\n"); return 2; }
     const std::string sdk = argv[1];
     std::vector<std::string> want;
     for (int i = 2; i < argc; ++i) want.push_back(argv[i]);
@@ -1968,6 +2071,7 @@ static int ToolMain(int argc, char** argv)
     if (on("queue")) QueueTest();
     if (on("hittest")) HitTestTest();
     if (on("lostkeys")) LostKeysTest();
+    if (on("keymessages")) KeyMessagesTest();
     if (on("keys")) { NewView(); KeysTest(); }
     if (on("dead")) { NewView(); DeadTest(); }
     if (on("state")) { NewView(); StateTest(); }

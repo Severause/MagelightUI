@@ -122,6 +122,7 @@ namespace Magelight {
     //                         // operation (one always finishes; 0 = no limit)
     //   "asyncBudgetMB": 8    // pageGpu async: the same for the data it uploaded, in MB (0 = no limit)
     //   "keyFallback": true   // 1.7.0: keys that reach DirectInput but not the window go to the page anyway (flat only)
+    //   "keyMessages": true   // 1.10.1: an exclusive keyboard sends the window keys while a page has it (flat only)
     //   "vr": { "enabled": true, "submitViews": true, "mirror": true, "alpha": "straight",
     //            "beam": true, "beamAlpha": 0.55, "cursorScale": 0.012, "cursorDot": true,   // laser-end pointer: a point (0.26.12); false = the arrow art
     //            "suppressRuntimeLaser": true, "aimUseTip": true, "aimPitchDeg": -35,
@@ -194,6 +195,8 @@ namespace Magelight {
     static constexpr int kMinFiberMb = 8;
     // Magelight.json "keyFallback" (1.7.0): see LostKeys in the keyboard poll.
     static bool s_keyFallback = true;
+    // Magelight.json "keyMessages" (1.10.1): see Input::KeyMessages.
+    static bool s_keyMessages = true;
     // Magelight.json "pageThread" (1.7.0, default on, flat only): Ultralight on a thread of its own (PageThreadMain),
     // the game thread only running its recorded GPU work and drawing its views. LoadHostSettings makes it Wanted; render
     // init asks the device (StartPageThread), then it is On or Off for the session. Its stack is ulFiberMB (8 when that
@@ -513,6 +516,10 @@ namespace Magelight {
     // which is stale here.
     static constexpr UINT kKeyFocusMsg = WM_APP + 0x4F4A;
     static constexpr UINT kPassedKeyMsg = WM_APP + 0x4F4B;
+    // Input::KeyMessages: wparam 1 turns the window's key messages on, 0 gives the keyboard back as it was.
+    static constexpr UINT kKeyMessagesMsg = WM_APP + 0x4F4C;
+    static std::atomic<bool> s_keyMessagesTaken{ false };   // the window thread writes it
+    static void AskKeyMessages();
     static bool s_handlingPassedKey = false;   // window thread
     // The modifiers and lock keys a passed key is read with (Input::NotePassedKey): the live state has moved on by the
     // time it goes out, and the thread's key state is stale here. The window thread writes it; the poll reads NumLock.
@@ -686,6 +693,7 @@ namespace Magelight {
             if (auto it = j.find("asyncBudgetMB"); it != j.end() && it->is_number())
                 s_asyncBudgetBytes = static_cast<std::uint64_t>(std::clamp(it->get<double>(), 0.0, 4096.0) * 1048576.0);
             if (auto it = j.find("keyFallback"); it != j.end() && it->is_boolean()) s_keyFallback = it->get<bool>();
+            if (auto it = j.find("keyMessages"); it != j.end() && it->is_boolean()) s_keyMessages = it->get<bool>();
             if (auto it = j.find("logLevel"); it != j.end() && it->is_string()) {
                 const std::string l = HotkeyNames::Lower(it->get<std::string>());
                 const auto lvl = l == "trace" ? spdlog::level::trace : l == "debug" ? spdlog::level::debug
@@ -4413,6 +4421,7 @@ namespace Magelight {
         // Before s_focused: the keyboard poll must not run the last session's keys in this one.
         if (on) { s_escLogSession.store(20); s_keySession.fetch_add(1); }
         s_focused.store(on);
+        if (on) AskKeyMessages();
         if (!on) s_lastUIModeView.store(uiView);
         s_focusMenuHideSeen.store(false);   // a hide from an earlier session is no news about this one
         if (on) s_uiModeEnteredMs.store(GetTickCount64());
@@ -5134,6 +5143,139 @@ namespace Magelight {
                         reinterpret_cast<std::uintptr_t>(before), GetFocus() == s_hwnd ? "took" : "refused");
     }
 
+    static Input::KeyMessages::Read GetKeyboardRegistration(RAWINPUTDEVICE& out)
+    {
+        using Read = Input::KeyMessages::Read;
+        std::vector<RAWINPUTDEVICE> all;
+        for (int tries = 0; tries < 4; ++tries) {   // another thread may register one between the two calls
+            UINT n = 0;
+            if (GetRegisteredRawInputDevices(nullptr, &n, sizeof(RAWINPUTDEVICE)) == static_cast<UINT>(-1) && !n)
+                return Read::Failed;
+            if (!n) return Read::None;
+            all.assign(n, {});
+            const UINT got = GetRegisteredRawInputDevices(all.data(), &n, sizeof(RAWINPUTDEVICE));
+            if (got == static_cast<UINT>(-1)) continue;
+            for (UINT i = 0; i < got && i < all.size(); ++i)
+                if (all[i].usUsagePage == 1 && all[i].usUsage == 6) { out = all[i]; return Read::Found; }
+            return Read::None;
+        }
+        return Read::Failed;
+    }
+
+    static DWORD s_rawInputError = 0;   // window thread
+    static bool SetKeyboardRegistration(const RAWINPUTDEVICE& d)
+    {
+        if (RegisterRawInputDevices(&d, 1, sizeof(d))) return true;
+        s_rawInputError = GetLastError();
+        return false;
+    }
+
+    static void AskKeyMessages()
+    {
+        if (s_keyMessages && s_hwnd && !VR::IsVRRuntime()) PostMessageW(s_hwnd, kKeyMessagesMsg, 1, 0);
+    }
+
+    static constexpr int kFirstKeyVk = VK_BACK;   // below it are the mouse buttons
+
+    static bool AnyKeyDown()
+    {
+        for (int vk = kFirstKeyVk; vk < 255; ++vk) {
+            if (vk >= VK_OEM_ATTN && vk <= VK_OEM_BACKTAB) continue;   // Japanese mode keys: one of a pair stays down
+            if (MlGetAsyncKeyState(vk) & 0x8000) return true;
+        }
+        return false;
+    }
+
+    // The window thread hears of no release from here on, so nothing may be left held in its key state.
+    static void ReleaseKeyState()
+    {
+        BYTE ks[256]{};
+        if (!GetKeyboardState(ks)) return;
+        for (int vk = kFirstKeyVk; vk < 256; ++vk) ks[vk] &= 1;
+        SetKeyboardState(ks);
+    }
+
+    // Without key messages the window thread's key state stood still. Left so, a key held since before would count as
+    // newly pressed at its next auto-repeat (the key that opened the page would close it) and text would follow the old
+    // Caps Lock. The toggles come from a thread of its own, whose key state starts from the keyboard's.
+    static void SyncKeyStateAfterSilence()
+    {
+        BYTE ks[256]{};
+        if (!GetKeyboardState(ks)) return;
+        for (int vk = kFirstKeyVk; vk < 256; ++vk)
+            ks[vk] = static_cast<BYTE>((ks[vk] & 1) | (MlGetAsyncKeyState(vk) & 0x8000 ? 0x80 : 0));
+        static constexpr int kLocks[] = { VK_CAPITAL, VK_NUMLOCK, VK_SCROLL, VK_KANA };
+        static constexpr int kRead = 1 << 8;
+        using Locks = std::atomic<int>;
+        auto locks = std::make_shared<Locks>(0);
+        auto arg = std::make_unique<std::shared_ptr<Locks>>(locks);
+        const HANDLE h = CreateThread(nullptr, 0, [](void* p) -> DWORD {
+            const std::unique_ptr<std::shared_ptr<Locks>> out(static_cast<std::shared_ptr<Locks>*>(p));
+            MSG m;
+            PeekMessageW(&m, nullptr, WM_USER, WM_USER, PM_NOREMOVE);   // gives the thread its key state
+            int bits = kRead;
+            for (int i = 0; i < 4; ++i) bits |= (MlGetKeyState(kLocks[i]) & 1) << i;
+            (*out)->store(bits);
+            return 0;
+        }, arg.get(), 0, nullptr);
+        if (h) {
+            arg.release();
+            WaitForSingleObject(h, 100);   // not for ever: a thread start waits for the loader lock
+            CloseHandle(h);
+        }
+        if (const int bits = locks->load(); bits & kRead)
+            for (int i = 0; i < 4; ++i)
+                ks[kLocks[i]] = static_cast<BYTE>((ks[kLocks[i]] & 0x80) | ((bits >> i) & 1));
+        SetKeyboardState(ks);
+    }
+
+    // kKeyMessagesMsg. Both halves run on the window thread in one go, so no key message comes between them.
+    static void HandleKeyMessages(bool on)
+    {
+        static Input::KeyMessages s_messages;
+        static std::uint64_t s_asked = 0, s_quiet = 0;   // since when it was asked to give back, and no key was down
+        static bool s_releaseAgain = false;
+        static int s_left = 12;
+        if (on != (s_focused.load() && !s_renderDead.load())) return;   // the page closed, or another opened, meanwhile
+        if (on) {
+            s_asked = s_quiet = 0;
+            s_releaseAgain = false;
+            if (s_messages.Take(GetKeyboardRegistration, SetKeyboardRegistration)) {
+                SyncKeyStateAfterSilence();
+                if (s_left-- > 0)
+                    SKSE::log::info("Magelight: the game holds the keyboard exclusively (raw input flags {:#x}), which "
+                                    "keeps keys from the window - key messages on while a page has the keyboard",
+                                    s_messages.FlagsWere());
+            } else if (RAWINPUTDEVICE d{}; !s_messages.Taken() && s_left > 0 &&
+                       GetKeyboardRegistration(d) == Input::KeyMessages::Read::Found && Input::KeyMessages::Silent(d)) {
+                --s_left;
+                SKSE::log::warn("Magelight: the game holds the keyboard exclusively (raw input flags {:#x}) and Windows "
+                                "refused to turn key messages on ({})", d.dwFlags, s_rawInputError);
+            }
+        } else if (s_releaseAgain) {
+            s_releaseAgain = false;
+            ReleaseKeyState();
+        } else {
+            // Not while a key is down: the window should hear the release of the one that closed the page. A key that
+            // never reads as up (a lost release, an overlay's hook) must not keep the keyboard shared for good.
+            const std::uint64_t now = GetTickCount64();
+            if (!s_asked) s_asked = now;
+            if (AnyKeyDown()) s_quiet = 0;
+            else if (!s_quiet) s_quiet = now;
+            if (!(s_quiet && now - s_quiet >= 100) && now - s_asked < 5000) return;
+            const auto back = s_messages.GiveBack(GetKeyboardRegistration, SetKeyboardRegistration);
+            if (back == Input::KeyMessages::Back::Retry) return;
+            // Again at the next ask: a press still queued behind this message marks its key held once more. Nothing
+            // means messages may still be flowing, so a held key is left to them.
+            s_releaseAgain = back != Input::KeyMessages::Back::Nothing;
+            if (s_releaseAgain || s_quiet) ReleaseKeyState();
+            s_asked = s_quiet = 0;
+            if (back == Input::KeyMessages::Back::Given && s_left > 0)
+                SKSE::log::info("Magelight: the keyboard is the game's alone again");
+        }
+        s_keyMessagesTaken.store(s_messages.Taken() || s_releaseAgain);
+    }
+
     // A key from the poll, through the path a window key takes, so Escape and bound hotkeys decide as usual. Window thread.
     static void HandlePassedKey(WPARAM vk, LPARAM lparam)
     {
@@ -5172,6 +5314,7 @@ namespace Magelight {
     {
         GameTask::Scope pumpScope;   // posts from here go through the pump (MagelightGameTask.h)
         if (msg == kKeyFocusMsg) { RestoreKeyFocus(); return 0; }
+        if (msg == kKeyMessagesMsg) { HandleKeyMessages(wparam != 0); return 0; }
         if (msg == kPassedKeyMsg) {
             if (s_focused.load() && !s_renderDead.load()) HandlePassedKey(wparam, lparam);
             return 0;
@@ -12805,8 +12948,8 @@ float4 ps_straight(VSOut i) : SV_Target {
     // Poll (BSIInputDevice vfunc 02); while a page is focused that poll is
     // skipped, so NO keyboard button event exists engine-wide — nothing for
     // a hook, a sink, or a Papyrus OnKeyDown to act on. The page keeps
-    // typing through the window proc (WM_KEYDOWN / WM_CHAR are the OS, not
-    // DirectInput), and Escape / bound hotkeys keep working through the
+    // typing through the window proc (WM_KEYDOWN / WM_CHAR; an exclusive
+    // keyboard has none: Input::KeyMessages), and Escape / bound hotkeys keep working through the
     // same path. Mouse and gamepad devices are untouched. While muted the
     // hook still DRAINS DirectInput's buffered queue into the engine's state
     // arrays (see the body) — skipping the read outright let the typed keys
@@ -12884,6 +13027,17 @@ float4 ps_straight(VSOut i) : SV_Target {
                 SKSE::log::info("Magelight: keyboard device read answers {:#x}", static_cast<std::uint32_t>(hr));
         }
 
+        // The window thread decides when (HandleKeyMessages), so it is asked until it has.
+        void GiveKeyMessagesBack()
+        {
+            static std::uint64_t s_asked = 0;   // the poll's thread
+            if (!s_keyMessagesTaken.load() || !s_hwnd) return;
+            const std::uint64_t now = GetTickCount64();
+            if (now - s_asked < 50) return;
+            s_asked = now;
+            PostMessageW(s_hwnd, kKeyMessagesMsg, 0, 0);
+        }
+
         void Hook_KeyboardPoll(RE::BSWin32KeyboardDevice* self, float dt)
         {
             // VR (0.17.3): the mute is NOT applied. Typing, Escape and the
@@ -12917,6 +13071,9 @@ float4 ps_straight(VSOut i) : SV_Target {
                                          Input::RepeatTiming::OfWindows());
                         LogKeyFocus("at UI mode entry");
                     }
+                    // Again and again: another plugin reacquiring a keyboard of its own would end them mid-page.
+                    static std::uint64_t s_asked = 0;   // the poll's thread
+                    if (firstRead || now - s_asked >= 1000) { s_asked = now; AskKeyMessages(); }
                     auto& rd = self->GetRuntimeData();
                     if (auto* dev = reinterpret_cast<REX::W32::IDirectInputDevice8A*>(rd.dInputDevice)) {
                         REX::W32::DIDEVICEOBJECTDATA buf[32];
@@ -12949,6 +13106,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 return;
             }
             if (s_origKeyboardPoll) s_origKeyboardPoll(self, dt);
+            GiveKeyMessagesBack();
         }
 
         void InstallKeyboardMute()

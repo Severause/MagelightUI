@@ -326,6 +326,63 @@ namespace Magelight::Input {
         int passed_ = 0;
     };
 
+    // Why a window hears no keys: the game asks DirectInput for the keyboard exclusively, for whatever window is active
+    // at that moment (with none the request fails and the keyboard stays shared). An exclusive keyboard is a raw input
+    // registration with RIDEV_NOLEGACY, which ends key messages for the whole process. While a page holds the keyboard
+    // that one flag comes off the registration; DirectInput goes on reading through it, so no key event is lost, which
+    // reacquiring the device would not promise. A registration DirectInput made anew meanwhile is left as it is.
+    // get(RAWINPUTDEVICE&): the process's keyboard registration. set(const RAWINPUTDEVICE&): replaces it, false when
+    // refused. One thread.
+    class KeyMessages {
+    public:
+        enum class Read { None, Found, Failed };
+        enum class Back { Nothing, Given, Theirs, Retry };   // Theirs: NOLEGACY is back already, by a new registration
+
+        // Whether it turned the messages on now. Safe to ask again and again while a page has the keyboard.
+        template <class Get, class Set>
+        bool Take(Get&& get, Set&& set)
+        {
+            RAWINPUTDEVICE now{};
+            if (get(now) != Read::Found || (taken_ && Same(now, shared_))) return false;
+            if (!Silent(now)) { taken_ = false; return false; }
+            RAWINPUTDEVICE shared = now;
+            shared.dwFlags &= ~static_cast<DWORD>(RIDEV_NOLEGACY | RIDEV_APPKEYS);   // APPKEYS needs NOLEGACY
+            if (!set(shared)) return false;
+            was_ = now;
+            shared_ = shared;
+            return taken_ = true;
+        }
+
+        template <class Get, class Set>
+        Back GiveBack(Get&& get, Set&& set)
+        {
+            if (!taken_) return Back::Nothing;
+            RAWINPUTDEVICE now{};
+            const Read read = get(now);
+            if (read == Read::Failed) return Back::Retry;
+            if (read == Read::Found && Same(now, shared_)) {
+                if (!set(was_)) return Back::Retry;
+                taken_ = false;
+                return Back::Given;
+            }
+            taken_ = false;
+            return read == Read::Found && Silent(now) ? Back::Theirs : Back::Nothing;
+        }
+
+        bool Taken() const { return taken_; }
+        DWORD FlagsWere() const { return was_.dwFlags; }
+        static bool Silent(const RAWINPUTDEVICE& d) { return (d.dwFlags & RIDEV_NOLEGACY) == RIDEV_NOLEGACY; }
+
+    private:
+        static bool Same(const RAWINPUTDEVICE& a, const RAWINPUTDEVICE& b)
+        {
+            return a.dwFlags == b.dwFlags && a.hwndTarget == b.hwndTarget;
+        }
+
+        RAWINPUTDEVICE was_{}, shared_{};
+        bool taken_ = false;
+    };
+
     // The polled-keys filter's test of a module's file path, lower case: another mod's SKSE plugin, a DLL under
     // SKSE\Plugins outside Magelight's runtime folder. By folder name, not the runtime path the host knows: under MO2
     // a module's file name is its real path in the mod's folder, while the host's is the virtual Data path. WebCore,
