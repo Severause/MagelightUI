@@ -134,6 +134,27 @@ namespace MAGELIGHT_API {
             return m_v4->AddPageRoot(m_mod, absFolder) == Result::Ok;
         }
 
+        /// List a view in the host's mod list, the page the host's toggle key
+        /// opens (SetViewLauncherEntry; docs/CPP.md "The mod list"). title
+        /// nullptr = this mod's display name; iconAbsPath a .png or .jpg in
+        /// your mod's folder, nullptr = a drawn letter. With `open` the host
+        /// calls it on the game thread and you open the page yourself; without
+        /// it the host opens the view as a hotkey toggle would, paused when
+        /// `pause`. False when the host is older than 1.11.0 or refuses.
+        bool listInLauncher(ViewId view, const char* title, const char* iconAbsPath,
+                            LauncherOpenFn open = nullptr, void* user = nullptr, bool pause = false)
+        {
+            if (!m_v4 || !m_mod || m_v4->hostVersionNumber < 11100) return false;
+            LauncherEntryDesc d{};
+            d.size = sizeof(d);
+            d.flags = pause ? kLauncherFlagPause : 0;
+            d.title = title;
+            d.iconPath = iconAbsPath;
+            d.open = open;
+            d.user = user;
+            return m_v4->SetViewLauncherEntry(view, &d) == Result::Ok;
+        }
+
         /// For an assistive plugin: fn hears the page core's accessibility
         /// messages from every mod's shown pages (SetAccessibilityListener; one
         /// JSON object per call, the page's own text: parse it as untrusted),

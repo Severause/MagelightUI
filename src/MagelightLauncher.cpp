@@ -27,15 +27,17 @@ namespace Magelight::Launcher {
         constexpr std::uint32_t kHibernateMs = 60000;
 
         // The two atomics are read from any thread. Everything else is the game thread's: the settings load, the
-        // toggle key's task and the tasks the page's messages are posted as.
+        // toggle key's task, the tasks the page's messages are posted as and the host mod's UIModeExited task.
         std::atomic<bool> s_enabled{ true };
         std::atomic<std::uint64_t> s_view{ 0 };
         std::vector<std::string> s_hide;
 
-        struct Target { ViewId view; bool pause; std::string label; };
+        struct Target { ViewId view; std::string label; };
         std::uint32_t s_open = 0;           // counts the lists sent: a pick names the one it was made in
         std::vector<Target> s_targets;      // that list's rows, in the page's order; empty once one was opened
         std::string s_payload;              // its message, for a page that reloads while the list is up
+        ViewId s_pendingOpen = 0;           // a picked view its mod opens, until the list's exit has run
+        std::string s_pendingLabel;
 
         bool IsView(ViewId view)
         {
@@ -70,7 +72,6 @@ namespace Magelight::Launcher {
                 e.title = CleanTitle(row.title.empty() ? row.modName : row.title);
                 if (e.title.empty()) e.title = CleanTitle(row.modId);
                 e.iconUrl = IconUrl(row.iconPath);
-                e.pause = row.pause;
                 out.push_back(std::move(e));
             }
             Sort(out);
@@ -130,7 +131,8 @@ namespace Magelight::Launcher {
         {
             ++s_open;
             s_targets.clear();
-            for (const Entry& e : entries) s_targets.push_back(Target{ static_cast<ViewId>(e.view), e.pause, e.key });
+            for (const Entry& e : entries)
+                s_targets.push_back(Target{ static_cast<ViewId>(e.view), e.key });
             s_payload = PayloadJson(entries, s_open);
             Magelight::InteropCall(list, "__launcher", s_payload);
         }
@@ -141,7 +143,8 @@ namespace Magelight::Launcher {
         }
 
         // Game thread. The picked view is queued behind the list, then the list lets go: the queue enters the view
-        // once the list's exit has run, so its mod sees the UIModeEntered its own hotkey would give it.
+        // once the list's exit has run, so its mod sees the UIModeEntered its own hotkey would give it. A view its
+        // mod opens is not queued: the list lets go, and OnHostUIModeExited calls the mod once that exit has run.
         void Pick(std::uint32_t open, std::size_t index)
         {
             if (open != s_open || index >= s_targets.size() || !ListHoldsUIMode()) return;
@@ -153,8 +156,23 @@ namespace Magelight::Launcher {
                 Close(list);
                 return;
             }
-            const std::uint32_t flags = kUIModeFlagQueue | (t.pause ? kUIModeFlagPause : kUIModeFlagNone);
-            if (!Magelight::IsViewValid(t.view) || Api4::RequestUIMode(t.view, flags) != Result::Ok) {
+            // The row as it is now, not as the list was sent: a plugin can change or remove its row at any time.
+            Api4::LauncherRow row;
+            const bool listed = Magelight::IsViewValid(t.view) && Api4::LauncherRowOf(t.view, row);
+            if (listed && row.callback) {
+                s_pendingOpen = t.view;
+                s_pendingLabel = t.label;
+                if (Api4::ReleaseUIMode(Api4::HostMod()) != Result::Ok) {
+                    s_pendingOpen = 0;
+                    Close(list);
+                    return;
+                }
+                s_targets.clear();   // one view opened a list
+                Magelight::ShowView(list, false);
+                return;
+            }
+            const std::uint32_t flags = kUIModeFlagQueue | (listed && row.pause ? kUIModeFlagPause : kUIModeFlagNone);
+            if (!listed || Api4::RequestUIMode(t.view, flags) != Result::Ok) {
                 // The row cannot be opened: the page gets the list again without it, or the list closes when it
                 // was the last one.
                 SKSE::log::warn("Magelight[launcher]: {} could not be opened - left out of the list", t.label);
@@ -188,6 +206,7 @@ namespace Magelight::Launcher {
     bool Open()
     {
         if (!s_enabled.load()) return false;
+        s_pendingOpen = 0;
         const std::vector<Entry> entries = Build();
         if (entries.empty()) return false;
         if (Api4::HotkeyOpenBlocked(0)) {
@@ -199,6 +218,19 @@ namespace Magelight::Launcher {
         SendList(list, entries);
         Api4::DispatchViewAction(list, kHotkeyActionToggleUIMode, "toggle");
         return true;
+    }
+
+    void OnHostUIModeExited(ViewId exited)
+    {
+        if (!s_pendingOpen || !IsView(exited)) return;
+        const ViewId view = s_pendingOpen;
+        s_pendingOpen = 0;
+        // A later task: a request queued behind the list (another mod's) enters first, as the queue promises it.
+        GameTask::Post([view, label = std::move(s_pendingLabel)]() {
+            SKSE::log::info("Magelight[launcher]: opening {} (its mod opens it)", label);
+            if (!Magelight::IsViewValid(view) || !Api4::RunLauncherOpen(view))
+                SKSE::log::warn("Magelight[launcher]: {} was not opened - its view or its row is gone", label);
+        });
     }
 
     void OnPageMessage(ViewId view, const std::string& name, const std::string& arg)

@@ -137,7 +137,7 @@ view `"launcher"` and it gets a row in the host's mod list:
 
 - **Opening it.** The host's toggle key (PageUp unless `Magelight.json` sets `toggleKey`) opens the list while no page
   holds UI mode, and never over an engine menu, the console or the game's own text entry. Arrow keys or the mouse
-  choose a row, Enter or a click opens it, typing filters the list, Escape or the toggle key closes it. A gamepad
+  choose a card, Enter or a click opens it, typing searches the list, Escape or the toggle key closes it. A gamepad
   works in the open list (d-pad, A, B). With no listed view installed the key does what it always did: it only
   leaves UI mode.
 - **What your page sees.** Nothing new. The view enters UI mode as it does from its `hotkey` (the same `__uimode`
@@ -150,8 +150,8 @@ view `"launcher"` and it gets a row in the host's mod list:
   `"launcher": { "hide": ["CompassPlus/config"] }` leaves rows out, by `ModId/viewName` as in `hotkeys`. The list
   opens only with the toggle key, so `"toggleKey": 0` turns it off as well. A page that has no `hotkey` cannot be
   opened on an install where the list is off or its row is hidden.
-- **Not in it yet:** a view created by a DLL or a script (only a manifest view can be listed), a controller or VR
-  button that opens the list, and the main menu.
+- **A view your plugin creates** is listed with `SetViewLauncherEntry` instead (`docs/CPP.md`, "The mod list").
+- **Not in it yet:** a view created by a script, a controller or VR button that opens the list, and the main menu.
 
 The list is a launcher and nothing more: it draws no settings for you. `QueryCapability("launcher")` (a page:
 `__MAGELIGHT__.capabilities.launcher`) is 1 while the player can open the list, and 0 when `Magelight.json` turned

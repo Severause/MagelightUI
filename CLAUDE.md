@@ -648,10 +648,14 @@ a PR that touches `src/`, `api/`, `gpu/`, `build.ps1` or the SDK.
 33. **The mod list opens only what opted in, and only as a hotkey would** (1.11.0, `src/MagelightLauncher.cpp`,
     `src/LauncherCore.h`). The toggle key opens the list (a view of the host's own mod, `views/launcher`) only with
     UI mode off, no dev page on the key and at least one listed view, through `DispatchViewAction`, so invariant 15
-    holds for it. A view is listed only by its own manifest (`SetViewLauncherEntry`): never list a view by its
-    hotkey or its mod, because a plugin that opens its page with its own bookkeeping must not find it opened behind
-    its back. A pick queues the view behind the list (`kUIModeFlagQueue`) and releases the list, so the view's mod
-    gets the `UIModeEntered` its hotkey would give it. The page is shared by every listed mod: it gets cleaned
+    holds for it. A view is listed only by its own manifest or its own plugin's `SetViewLauncherEntry`
+    (`Api4::ListViewInLauncher`): never list a view by its hotkey or its mod, because a plugin that opens its page
+    with its own bookkeeping must not find it opened behind its back. A pick queues the view behind the list
+    (`kUIModeFlagQueue`) and releases the list, so the view's mod gets the `UIModeEntered` its hotkey would give it.
+    A view listed with an `open` callback is never entered by the host: the list lets go, and the callback runs on
+    the game thread from the host mod's `UIModeExited` (`Launcher::OnHostUIModeExited` ->
+    `Api4::RunLauncherOpen`, outside every lock, through `CallMod` and an SEH guard that removes a faulting row).
+    The page is shared by every listed mod: it gets cleaned
     titles, and a pick carries only the list's number and an index, so the page cannot name a view to open; it
     shows another mod's text with `textContent`, and its
     `'__launcher'` / `'__launch'` messages are acted on only from the list's own view and on the game thread.

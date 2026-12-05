@@ -73,14 +73,23 @@ namespace Magelight::Api4 {
     ViewId CreateHostProbeView(const char* htmlPath, int x, int y, int w, int h);
 
     // 1.11.0: the mod list (MagelightLauncher.h). A listed view is opened from the list as its hotkey would open it,
-    // paused when `pause`. title "" = the mod's display name; iconPath absolute, UTF-8, or "". Denied for a Hud or
-    // click-through view.
-    Result SetViewLauncherEntry(ViewId view, const char* title, const char* iconPath, bool pause);
+    // paused when `pause`, or by its mod when `open` is set. title "" = the mod's display name; iconPath absolute,
+    // UTF-8, or "". Denied for a Hud or click-through view. Any thread.
+    Result ListViewInLauncher(ViewId view, const char* title, const char* iconPath, bool pause,
+                              MAGELIGHT_API::LauncherOpenFn open = nullptr, void* user = nullptr);
+    // The API's form of it: checks the desc; nullptr removes the row.
+    Result SetViewLauncherEntry(ViewId view, const MAGELIGHT_API::LauncherEntryDesc* desc);
     struct LauncherRow {
         ViewId view = 0;
         std::string modId, viewName, modName, title, iconPath;
         bool pause = false;
+        bool callback = false;   // its mod opens it (RunLauncherOpen)
     };
+    // A view's row as it is now. False when the view is gone or not listed. Any thread.
+    bool LauncherRowOf(ViewId view, LauncherRow& out);
+    // Calls a listed view's open callback, guarded; a callback that faults loses its row. Game thread. False when
+    // the view, its row or its callback is gone, or the callback faulted.
+    bool RunLauncherOpen(ViewId view);
     std::vector<LauncherRow> LauncherRows();   // every listed view that still exists, in no order. Any thread.
 
     // Page globals (InstallBridgeShims): the view's identity and the host's

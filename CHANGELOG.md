@@ -13,7 +13,7 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 
 | Added | Gate | Feature |
 |---|---|---|
-| 1.11.0 | 11100 | The mod list: a manifest view's `"launcher"` (`true`, or `{ "title", "icon" }`) lists it in a page of the host's own that the toggle key opens while no page holds UI mode; a pick opens the view as its hotkey would; `Magelight.json` `"launcher"` (`enabled`, `hide`); `QueryCapability("launcher")` (0 when the list or the toggle key is off). A manifest whose `modId` is `Magelight`, the host's own, is refused |
+| 1.11.0 | 11100 | The mod list: a manifest view's `"launcher"` (`true`, or `{ "title", "icon" }`) lists it in a page of the host's own that the toggle key opens while no page holds UI mode; a pick opens the view as its hotkey would; `Magelight.json` `"launcher"` (`enabled`, `hide`); `QueryCapability("launcher")` (0 when the list or the toggle key is off). `SetViewLauncherEntry(view, desc)` lists a view a plugin created, opened by the host or by the plugin's own `open` callback. A manifest whose `modId` is `Magelight`, the host's own, is refused |
 | 1.10.1 | — | `ModHandle` and `ViewHandle` in `MagelightUI_API.h`: other names for `ModId` and `ViewId` (the header only: no `minHost` needed) |
 | 1.10.1 | 11001 | A manifest's views join the mod of a DLL that registered its slug before Magelight read the manifests (a DLL whose name sorts before `Magelight.dll`); before, the manifest was refused |
 | 1.10.0 | 11000 | Loading-screen pages: `SetViewLoadingScreen(view, on)` lets a view draw while the game's loading screen is up (opt-in per view, off by default), manifest `"loadingScreen"`, `QueryCapability("loadingScreen")` (flat, page thread); `Magelight.json` `"loadingScreenPages": false` turns it off |
@@ -81,8 +81,9 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 ### What players notice
 
 - **One list for mod pages.** A mod can now put its page in a list instead of taking a key for it. Press the Magelight
-  key (PageUp unless you changed `toggleKey`) while no page is open: the list comes up, the arrow keys or the mouse
-  choose a mod, Enter or a click opens its page, typing filters, Escape closes. A gamepad works in the open list. The
+  key (PageUp unless you changed `toggleKey`) while no page is open: the list comes up as a grid of cards, each with
+  the mod's icon or a drawn letter. The arrow keys or the mouse choose a mod, Enter or a click opens its page, typing
+  searches, Escape closes. A gamepad works in the open list. The
   list shows only pages whose mods asked to be in it, so with none installed the key does what it did before.
   `Magelight.json` `"launcher": { "enabled": false }` turns the list off and `"hide": ["ModId/viewName"]` leaves
   rows out.
@@ -94,7 +95,10 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
   `UIModeEntered`, paused with `hotkeyPause`), so the page needs no change. A `hud` or click-through view cannot be
   listed. A mod that relies on the list alone must set `"minHost": "1.11.0"`: an older host ignores the key. See
   `docs/MANIFEST.md`, "The mod list".
-- Only manifest views can be listed in this version; a call for views a DLL or a script creates is not in it yet.
+- **`SetViewLauncherEntry(view, desc)`** (v4, gate 11100) lists a view your plugin created: a title, an icon, and
+  either the host opens the view as a `BindHotkey` toggle would (`kLauncherFlagPause` pauses), or it calls your
+  `open` callback on the game thread once the list has closed and you open your page your own way. `nullptr` removes
+  the row. See `docs/CPP.md`, "The mod list". Views a script creates cannot be listed yet.
 - Offline gate: `tools/launcher-test` (`src/LauncherCore.h`: a title's cleaning and limit, the hide list, the icon
   kinds, the order, the page's message and its pick).
 

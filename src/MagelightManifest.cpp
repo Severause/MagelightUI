@@ -527,7 +527,7 @@ namespace Magelight::Manifest {
                                 iconAbs = Magelight::PathText::ToUtf8(iconFile);
                             }
                         }
-                        if (listed && Api4::SetViewLauncherEntry(id, title.c_str(), iconAbs.c_str(), openPaused) != Result::Ok)
+                        if (listed && Api4::ListViewInLauncher(id, title.c_str(), iconAbs.c_str(), openPaused) != Result::Ok)
                             SKSE::log::error("Magelight[manifest]: {} — view '{}': {}", Magelight::SysInfo::ForLog(file), vname, Api4::GetLastErrorMessage(mod));
                     }
                     if (auto hk = v.find("hotkey"); hk != v.end()) {

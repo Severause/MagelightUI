@@ -22,7 +22,6 @@ namespace Magelight::Launcher {
         std::string title;     // cleaned (CleanTitle)
         std::string modName;   // cleaned
         std::string iconUrl;   // "" = the page draws a letter tile
-        bool pause = false;    // the game pauses while the picked view holds UI mode
     };
 
     inline std::string LowerAscii(std::string_view s)

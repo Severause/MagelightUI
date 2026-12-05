@@ -32,6 +32,7 @@
 #include "MagelightGameTask.h"
 #include "CxxThrowCore.h"
 #include "FocusShareCore.h"
+#include "LauncherCore.h"
 #include "HitTestCore.h"
 #include "PageRootCore.h"
 
@@ -69,6 +70,8 @@ namespace Magelight::Api4 {
             bool listedPause = false;
             std::string listedTitle;
             std::string listedIcon;   // absolute path, UTF-8; "" = none
+            MAGELIGHT_API::LauncherOpenFn listedOpen = nullptr;   // null = the host opens the view
+            void* listedUser = nullptr;
         };
 
         struct Mod {
@@ -438,6 +441,17 @@ namespace Magelight::Api4 {
                 return true;
             } __except (EXCEPTION_EXECUTE_HANDLER) {
                 SKSE::log::error("Magelight[v4]: mod {} EvalJS callback raised an SEH exception — its sink is disabled", id);
+                return false;
+            }
+        }
+
+        bool CallGuardedOpen(MAGELIGHT_API::LauncherOpenFn fn, ViewId view, void* user, ModId id)
+        {
+            __try {
+                Magelight::CallMod("a mod list callback", view, [&] { fn(view, user); });
+                return true;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                SKSE::log::error("Magelight[v4]: mod {} mod list callback raised an SEH exception - its row is removed", id);
                 return false;
             }
         }
@@ -1350,7 +1364,8 @@ namespace Magelight::Api4 {
         return Result::Ok;
     }
 
-    Result SetViewLauncherEntry(ViewId view, const char* title, const char* iconPath, bool pause)
+    Result ListViewInLauncher(ViewId view, const char* title, const char* iconPath, bool pause,
+                              MAGELIGHT_API::LauncherOpenFn open, void* user)
     {
         const ModId owner = OwnerOf(view);
         if (!owner) return Result::InvalidView;
@@ -1367,7 +1382,83 @@ namespace Magelight::Api4 {
         it->second.listedPause = pause;
         it->second.listedTitle = title ? title : "";
         it->second.listedIcon = iconPath ? iconPath : "";
+        it->second.listedOpen = open;
+        it->second.listedUser = user;
         return Result::Ok;
+    }
+
+    Result SetViewLauncherEntry(ViewId view, const MAGELIGHT_API::LauncherEntryDesc* desc)
+    {
+        const ModId owner = OwnerOf(view);
+        if (!owner) return Result::InvalidView;
+        if (!desc) {
+            std::lock_guard<std::mutex> lk(s_mutex);
+            Mod* m = FindLocked(owner);
+            if (!m) return Result::InvalidView;
+            const auto it = m->views.find(view);
+            if (it == m->views.end()) return Result::InvalidView;
+            it->second.listed = false;
+            it->second.listedOpen = nullptr;
+            it->second.listedUser = nullptr;
+            return Result::Ok;
+        }
+        if (desc->size < sizeof(MAGELIGHT_API::LauncherEntryDesc))
+            return Fail(owner, Result::InvalidArgument, "SetViewLauncherEntry: desc->size is smaller than LauncherEntryDesc");
+        if (desc->flags & ~MAGELIGHT_API::kLauncherFlagPause)
+            return Fail(owner, Result::InvalidArgument, "SetViewLauncherEntry: unknown flag");
+        const std::string icon = desc->iconPath ? desc->iconPath : "";
+        if (!icon.empty()) {
+            const bool absolute = icon.size() > 2 && icon[1] == ':' && (icon[2] == '\\' || icon[2] == '/');
+            if (!absolute)
+                return Fail(owner, Result::InvalidArgument, "SetViewLauncherEntry: iconPath must be an absolute path");
+            if (!Magelight::Launcher::IconKindOk(icon))
+                return Fail(owner, Result::InvalidArgument, "SetViewLauncherEntry: iconPath must be a .png or .jpg file");
+        }
+        return ListViewInLauncher(view, desc->title, icon.c_str(), (desc->flags & MAGELIGHT_API::kLauncherFlagPause) != 0,
+                                  desc->open, desc->user);
+    }
+
+    bool LauncherRowOf(ViewId view, LauncherRow& out)
+    {
+        std::lock_guard<std::mutex> lk(s_mutex);
+        const Mod* m = FindLocked(OwnerLocked(view));
+        if (!m) return false;
+        const auto it = m->views.find(view);
+        if (it == m->views.end() || !it->second.listed) return false;
+        const ViewRec& rec = it->second;
+        out = LauncherRow{ view, m->modId, rec.name, m->displayName, rec.listedTitle, rec.listedIcon, rec.listedPause,
+                           rec.listedOpen != nullptr };
+        return true;
+    }
+
+    bool RunLauncherOpen(ViewId view)
+    {
+        MAGELIGHT_API::LauncherOpenFn fn = nullptr;
+        void* user = nullptr;
+        ModId owner = 0;
+        std::shared_ptr<std::atomic<bool>> alive;
+        {
+            std::lock_guard<std::mutex> lk(s_mutex);
+            Mod* m = FindLocked(OwnerLocked(view));
+            if (!m) return false;
+            const auto it = m->views.find(view);
+            if (it == m->views.end() || !it->second.listed || !it->second.listedOpen) return false;
+            fn = it->second.listedOpen;
+            user = it->second.listedUser;
+            owner = m->id;
+            alive = m->alive;
+        }
+        if (!alive || !alive->load()) return false;
+        if (CallGuardedOpen(fn, view, user, owner)) return true;
+        std::lock_guard<std::mutex> lk(s_mutex);
+        if (Mod* m = FindLocked(owner)) {
+            if (const auto it = m->views.find(view); it != m->views.end()) {
+                it->second.listed = false;
+                it->second.listedOpen = nullptr;
+                it->second.listedUser = nullptr;
+            }
+        }
+        return false;
     }
 
     std::vector<LauncherRow> LauncherRows()
@@ -1378,7 +1469,7 @@ namespace Magelight::Api4 {
             for (const auto& [view, rec] : m.views) {
                 if (!rec.listed) continue;
                 out.push_back(LauncherRow{ view, m.modId, rec.name, m.displayName, rec.listedTitle, rec.listedIcon,
-                                           rec.listedPause });
+                                           rec.listedPause, rec.listedOpen != nullptr });
             }
         }
         return out;
@@ -2280,7 +2371,7 @@ namespace Magelight::Api4 {
         case Event::ViewReloaded: name = "ViewReloaded"; break;
         case Event::ViewDestroyed: name = "ViewDestroyed"; break;
         case Event::UIModeEntered: name = "UIModeEntered"; break;
-        case Event::UIModeExited: name = "UIModeExited"; break;
+        case Event::UIModeExited: name = "UIModeExited"; Magelight::Launcher::OnHostUIModeExited(ev->view); break;
         case Event::FocusDenied: name = "FocusDenied"; break;
         case Event::DisplayResized: name = "DisplayResized"; break;
         case Event::ConsoleMessage: return;   // already logged by the host

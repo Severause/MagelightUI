@@ -432,6 +432,22 @@ namespace MAGELIGHT_API {
         std::uint8_t  hand;              // 0 either, 1 left, 2 right
     };
 
+    // ── The mod list (1.11.0, SetViewLauncherEntry) ────────────────────────
+    // kLauncherFlagPause: the game pauses while a view the host opens from the list holds UI mode (ignored with an
+    // `open` callback, which opens the view itself).
+    inline constexpr std::uint32_t kLauncherFlagPause = 1;
+    // The player picked your row. Game thread, after the list has closed and let go of UI mode.
+    using LauncherOpenFn = void (*)(ViewId view, void* user);
+    struct LauncherEntryDesc {
+        std::uint32_t size;      // = sizeof(LauncherEntryDesc)
+        std::uint32_t flags;     // kLauncherFlag*
+        const char* title;       // UTF-8, shown on at most two lines, 48 characters kept; nullptr or "" = your mod's displayName
+        const char* iconPath;    // UTF-8 absolute path of a .png or .jpg, at most 256 KB, in your mod's folder under
+                                 // Data\Magelight or a folder you gave AddPageRoot; nullptr or "" = a drawn letter
+        LauncherOpenFn open;     // nullptr = the host opens the view as a BindHotkey toggle would
+        void* user;
+    };
+
     // ── Per-view cursors (0.31.0) ──────────────────────────────────────────
     // SetViewCursor: the image the flat cursor shows over this view, one per
     // page state. The state follows the page's CSS cursor: kCursorPointer over
@@ -673,7 +689,8 @@ namespace MAGELIGHT_API {
                                                             // "loadingScreen" (1.10.0: follows "pageThread",
                                                             // 0 with Magelight.json "loadingScreenPages" false), "a11y",
                                                             // "uiModeView" (1.10.0), "launcher" (1.11.0:
-                                                            // the mod list, manifest "launcher"; 0 when
+                                                            // the mod list, manifest "launcher" and
+                                                            // SetViewLauncherEntry; 0 when
                                                             // Magelight.json turned the list or the
                                                             // toggle key off). The
                                                             // page-injected window.__MAGELIGHT__.capabilities
@@ -1097,6 +1114,24 @@ namespace MAGELIGHT_API {
         // The view that holds UI mode (the page the cursor and the pause belong to), any mod's; 0 when UI mode is
         // off. GetUIModeOwner gives its mod. Any thread.
         ViewId (*GetUIModeView)();
+
+        // ── appended in 1.11.0 — gate on hostVersionNumber >= 11100 ──
+        // Lists this view in the mod list: one page of the host's own that the player opens with the host's toggle
+        // key (PageUp unless Magelight.json changed it) while no page holds UI mode, so a mod's page can be reached
+        // without a key of its own. A manifest view's "launcher" key does the same. With desc->open null the host
+        // opens the picked view as a BindHotkey toggle would (RequestUIMode, paused with kLauncherFlagPause), and
+        // you see the usual UIModeEntered. With desc->open set the host only closes the list and calls open(view,
+        // user) on the game thread once UI mode is free: open your page your own way there (the form for a mod whose
+        // open does more than show a view). Open it then or not at all; if another page took UI mode meanwhile your
+        // RequestUIMode answers Busy as always. The call replaces the view's entry; desc == nullptr removes it.
+        // title and iconPath are copied. QueryCapability("launcher") is 0 when the player turned the list or the
+        // toggle key off: the entry is kept and nothing shows it, so keep your own key or power as well. The list
+        // has no VR or gamepad button of its own yet. Kept across reloads, hibernation and RebuildViewAtScale, ended
+        // by DestroyView. Any thread. InvalidView for a view that is gone; Denied for a Hud or click-through view;
+        // InvalidArgument for a short size, another flag, or an iconPath that is not absolute or not a .png or .jpg
+        // (GetLastErrorMessage says which). An icon that is missing, too large or outside the folders pages read is
+        // not an error: the row shows a drawn letter.
+        Result (*SetViewLauncherEntry)(ViewId view, const LauncherEntryDesc* desc);
     };
 
     inline constexpr std::uint32_t PackVersion(std::uint32_t major, std::uint32_t minor, std::uint32_t patch)

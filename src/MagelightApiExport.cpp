@@ -166,6 +166,8 @@ namespace {
         &Magelight::Api4::SetViewLoadingScreen,
         &Magelight::Api4::SetAccessibilityListener,
         &Magelight::Api4::GetUIModeView,
+        // 1.11.0 appendix
+        &Magelight::Api4::SetViewLauncherEntry,
     };
 
 }  // namespace

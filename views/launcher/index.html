@@ -5,109 +5,177 @@
      size is in vh and follows the display. Blank ('wait') until the host's first message lands. */
   html.wait { visibility: hidden; }
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; -webkit-user-select: none; user-select: none; }
-  body { display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .45); font: 1.7vh Georgia, serif; color: #e8dcc4; }
+  body {
+    display: flex; align-items: center; justify-content: center; color: #e8dcc4;
+    font: 1.7vh "Palatino Linotype", "Book Antiqua", Georgia, serif;
+    background: radial-gradient(ellipse 90vh 70vh at 50% 46%, rgba(58, 44, 24, .42), rgba(6, 5, 4, .70) 78%);
+  }
+
+  /* A card takes 19.8vh with its margins; the script sets the panel's width to the columns in use (2 to 4). */
   .panel {
-    box-sizing: border-box; width: 52vh; min-width: 300px; max-height: 74vh; display: flex; flex-direction: column;
-    padding: 1.6vh 1.6vh 1.2vh; background: #1e1913; border: 1px solid #5a4a2e; border-radius: .8vh;
+    position: relative; box-sizing: border-box; max-width: 96vw; padding: 2.4vh 2.6vh 1.6vh;
+    display: flex; flex-direction: column; border-radius: 1.4vh; border: 1px solid #6a5632;
+    background: linear-gradient(180deg, #272016 0%, #1b1610 46%, #15110c 100%);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 2.4vh 7vh rgba(0, 0, 0, .62);
   }
-  .head { display: flex; align-items: baseline; justify-content: space-between; margin: 0 .4vh 1.2vh; }
-  .head h1 { margin: 0; font-size: 2vh; font-weight: normal; color: #cba560; letter-spacing: .02em; }
-  .head span { font-size: 1.4vh; color: #8a7a5a; }
+  /* The hairline inside the border. */
+  .panel::before {
+    content: ""; position: absolute; left: .7vh; top: .7vh; right: .7vh; bottom: .7vh;
+    border: 1px solid rgba(203, 165, 96, .16); border-radius: .9vh; pointer-events: none;
+  }
+  html.fresh .panel { animation: rise .22s ease-out both; }
+  html.fresh body { animation: dim .18s ease-out both; }
+  @keyframes dim { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes rise { from { opacity: 0; transform: translateY(1.2vh) scale(.985); } to { opacity: 1; transform: none; } }
+
+  .head { position: relative; display: flex; align-items: center; margin: 0 .4vh 1.9vh; }
+  /* The light the mod is named for. */
+  .orb {
+    flex: 0 0 auto; width: 2.2vh; height: 2.2vh; margin-right: 1.3vh; border-radius: 50%;
+    background: radial-gradient(circle at 42% 38%, #ffffff 0%, #fff0c4 28%, #e9b85a 62%, rgba(203, 165, 96, 0) 100%);
+    box-shadow: 0 0 1.2vh rgba(255, 220, 150, .55), 0 0 3.2vh rgba(240, 190, 100, .28);
+    animation: glow 3.6s ease-in-out infinite;
+  }
+  html.idle .orb { animation: none; }   /* the list is closed: nothing to animate until the page is released */
+  @keyframes glow { 0%, 100% { opacity: .82; } 50% { opacity: 1; } }
+  .head h1 { margin: 0; font-size: 1.75vh; font-weight: normal; color: #e6c98a; letter-spacing: .34em; text-transform: uppercase; }
+  #count { margin-left: 1.2vh; font-size: 1.35vh; color: #8a7a5a; letter-spacing: .04em; white-space: nowrap; }
+  .fill { flex: 1 1 1.6vh; min-width: 1.6vh; }
   #filter {
-    box-sizing: border-box; width: 100%; margin-bottom: 1.2vh; padding: .9vh 1.2vh; font: 1.7vh Georgia, serif;
-    color: #e8dcc4; background: #292118; border: 1px solid #3b3221; border-radius: .5vh; outline: none;
-    -webkit-user-select: text; user-select: text;
+    box-sizing: border-box; flex: 0 1 22vh; min-width: 8vh; padding: .65vh 1.1vh;
+    font: 1.55vh "Palatino Linotype", "Book Antiqua", Georgia, serif; color: #e8dcc4;
+    background: rgba(0, 0, 0, .28); border: 1px solid #3f3422; border-radius: 2vh; outline: none;
+    -webkit-user-select: text; user-select: text; transition: border-color .12s, background .12s;
   }
-  #filter:focus { border-color: #cba560; }
-  #filter::placeholder { color: #8a7a5a; }
-  #rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-  .row { display: flex; align-items: center; gap: 1.4vh; padding: .9vh 1vh; border: 1px solid transparent; border-radius: .5vh; cursor: pointer; }
-  .row.sel { background: #35291c; border-color: #5a4a2e; }
-  .row:active { background: #4a3a24; border-color: #cba560; }
+  #filter:focus { border-color: #a88848; background: rgba(0, 0, 0, .40); }
+  #filter::placeholder { color: #7d6e52; }
+  .rule {
+    height: 1px; margin: 0 .4vh 1.9vh;
+    background: linear-gradient(90deg, rgba(203, 165, 96, 0), rgba(203, 165, 96, .55) 18%, rgba(203, 165, 96, .55) 82%, rgba(203, 165, 96, 0));
+  }
+
+  #rows { display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; max-height: 62vh; overflow-y: auto; margin: -.7vh; padding: .7vh; }
+  .card {
+    box-sizing: border-box; flex: 0 0 auto; width: 18.4vh; margin: .7vh; padding: 1.7vh 1.1vh 1.3vh; text-align: center;
+    border: 1px solid rgba(203, 165, 96, .13); border-radius: 1.1vh; cursor: pointer;
+    background: linear-gradient(180deg, rgba(255, 238, 200, .045), rgba(255, 238, 200, .012));
+    transition: transform .12s ease-out, border-color .12s, box-shadow .12s, background .12s;
+  }
+  /* Only the cards of a newly opened list rise ('in'), and the fill is backwards so the chosen card can still lift. */
+  .card.in { animation: rise .26s ease-out backwards; }
+  .card.sel {
+    border-color: #cba560; transform: translateY(-.35vh);
+    background: linear-gradient(180deg, rgba(214, 174, 98, .22), rgba(214, 174, 98, .06));
+    box-shadow: 0 0 0 1px rgba(203, 165, 96, .30), 0 .8vh 2.2vh rgba(0, 0, 0, .45), 0 0 2.6vh rgba(240, 196, 110, .16);
+  }
+  .card:active { transform: none; border-color: #f0d9a0; }
+  /* Empty places that finish the last row, so it starts at the left under the centred rows above it. */
+  .card.blank { height: 0; margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; border-width: 0; visibility: hidden; }
   .icon {
-    flex: 0 0 auto; width: 4.4vh; height: 4.4vh; border-radius: .5vh; overflow: hidden; display: flex;
-    align-items: center; justify-content: center; font-size: 2.2vh; color: #e8dcc4; background: #3b3221;
+    position: relative; width: 8.6vh; height: 8.6vh; margin: 0 auto 1.3vh; border-radius: 1.5vh; overflow: hidden;
+    display: flex; align-items: center; justify-content: center; font-size: 4.2vh; color: #f3e8cf;
+    background-color: #3b3221; background-position: center; background-repeat: no-repeat; background-size: contain;
+    box-shadow: 0 .5vh 1.3vh rgba(0, 0, 0, .50);
+    text-shadow: 0 .2vh .5vh rgba(0, 0, 0, .45);
   }
-  .icon img { width: 100%; height: 100%; object-fit: contain; display: block; }
-  .text { flex: 1 1 auto; min-width: 0; }
-  .title, .mod { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .title { font-size: 1.85vh; }
-  .mod { margin-top: .2vh; font-size: 1.4vh; color: #8a7a5a; }
-  #none { display: none; padding: 2vh 1vh; text-align: center; color: #8a7a5a; }
+  .icon.art { background-color: rgba(0, 0, 0, .22); }
+  .mod { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Two lines at most: the clamp draws the ellipsis, the height holds where a renderer has no clamp. */
+  .title {
+    font-size: 1.8vh; line-height: 2.2vh; max-height: 4.4vh; color: #efe3c8; overflow: hidden; word-wrap: break-word;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  }
+  .card.sel .title { color: #fff3d6; }
+  .mod { margin-top: .25vh; font-size: 1.3vh; color: #8a7a5a; }
+  #none { display: none; padding: 4vh 1vh; text-align: center; color: #8a7a5a; font-style: italic; }
+
+  .foot { display: flex; justify-content: center; margin-top: 1.5vh; font-size: 1.3vh; color: #8a7a5a; }
+  .foot span { margin: 0 1.1vh; white-space: nowrap; }
+  .foot b {
+    display: inline-block; min-width: 1.1vh; margin-right: .6vh; padding: .1vh .6vh; font-weight: normal; color: #cdb98c; letter-spacing: .12em;
+    border: 1px solid #4a3d27; border-radius: .45vh; background: #17130e; box-shadow: 0 1px 0 #4a3d27;
+  }
   #rows::-webkit-scrollbar { width: .8vh; }
-  #rows::-webkit-scrollbar-thumb { background: #3b3221; border-radius: .4vh; }
+  #rows::-webkit-scrollbar-thumb { background: #4a3d27; border-radius: .4vh; }
 </style></head>
 <body>
 <div class="panel" id="panel">
-  <div class="head"><h1>Mods</h1><span>Enter opens, Esc closes</span></div>
-  <input id="filter" type="text" placeholder="Type to filter" autocomplete="off" spellcheck="false" aria-label="Filter the list">
+  <div class="head">
+    <div class="orb"></div><h1>Mods</h1><span id="count"></span><div class="fill"></div>
+    <input id="filter" type="text" placeholder="Search" autocomplete="off" spellcheck="false" aria-label="Search the list">
+  </div>
+  <div class="rule"></div>
   <div id="rows" role="listbox" aria-label="Mods"></div>
-  <div id="none">No match</div>
+  <div id="none">Nothing by that name</div>
+  <div class="foot"><span><b>&#8593;&#8595;&#8592;&#8594;</b>Choose</span><span><b>Enter</b>Open</span><span><b>Esc</b>Close</span></div>
 </div>
 <script>
 (function () {
   'use strict';
+  var SLOT_VH = 19.8, PAD_VH = 6.4, MAX_COLS = 4, MIN_COLS = 2;   // a card with its margins; the panel's padding, borders and scrollbar
+  var root = document.documentElement;
   var rowsEl = document.getElementById('rows');
   var noneEl = document.getElementById('none');
   var filterEl = document.getElementById('filter');
   var panelEl = document.getElementById('panel');
+  var countEl = document.getElementById('count');
   var open = 0;        // the host's number for this list: a pick carries it, and the host drops a pick in an older one
   var entries = [];    // { t: title, m: mod name, i: icon URL }, in the host's order
   var shown = [];      // indexes into entries that pass the filter
   var sel = 0;         // position in shown
+  var cols = 1;        // cards in a row: set per list from its length (2 to 4)
 
   function send(channel, text) { try { window.magelight.send(channel, text); } catch (e) {} }
 
-  // A row with no icon, or whose icon does not load, gets its first letter on a colour made from its title.
+  // A card with no icon, or until its icon has loaded, shows its first letter on a colour made from its title.
   function letterTile(box, title) {
     var hash = 0;
     for (var i = 0; i < title.length; i++) hash = (hash * 31 + title.charCodeAt(i)) % 360;
     box.textContent = Array.from(title)[0] || '?';
-    box.style.background = 'hsl(' + hash + ', 32%, 28%)';
+    box.style.backgroundImage = 'linear-gradient(145deg, hsl(' + hash + ', 34%, 34%), hsl(' + ((hash + 28) % 360) + ', 38%, 19%))';
   }
 
-  function rowFor(index, pos) {
+  function cardFor(index, pos, fresh) {
     var e = entries[index];
-    var row = document.createElement('div');
-    row.className = 'row';
-    row.setAttribute('role', 'option');
+    var card = document.createElement('div');
+    card.className = fresh ? 'card in' : 'card';
+    card.setAttribute('role', 'option');
+    if (fresh) card.style.animationDelay = (60 + Math.min(pos, 11) * 26) + 'ms';
     var icon = document.createElement('div');
     icon.className = 'icon';
     icon.setAttribute('aria-hidden', 'true');
+    letterTile(icon, e.t);
     if (e.i) {
-      var img = document.createElement('img');
-      img.alt = '';
-      img.draggable = false;
-      img.onerror = function () { icon.removeChild(img); letterTile(icon, e.t); };
+      // Loaded off the page first: an icon that does not load leaves the letter.
+      var img = new Image();
+      img.onload = function () {
+        icon.textContent = '';
+        icon.className = 'icon art';
+        icon.style.backgroundImage = 'url("' + e.i.replace(/["\\\n]/g, '') + '")';
+      };
       img.src = e.i;
-      icon.appendChild(img);
-    } else {
-      letterTile(icon, e.t);
     }
-    var text = document.createElement('div');
-    text.className = 'text';
     var title = document.createElement('div');
     title.className = 'title';
     title.textContent = e.t;   // another mod's text: never as markup
-    text.appendChild(title);
+    card.appendChild(icon);
+    card.appendChild(title);
     if (e.m && e.m !== e.t) {
       var mod = document.createElement('div');
       mod.className = 'mod';
       mod.textContent = e.m;
-      text.appendChild(mod);
+      card.appendChild(mod);
     }
-    row.appendChild(icon);
-    row.appendChild(text);
-    row.addEventListener('mousemove', function () { if (sel !== pos) select(pos, false); });
-    row.addEventListener('click', function (ev) { ev.stopPropagation(); select(pos, false); pick(); });
-    return row;
+    card.addEventListener('mousemove', function () { if (sel !== pos) select(pos, false); });
+    card.addEventListener('click', function (ev) { ev.stopPropagation(); select(pos, false); pick(); });
+    return card;
   }
 
   function select(pos, scroll) {
     if (!shown.length) { sel = 0; return; }
     sel = Math.max(0, Math.min(shown.length - 1, pos));
     var kids = rowsEl.children;
-    for (var i = 0; i < kids.length; i++) {
+    for (var i = 0; i < shown.length && i < kids.length; i++) {
       var on = i === sel;
       kids[i].classList.toggle('sel', on);
       kids[i].setAttribute('aria-selected', on ? 'true' : 'false');
@@ -115,7 +183,7 @@
     if (scroll && kids[sel]) kids[sel].scrollIntoView({ block: 'nearest' });
   }
 
-  function render() {
+  function render(fresh) {
     var q = filterEl.value.trim().toLowerCase();
     shown = [];
     for (var i = 0; i < entries.length; i++) {
@@ -123,7 +191,13 @@
       if (!q || e.t.toLowerCase().indexOf(q) >= 0 || e.m.toLowerCase().indexOf(q) >= 0) shown.push(i);
     }
     while (rowsEl.firstChild) rowsEl.removeChild(rowsEl.firstChild);
-    for (var p = 0; p < shown.length; p++) rowsEl.appendChild(rowFor(shown[p], p));
+    for (var p = 0; p < shown.length; p++) rowsEl.appendChild(cardFor(shown[p], p, fresh));
+    for (var b = shown.length > cols ? (cols - shown.length % cols) % cols : 0; b > 0; b--) {
+      var blank = document.createElement('div');
+      blank.className = 'card blank';
+      rowsEl.appendChild(blank);
+    }
+    rowsEl.style.display = shown.length ? '' : 'none';
     noneEl.style.display = shown.length ? 'none' : 'block';
     select(0, true);
   }
@@ -141,29 +215,48 @@
     entries = msg.entries.map(function (e) {
       return { t: String(e.t || ''), m: String(e.m || ''), i: String(e.i || '') };
     });
+    // The panel is as wide as the columns the whole list uses, so a search never resizes it.
+    cols = Math.max(MIN_COLS, Math.min(MAX_COLS, entries.length));
+    panelEl.style.width = (cols * SLOT_VH + PAD_VH) + 'vh';
+    countEl.textContent = entries.length > 1 ? entries.length + ' listed' : '';
     filterEl.value = '';
-    render();
-    document.documentElement.classList.remove('wait');
+    // The entrance plays once per open: the panel's here, the cards' on the cards this render makes.
+    root.classList.remove('fresh');
+    void panelEl.offsetWidth;
+    root.classList.add('fresh');
+    render(true);
+    root.classList.remove('wait');
   }
 
-  filterEl.addEventListener('input', render);
+  filterEl.addEventListener('input', function () { render(false); });
   document.addEventListener('keydown', function (ev) {
-    var step = ev.key === 'ArrowDown' ? 1 : ev.key === 'ArrowUp' ? -1 : 0;
-    if (step) { ev.preventDefault(); select(sel + step, true); }
-    else if (ev.key === 'Home' && !filterEl.value) { ev.preventDefault(); select(0, true); }
-    else if (ev.key === 'End' && !filterEl.value) { ev.preventDefault(); select(shown.length - 1, true); }
-    else if (ev.key === 'Enter') { ev.preventDefault(); pick(); }
+    var k = ev.key;
+    // Left and right belong to the cards (the d-pad sends them), so they do not move the caret in the search field.
+    var step = k === 'ArrowRight' ? 1 : k === 'ArrowLeft' ? -1 : k === 'ArrowDown' ? cols : k === 'ArrowUp' ? -cols : 0;
+    if (step) {
+      ev.preventDefault();
+      var next = sel + step;
+      // Down from the row above a short last row lands on its last card; up and down stop at the edges.
+      if (step === cols && next >= shown.length && Math.floor(sel / cols) < Math.floor((shown.length - 1) / cols)) next = shown.length - 1;
+      if (next >= 0 && next < shown.length) select(next, true);
+    }
+    else if (k === 'Home' && !filterEl.value) { ev.preventDefault(); select(0, true); }
+    else if (k === 'End' && !filterEl.value) { ev.preventDefault(); select(shown.length - 1, true); }
+    else if (k === 'Enter') { ev.preventDefault(); pick(); }
   });
-  // A click beside the panel closes the list; one inside it keeps the keyboard in the filter.
+  // A click beside the panel closes the list; one inside it keeps the keyboard in the search field.
   document.body.addEventListener('click', function () { send('__launch', 'close'); });
   panelEl.addEventListener('click', function (ev) { ev.stopPropagation(); filterEl.focus(); });
 
-  // In VR a focused field raises the host's keyboard, so there the filter waits for a click.
+  // In VR a focused field raises the host's keyboard, so there the search field waits for a click.
   var vr = false;
   try { vr = window.__MAGELIGHT__.capabilities.vr === 1; } catch (e) {}
   try {
     window.magelight.on('__launcher', onList);
-    window.magelight.on('__uimode', function (on) { if (on === '1' && !vr) filterEl.focus(); });
+    window.magelight.on('__uimode', function (on) {
+      root.classList.toggle('idle', on !== '1');
+      if (on === '1' && !vr) filterEl.focus();
+    });
   } catch (e) {}
   send('__launcher', 'ready');
 })();
