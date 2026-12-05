@@ -21,6 +21,7 @@
 
 #include <Ultralight/KeyEvent.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <string_view>
@@ -179,25 +180,62 @@ namespace Magelight::Input {
         return static_cast<std::uint16_t>(down ? bits | mask : bits & ~mask);
     }
 
+    // Key repeat as the player set it in Windows, for the paths the window's own auto-repeat does not reach (VR,
+    // LostKeys).
+    struct RepeatTiming {
+        float delaySecs = 0.5f;
+        float perSec = 30.0f;
+
+        // delay: SPI_GETKEYBOARDDELAY, 0..3 = 250..1000 ms. speed: SPI_GETKEYBOARDSPEED, 0..31 = about 2.5..30 a second.
+        static RepeatTiming From(int delay, unsigned speed)
+        {
+            return { 0.25f * static_cast<float>(std::clamp(delay, 0, 3) + 1),
+                     2.5f + 27.5f * static_cast<float>(speed < 31 ? speed : 31) / 31.0f };
+        }
+        static RepeatTiming OfWindows()
+        {
+            int delay = 1;
+            DWORD speed = 31;
+            SystemParametersInfoW(SPI_GETKEYBOARDDELAY, 0, &delay, 0);
+            SystemParametersInfoW(SPI_GETKEYBOARDSPEED, 0, &speed, 0);
+            return From(delay, speed);
+        }
+        // How many repeats a key held this long has made.
+        int Due(float heldSecs) const
+        {
+            return heldSecs < delaySecs ? 0 : 1 + static_cast<int>((heldSecs - delaySecs) * perSec);
+        }
+    };
+
     // Keys DirectInput saw that the window never got. On some systems a page in UI mode gets no key message until the
     // player alt-tabs, and the muted keyboard poll is then the only thing that sees the keys. The poll notes every key
     // here and passes on what falls due. One key press through the window proves the window hears keys, so nothing is
     // passed on for the rest of the session: a session that works never gets a key twice. A key waits kWaitPolls polls
     // and kWaitMs first, because a press can reach the device a frame ahead of its message. Left Alt, the Windows keys,
     // what is pressed with them held (Alt+Tab) and Print Screen, which never makes a key press, stay with the system.
-    // Right Alt goes through for AltGr typing, without the keys the system takes with Alt. One thread.
+    // Right Alt goes through for AltGr typing, without the keys the system takes with Alt. A key passed on and still
+    // held repeats as Windows would repeat it: the newest key pressed only, so any other press ends it; never a modifier,
+    // a lock (a repeat would toggle it) or Escape (one press closes one page). One thread.
     class LostKeys {
     public:
         static constexpr int kWaitPolls = 3;
         static constexpr std::uint64_t kWaitMs = 60;
         static constexpr std::size_t kCap = 32;
 
-        // A new UI-mode session. windowPresses: the host's count of key presses the window has had.
-        void Begin(std::uint64_t windowPresses) { *this = LostKeys{}; base_ = windowPresses; }
+        // A new UI-mode session. windowPresses, windowRepeats: the host's counts of key presses and of auto-repeated
+        // presses the window has had.
+        void Begin(std::uint64_t windowPresses, std::uint64_t windowRepeats, RepeatTiming timing)
+        {
+            *this = LostKeys{};
+            base_ = windowPresses;
+            repeatBase_ = windowRepeats;
+            timing_ = timing;
+        }
 
         // key: the DirectInput scancode.
         void Note(std::uint8_t key, bool down, std::uint64_t nowMs)
         {
+            if (down || key == newest_) newest_ = -1;
             if (key == 0x38) { alt_ = down; return; }
             if (key == 0xB8) altGr_ = down;
             if (key == 0xDB || key == 0xDC) { win_ = down; return; }
@@ -205,19 +243,27 @@ namespace Magelight::Input {
             const bool altSystem = key == 0x01 || key == 0x0F || key == 0x39 || key == 0x3E;   // Esc, Tab, Space, F4
             if (heard_ || count_ == kCap || (down && (alt_ || win_ || (altGr_ && altSystem)))) return;
             queue_[(head_ + count_++) % kCap] = { nowMs, 0, key, down };
+            if (down) {
+                newest_ = key;
+                newestMs_ = nowMs;
+                newestRepeats_ = -1;
+            }
         }
 
-        // Once a poll, after the Notes. forward(key, down) sends one key and returns whether it went; a key whose
+        // The device lost events, so the held key's release may be among them: nothing repeats until the next press.
+        void StopRepeat() { newest_ = -1; }
+
+        // Once a poll, after the Notes. forward(key, down, repeat) sends one key and returns whether it went; a key whose
         // press went gets its release, and the releases still owed go out when the window starts hearing keys.
         template <class F>
-        void Poll(std::uint64_t windowPresses, std::uint64_t nowMs, F&& forward)
+        void Poll(std::uint64_t windowPresses, std::uint64_t windowRepeats, std::uint64_t nowMs, F&& forward)
         {
             if (heard_) return;
             if (windowPresses != base_) {
                 heard_ = true;
                 count_ = 0;
                 for (int k = 0; k < 256; ++k)
-                    if (held_[k]) { held_[k] = false; forward(static_cast<std::uint8_t>(k), false); }
+                    if (held_[k]) { held_[k] = false; forward(static_cast<std::uint8_t>(k), false, false); }
                 return;
             }
             for (std::size_t i = 0; i < count_; ++i) ++queue_[(head_ + i) % kCap].polls;
@@ -225,24 +271,56 @@ namespace Magelight::Input {
                 const Entry& e = queue_[head_];
                 if (e.polls < kWaitPolls || nowMs - e.ms < kWaitMs) break;
                 if (e.down) {
-                    if (forward(e.key, true)) { held_[e.key] = true; ++passed_; }
+                    const bool went = forward(e.key, true, false);
+                    if (went) { held_[e.key] = true; ++passed_; }
+                    if (e.key == newest_) newestRepeats_ = went && Repeats(e.key) ? 0 : -1;
                 } else if (held_[e.key]) {
                     held_[e.key] = false;
-                    forward(e.key, false);
+                    forward(e.key, false, false);
                 }
                 head_ = (head_ + 1) % kCap;
                 --count_;
             }
+            // Giving the window its focus back on a lost key lets Windows repeat that key to it.
+            if (windowRepeats != repeatBase_) {
+                repeatBase_ = windowRepeats;
+                newestRepeats_ = -1;
+            }
+            if (newest_ < 0 || newestRepeats_ < 0 || count_) return;
+            // The wait again, so a repeat the window is about to have is seen first. One a poll: no burst after a stall.
+            const std::uint64_t heldMs = nowMs - newestMs_;
+            const int due = heldMs < kWaitMs ? 0 : timing_.Due(static_cast<float>(heldMs - kWaitMs) / 1000.0f);
+            if (due <= newestRepeats_) return;
+            newestRepeats_ = due;
+            if (!forward(static_cast<std::uint8_t>(newest_), true, true)) StopRepeat();
         }
 
         bool WindowHeard() const { return heard_; }
-        int Passed() const { return passed_; }   // key presses passed on this session
+        int Passed() const { return passed_; }   // key presses passed on this session, repeats not counted
 
     private:
+        static bool Repeats(std::uint8_t key)
+        {
+            switch (key) {
+            case 0x01:                         // Escape
+            case 0x1D: case 0x9D:              // Ctrl
+            case 0x2A: case 0x36:              // Shift
+            case 0x38: case 0xB8:              // Alt
+            case 0x3A: case 0x45: case 0x46:   // Caps Lock, Num Lock, Scroll Lock
+                return false;
+            default:
+                return true;
+            }
+        }
+
         struct Entry { std::uint64_t ms = 0; int polls = 0; std::uint8_t key = 0; bool down = false; };
         Entry queue_[kCap]{};
         std::size_t head_ = 0, count_ = 0;
-        std::uint64_t base_ = 0;
+        std::uint64_t base_ = 0, repeatBase_ = 0;
+        RepeatTiming timing_{};
+        int newest_ = -1;          // the newest key pressed, if it was queued and is still held; -1 none
+        std::uint64_t newestMs_ = 0;
+        int newestRepeats_ = -1;   // its repeats so far, -1 when it must not repeat
         bool held_[256]{};
         bool heard_ = false, alt_ = false, altGr_ = false, win_ = false;
         int passed_ = 0;
