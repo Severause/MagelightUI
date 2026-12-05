@@ -248,21 +248,25 @@ namespace Magelight::Manifest {
                                      "manifest.json edits (geometry, hotkeys, adding views) need a game restart", modId);
 
             ModId mod = 0;
+            bool joined = false;
             const std::string dirStr = Magelight::PathText::ToUtf8(modDir);
             const Result r = Api4::RegisterManifestMod(modId.c_str(), name.c_str(), ParseVersion(version),
                                                        ParseVersion(minHost),
-                                                       session == "default" ? "default" : nullptr, dirStr.c_str(), &mod);
+                                                       session == "default" ? "default" : nullptr, dirStr.c_str(), &mod,
+                                                       &joined);
             if (r != Result::Ok) {
                 const char* why = r == Result::HostTooOld ? "needs a newer Magelight (minHost)"
                                 : r == Result::InvalidArgument ? "modId is not a valid slug ([A-Za-z0-9_.-], 1..32)"
-                                : r == Result::InvalidMod ? "modId already registered by a DLL"
+                                : r == Result::InvalidMod ? "modId already registered"
                                 : r == Result::Denied ? "its storage jar (named after the modId) is a plugin's session"
                                 : "refused";
                 SKSE::log::error("Magelight[manifest]: {} — {}", Magelight::SysInfo::ForLog(file), why);
                 return;
             }
-            // Before the views exist, so each one is created at the mod's level.
-            if (loopback) Api4::SetNetworkPolicy(mod, NetworkPolicy::LoopbackOnly);
+            // Before the views exist, so each one is created at the mod's level. A plugin that registered the
+            // slug first and chose a policy keeps it, as it would by choosing after adopting.
+            if (loopback && !(joined && Api4::NetworkPolicyChosen(mod)))
+                Api4::SetNetworkPolicy(mod, NetworkPolicy::LoopbackOnly);
             // 0.31.0: the mod's default cursor, before the views exist so each one is created with it.
             if (auto c = j.find("cursor"); c != j.end()) {
                 Magelight::CursorSet set;

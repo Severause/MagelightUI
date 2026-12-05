@@ -162,7 +162,11 @@ with `v4()->RegisterJSListenerEx(view, "name", cb, user)`.
 - **Register early.** Call `RegisterMod` at `kDataLoaded` at the latest, before
   any script runs. A script that registers your slug first, or touches the
   manifest mod you ship under it, owns that mod for the session, and your
-  `RegisterMod` then returns `InvalidMod`.
+  `RegisterMod` then returns `InvalidMod`. If you adopt a manifest mod and your
+  DLL's name sorts before `Magelight.dll`, your `kDataLoaded` comes first and
+  the manifest's views appear only after Magelight's: find them with `FindView`
+  on their `ViewDomReady` or later, not right after `RegisterMod` (see
+  "What happens at runtime" in `MANIFEST.md`).
 - **One UI-mode owner.** Only one view holds UI mode (cursor + input) at a
   time; `RequestUIMode` returns `Busy` (or queues with `kUIModeFlagQueue`) if
   someone else holds it. A HUD/click-through view never takes UI mode.

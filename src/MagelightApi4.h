@@ -166,8 +166,12 @@ namespace Magelight::Api4 {
     // later RegisterMod with the same modId ADOPTS the entry instead of
     // being refused. sessionName: nullptr = isolated (the slug), "default" =
     // the shared session. manifestDir: the mod's folder, for the log.
+    // outJoined (optional): true when a plugin had registered the slug first, so
+    // outMod is the plugin's mod and the manifest's views join it.
     Result RegisterManifestMod(const char* modId, const char* displayName, std::uint32_t version,
                                std::uint32_t minHostVersion, const char* sessionName, const char* manifestDir,
-                               ModId* outMod);
+                               ModId* outMod, bool* outJoined = nullptr);
+    // Whether SetNetworkPolicy has been called for the mod.
+    bool NetworkPolicyChosen(ModId mod);
 
 }  // namespace Magelight::Api4
