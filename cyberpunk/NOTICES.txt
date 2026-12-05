@@ -1,0 +1,46 @@
+MagelightCP (Magelight UI for Cyberpunk 2077) - third-party notices
+==================================================================
+
+MagelightCP itself (the plugin MagelightCP.dll, its C++ header, its redscript and
+CET scripts, the example mod and the docs) is licensed under the MIT License -
+see LICENSE.txt. The components below ship inside the download or are compiled
+into it and carry their own terms. Their license texts are installed in
+red4ext/plugins/MagelightCP/license/, next to a copy of this file.
+
+Ultralight (c) 2026 Ultralight, Inc. All rights reserved. Ultralight is a
+trademark of Ultralight, Inc.
+Please see the accompanying NOTICES.md for full text.
+(Ultralight's NOTICES.md is installed as license/Ultralight-NOTICES.md.)
+
+1. Ultralight  https://ultralig.ht
+   Files: red4ext/plugins/MagelightCP/Magelight1.dll, Magelight1Core.dll,
+          MgWCore.dll, resources/ (icudt67l.dat, cacert.pem)
+   License: the Ultralight runtime reaches you under the Ultralight End
+   User License Agreement (EULA.txt). Magelight's author uses it under the
+   Ultralight Free License Agreement v2 (Ultralight-LICENSE.txt).
+   Ultralight's notices for the libraries it bundles are in
+   Ultralight-NOTICES.md (WebKit LGPL 2.1/BSD, ICU, FreeType, HarfBuzz,
+   skia, SQLite, libpng, libjpeg-turbo, zlib and others).
+   The three DLLs are Ultralight 2.0.0-beta.3's, renamed, with the
+   module-name strings inside them rewritten in place (same length) so
+   they import each other under the new names, with the written
+   permission of Ultralight, Inc.; no code is changed. The private names
+   keep another plugin's copy of Ultralight from being loaded in their
+   place. That permission is Magelight's author's: a mod that bundles
+   MagelightCP ships these files as they are and does not rename or patch
+   Ultralight's DLLs itself.
+   Ultralight's modifications to WebKit are published under LGPL 2.1 at
+   https://github.com/ultralight-ux/WebCore
+
+2. Ultralight platform reference code  (c) 2026 Ultralight, Inc.
+   License: zlib (the text is in THIRD_PARTY_LICENSES.txt).
+   MagelightCP.dll contains the SDK's Windows font loader
+   (platform/src/fonts: FontLoaderWin, TextAnalysisSource), unmodified.
+
+3. Libraries compiled into MagelightCP.dll. Their copyright lines and full
+   license texts are in THIRD_PARTY_LICENSES.txt.
+   - RED4ext.SDK (MIT), header-only  https://github.com/WopsS/RED4ext.SDK
+   - nlohmann/json (MIT), header-only  https://github.com/nlohmann/json
+   - D3D12 Memory Allocator, Advanced Micro Devices (MIT), its declarations
+     through RED4ext.SDK's headers
+     https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator
