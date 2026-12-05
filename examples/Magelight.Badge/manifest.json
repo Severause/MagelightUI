@@ -30,6 +30,7 @@
       "h": 240,
       "hotkey": "F7",
       "hotkeyPause": false,
+      "launcher": { "title": "Badge panel" },
       "shareFocus": true,
       "vrHotkey": {
         "button": "a",
@@ -62,6 +63,7 @@
       "startVisible": false,
       "hotkey": "Home",
       "hotkeyPause": false,
+      "launcher": true,
       "shareFocus": true,
       "hitTest": "content"
     }

@@ -45,7 +45,7 @@ const std::set<std::string> kViewKeys = {"path", "layer", "anchor", "x", "y", "w
 // Magelight keys this host does not do yet: named once, never an error.
 const std::set<std::string> kLaterKeys = {"vr", "vrHotkey", "hotkeyPause", "prepaint", "mainMenu", "loadOnShow",
                                           "cursor", "hiddenTimers", "hibernateMs", "gamepad", "polledKeys",
-                                          "shareFocus", "acceptFocus", "hitTest", "sounds"};
+                                          "shareFocus", "acceptFocus", "hitTest", "sounds", "launcher"};
 
 bool ParseView(const std::string& mod, const std::string& name, const json& v, ViewSpec& out) {
     const std::string where = mod + "/" + name;

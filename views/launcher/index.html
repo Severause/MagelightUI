@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html class="wait" lang="en"><head><meta charset="utf-8"><title>Magelight mod list</title>
+<style>
+  /* The mod list (host 1.11.0, src/MagelightLauncher.h): a fullscreen view whose panel sits in the middle, so every
+     size is in vh and follows the display. Blank ('wait') until the host's first message lands. */
+  html.wait { visibility: hidden; }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; -webkit-user-select: none; user-select: none; }
+  body { display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .45); font: 1.7vh Georgia, serif; color: #e8dcc4; }
+  .panel {
+    box-sizing: border-box; width: 52vh; min-width: 300px; max-height: 74vh; display: flex; flex-direction: column;
+    padding: 1.6vh 1.6vh 1.2vh; background: #1e1913; border: 1px solid #5a4a2e; border-radius: .8vh;
+  }
+  .head { display: flex; align-items: baseline; justify-content: space-between; margin: 0 .4vh 1.2vh; }
+  .head h1 { margin: 0; font-size: 2vh; font-weight: normal; color: #cba560; letter-spacing: .02em; }
+  .head span { font-size: 1.4vh; color: #8a7a5a; }
+  #filter {
+    box-sizing: border-box; width: 100%; margin-bottom: 1.2vh; padding: .9vh 1.2vh; font: 1.7vh Georgia, serif;
+    color: #e8dcc4; background: #292118; border: 1px solid #3b3221; border-radius: .5vh; outline: none;
+    -webkit-user-select: text; user-select: text;
+  }
+  #filter:focus { border-color: #cba560; }
+  #filter::placeholder { color: #8a7a5a; }
+  #rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  .row { display: flex; align-items: center; gap: 1.4vh; padding: .9vh 1vh; border: 1px solid transparent; border-radius: .5vh; cursor: pointer; }
+  .row.sel { background: #35291c; border-color: #5a4a2e; }
+  .row:active { background: #4a3a24; border-color: #cba560; }
+  .icon {
+    flex: 0 0 auto; width: 4.4vh; height: 4.4vh; border-radius: .5vh; overflow: hidden; display: flex;
+    align-items: center; justify-content: center; font-size: 2.2vh; color: #e8dcc4; background: #3b3221;
+  }
+  .icon img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .text { flex: 1 1 auto; min-width: 0; }
+  .title, .mod { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title { font-size: 1.85vh; }
+  .mod { margin-top: .2vh; font-size: 1.4vh; color: #8a7a5a; }
+  #none { display: none; padding: 2vh 1vh; text-align: center; color: #8a7a5a; }
+  #rows::-webkit-scrollbar { width: .8vh; }
+  #rows::-webkit-scrollbar-thumb { background: #3b3221; border-radius: .4vh; }
+</style></head>
+<body>
+<div class="panel" id="panel">
+  <div class="head"><h1>Mods</h1><span>Enter opens, Esc closes</span></div>
+  <input id="filter" type="text" placeholder="Type to filter" autocomplete="off" spellcheck="false" aria-label="Filter the list">
+  <div id="rows" role="listbox" aria-label="Mods"></div>
+  <div id="none">No match</div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var rowsEl = document.getElementById('rows');
+  var noneEl = document.getElementById('none');
+  var filterEl = document.getElementById('filter');
+  var panelEl = document.getElementById('panel');
+  var open = 0;        // the host's number for this list: a pick carries it, and the host drops a pick in an older one
+  var entries = [];    // { t: title, m: mod name, i: icon URL }, in the host's order
+  var shown = [];      // indexes into entries that pass the filter
+  var sel = 0;         // position in shown
+
+  function send(channel, text) { try { window.magelight.send(channel, text); } catch (e) {} }
+
+  // A row with no icon, or whose icon does not load, gets its first letter on a colour made from its title.
+  function letterTile(box, title) {
+    var hash = 0;
+    for (var i = 0; i < title.length; i++) hash = (hash * 31 + title.charCodeAt(i)) % 360;
+    box.textContent = Array.from(title)[0] || '?';
+    box.style.background = 'hsl(' + hash + ', 32%, 28%)';
+  }
+
+  function rowFor(index, pos) {
+    var e = entries[index];
+    var row = document.createElement('div');
+    row.className = 'row';
+    row.setAttribute('role', 'option');
+    var icon = document.createElement('div');
+    icon.className = 'icon';
+    icon.setAttribute('aria-hidden', 'true');
+    if (e.i) {
+      var img = document.createElement('img');
+      img.alt = '';
+      img.draggable = false;
+      img.onerror = function () { icon.removeChild(img); letterTile(icon, e.t); };
+      img.src = e.i;
+      icon.appendChild(img);
+    } else {
+      letterTile(icon, e.t);
+    }
+    var text = document.createElement('div');
+    text.className = 'text';
+    var title = document.createElement('div');
+    title.className = 'title';
+    title.textContent = e.t;   // another mod's text: never as markup
+    text.appendChild(title);
+    if (e.m && e.m !== e.t) {
+      var mod = document.createElement('div');
+      mod.className = 'mod';
+      mod.textContent = e.m;
+      text.appendChild(mod);
+    }
+    row.appendChild(icon);
+    row.appendChild(text);
+    row.addEventListener('mousemove', function () { if (sel !== pos) select(pos, false); });
+    row.addEventListener('click', function (ev) { ev.stopPropagation(); select(pos, false); pick(); });
+    return row;
+  }
+
+  function select(pos, scroll) {
+    if (!shown.length) { sel = 0; return; }
+    sel = Math.max(0, Math.min(shown.length - 1, pos));
+    var kids = rowsEl.children;
+    for (var i = 0; i < kids.length; i++) {
+      var on = i === sel;
+      kids[i].classList.toggle('sel', on);
+      kids[i].setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+    if (scroll && kids[sel]) kids[sel].scrollIntoView({ block: 'nearest' });
+  }
+
+  function render() {
+    var q = filterEl.value.trim().toLowerCase();
+    shown = [];
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i];
+      if (!q || e.t.toLowerCase().indexOf(q) >= 0 || e.m.toLowerCase().indexOf(q) >= 0) shown.push(i);
+    }
+    while (rowsEl.firstChild) rowsEl.removeChild(rowsEl.firstChild);
+    for (var p = 0; p < shown.length; p++) rowsEl.appendChild(rowFor(shown[p], p));
+    noneEl.style.display = shown.length ? 'none' : 'block';
+    select(0, true);
+  }
+
+  function pick() {
+    if (shown.length) send('__launch', open + ':' + shown[sel]);
+  }
+
+  function onList(text) {
+    var msg;
+    try { msg = JSON.parse(text); } catch (e) { return; }
+    if (!msg || msg.v !== 1 || !Array.isArray(msg.entries)) return;
+    if (msg.open === open) return;   // the list this page already shows, sent again
+    open = msg.open;
+    entries = msg.entries.map(function (e) {
+      return { t: String(e.t || ''), m: String(e.m || ''), i: String(e.i || '') };
+    });
+    filterEl.value = '';
+    render();
+    document.documentElement.classList.remove('wait');
+  }
+
+  filterEl.addEventListener('input', render);
+  document.addEventListener('keydown', function (ev) {
+    var step = ev.key === 'ArrowDown' ? 1 : ev.key === 'ArrowUp' ? -1 : 0;
+    if (step) { ev.preventDefault(); select(sel + step, true); }
+    else if (ev.key === 'Home' && !filterEl.value) { ev.preventDefault(); select(0, true); }
+    else if (ev.key === 'End' && !filterEl.value) { ev.preventDefault(); select(shown.length - 1, true); }
+    else if (ev.key === 'Enter') { ev.preventDefault(); pick(); }
+  });
+  // A click beside the panel closes the list; one inside it keeps the keyboard in the filter.
+  document.body.addEventListener('click', function () { send('__launch', 'close'); });
+  panelEl.addEventListener('click', function (ev) { ev.stopPropagation(); filterEl.focus(); });
+
+  // In VR a focused field raises the host's keyboard, so there the filter waits for a click.
+  var vr = false;
+  try { vr = window.__MAGELIGHT__.capabilities.vr === 1; } catch (e) {}
+  try {
+    window.magelight.on('__launcher', onList);
+    window.magelight.on('__uimode', function (on) { if (on === '1' && !vr) filterEl.focus(); });
+  } catch (e) {}
+  send('__launcher', 'ready');
+})();
+</script>
+</body></html>

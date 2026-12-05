@@ -29,7 +29,7 @@ one download installs both. This is what SeverActions does. The pattern:
 2. Stage the **runtime files only** into a folder in your FOMOD tree, e.g.
    `98 Magelight UI\00 Core\` containing `SKSE\`, `Interface\`, `Scripts\`.
    Keep: `Magelight.dll`, the renamed Ultralight DLLs + `MagelightGPU.dll`,
-   `resources\` (ICU data is mandatory), `views\gate` + `views\keyboard`,
+   `resources\` (ICU data is mandatory), `views\gate` + `views\keyboard` + `views\launcher`,
    `Interface\magelightfocus.swf`, the Papyrus tier, and the
    whole `license\` folder. Drop: the Web Inspector, examples, `Source\`, the
    `views\probe`/`app` dev pages. (The runtime zip is exactly this set.)

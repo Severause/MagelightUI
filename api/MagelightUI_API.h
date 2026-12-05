@@ -672,7 +672,10 @@ namespace MAGELIGHT_API {
                                                             // "hitTest" (1.9.2), "pageRoot" (1.9.2),
                                                             // "loadingScreen" (1.10.0: follows "pageThread",
                                                             // 0 with Magelight.json "loadingScreenPages" false), "a11y",
-                                                            // "uiModeView" (1.10.0). The
+                                                            // "uiModeView" (1.10.0), "launcher" (1.11.0:
+                                                            // the mod list, manifest "launcher"; 0 when
+                                                            // Magelight.json turned the list or the
+                                                            // toggle key off). The
                                                             // page-injected window.__MAGELIGHT__.capabilities
                                                             // (SDK: host.can) and the SDK mock carry this same
                                                             // set under the camelCase spellings shown (the page

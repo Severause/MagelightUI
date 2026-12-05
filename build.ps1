@@ -286,10 +286,10 @@ $viewSrc = Join-Path $PSScriptRoot "views"
 $viewDst = Join-Path $rtDir "views"
 Remove-Item $viewDst -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $viewDst -Force | Out-Null
-# Players get the host's own pages only: gate (the too-old notice) and
-# keyboard (the VR laser keyboard). The dev pages - probe (imageProbe:true),
+# Players get the host's own pages only: gate (the too-old notice),
+# keyboard (the VR laser keyboard) and launcher (the mod list). The dev pages - probe (imageProbe:true),
 # app + badge (demoViews:true), playground (unreferenced) - stage with -Examples.
-foreach ($v in @("gate", "keyboard")) { Copy-Item (Join-Path $viewSrc $v) -Destination (Join-Path $viewDst $v) -Recurse -Force }
+foreach ($v in @("gate", "keyboard", "launcher")) { Copy-Item (Join-Path $viewSrc $v) -Destination (Join-Path $viewDst $v) -Recurse -Force }
 if ($Examples) {
     foreach ($v in @("probe", "app")) { Copy-Item (Join-Path $viewSrc $v) -Destination (Join-Path $viewDst $v) -Recurse -Force }
     Copy-Item (Join-Path $viewSrc "*.html") -Destination $viewDst -Force

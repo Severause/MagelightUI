@@ -330,7 +330,8 @@ change only, so a page that opts out that way cancels every event.
   From 1.9.0 the keyboard's Escape asks the view that has the keyboard (see
   "Sharing the keyboard"), and the gamepad's B the view holding UI mode.
   The host's toggle key (PageUp unless `Magelight.json` sets `toggleKey`)
-  always leaves UI mode, captured or not.
+  always leaves UI mode, captured or not. With UI mode off it opens the mod list when a
+  manifest view is listed (1.11.0, `MANIFEST.md`).
 - **Local servers.** Once the mod has called
   `SetNetworkPolicy(mod, NetworkPolicy::LoopbackOnly)` (required since
   0.30.0, see Network above), a page may `fetch()`

@@ -6,6 +6,7 @@
 #include "MagelightApi4.h"
 #include "MagelightSound.h"
 #include "MagelightManifest.h"
+#include "MagelightLauncher.h"
 #include "MagelightDevWatch.h"
 #include "MagelightCursorArt.h"
 #include "MagelightFonts.h"
@@ -154,6 +155,7 @@ namespace Magelight {
     //   "cursorFile": "", "cursorHeight": 24, "cursorHotspotX": 0, "cursorHotspotY": 0   // the host cursor
     //   "cursorForce": false, "modCursors": true   // 0.31.0: the player's say over mod cursors (Per-view cursors)
     //   "hotkeys": { "ModId/viewName": "F7", "Other/hud": 0 }   // rebind (or 0 = disable) any mod's hotkey
+    //   "launcher": { "enabled": true, "hide": ["ModId/viewName"] }   // 1.11.0: the mod list the toggle key opens
     //   "gamepad": { "enabled": true, "deadZone": 0.25, "exitDeadZone": 0.18, "cursorSpeed": 900,
     //                "repeatDelay": 0.35, "repeatInterval": 0.09, "glyphs": "xbox", "trace": false }
     //                         // 1.6.0: the gamepad layer for views that opt in, flat only (GamepadCore.h);
@@ -712,6 +714,30 @@ namespace Magelight {
                     Api4::SetHotkeyOverride(hk.key().c_str(), code);
                 }
             }
+            // 1.11.0 "launcher": false | { "enabled": bool, "hide": ["ModId/viewName", ..] } - the mod list.
+            if (auto it = j.find("launcher"); it != j.end()) {
+                bool enabled = true;
+                std::vector<std::string> hide;
+                if (it->is_boolean()) {
+                    enabled = it->get<bool>();
+                } else if (it->is_object()) {
+                    if (auto e = it->find("enabled"); e != it->end()) {
+                        if (e->is_boolean()) enabled = e->get<bool>();
+                        else SKSE::log::warn("Magelight: launcher.enabled ignored - it must be true or false");
+                    }
+                    if (auto h = it->find("hide"); h != it->end() && h->is_array()) {
+                        for (const auto& e : *h) {
+                            if (e.is_string()) hide.push_back(e.get<std::string>());
+                            else SKSE::log::warn("Magelight: launcher.hide - {} ignored, an entry is \"ModId/viewName\"", e.dump());
+                        }
+                    } else if (h != it->end()) {
+                        SKSE::log::warn("Magelight: launcher.hide ignored - it must be a list of \"ModId/viewName\"");
+                    }
+                } else {
+                    SKSE::log::warn("Magelight: launcher ignored - it must be false or {{ \"enabled\", \"hide\" }}");
+                }
+                Launcher::Configure(enabled, std::move(hide));
+            }
             if (auto it = j.find("vr"); it != j.end() && it->is_object()) {
                 VR::Settings vs;
                 if (auto v = it->find("enabled"); v != it->end() && v->is_boolean()) vs.enabled = v->get<bool>();
@@ -824,13 +850,13 @@ namespace Magelight {
                             "loadStagger={}, loadBudgetMs={}, cursorForce={}, modCursors={}, msaa={}, ulFiberMB={}, "
                             "pageThread={}, pageGpu={}, exceptionTelemetry={}, memoryLogMinutes={}, lowMemoryFloorMB={}, clipCursor={}, "
                             "gamepad={}, videoMemoryGuard={}, rendererThreads={}, throttleHiddenTimers={}, "
-                            "hibernateNeverShown={})",
+                            "hibernateNeverShown={}, launcher={})",
                 s_toggleKey.load(), s_demoViews, s_imageProbe, s_devMode.load(), kConsoleLogNames[ConsoleLogLevel()],
                 s_loadStagger.load(), s_loadBudgetMs.load(), s_cursorForce.load(), s_modCursors.load(), s_msaa,
                 s_ulFiberMb, s_pageThreadMode.load() != PageThread::Mode::Off, s_pageAsyncWanted ? "async" : "deferred",
                 s_exceptionTelemetry.load(), s_memLogMinutes.load(), s_lowMemoryFloorMb.load(), s_clipCursorCfg.load(),
                 s_gamepadTuning.enabled, s_videoGuardOn.load(), s_rendererThreads.load(), s_throttleHiddenTimers.load(),
-                s_hibernateNeverShown.load());
+                s_hibernateNeverShown.load(), Launcher::Enabled());
             if (s_gamepadTuning.enabled) {
                 static constexpr const char* kGlyphNames[] = { "xbox", "playstation", "generic" };
                 const Gamepad::Tuning& t = s_gamepadTuning;
@@ -1669,6 +1695,10 @@ namespace Magelight {
         if (name == "__textfocus" || name == "__imecaret") return JSValueMakeUndefined(ctx);
         if (name == "__key") {   // the host's own keyboard page only: the keys go to the UI-mode view
             if (id == static_cast<ViewId>(s_kbViewId.load())) OnOwnKeyboardKey(arg);
+            return JSValueMakeUndefined(ctx);
+        }
+        if (name == "__launcher" || name == "__launch") {   // 1.11.0: the host's mod list page only (MagelightLauncher.h)
+            Launcher::OnPageMessage(id, name, arg);
             return JSValueMakeUndefined(ctx);
         }
         if (name == "__sound") {   // 0.29.0: page-driven UI sound; "hover:<name>" is throttled
@@ -13166,6 +13196,8 @@ float4 ps_straight(VSOut i) : SV_Target {
             }
             const ViewId target = static_cast<ViewId>(s_toggleView.load());
             if (!IsViewValid(target)) {
+                // No dev page on the key: it opens the mod list when a mod listed a view (1.11.0).
+                if (Launcher::Open()) return;
                 SKSE::log::info("Magelight: toggle ignored — no toggle view registered");
                 return;
             }
