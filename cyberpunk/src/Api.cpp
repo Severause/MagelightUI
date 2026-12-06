@@ -6,8 +6,6 @@
 #include "Launcher.h"
 #include "Log.h"
 
-#include "../../src/HotkeyNames.h"
-
 #include <nlohmann/json.hpp>
 
 #include <atomic>
@@ -134,6 +132,9 @@ bool OpenUIMode(const std::string& mod, const std::string& view) {
 
 void CloseUIMode() { input::CloseUIMode(); }
 
+bool HasModList() { return launcher::Usable(); }
+bool OpenModList() { return launcher::Open(); }
+
 std::string UIModeView() {
     const int id = input::UiModeView();
     for (const auto& r : views::Layout())
@@ -162,21 +163,7 @@ void ReadSettings(const std::filesystem::path& file) {
             if (it->is_boolean()) SetCurve(it->get<bool>());
             else Log("settings: 'curve' is not true or false, left on");
         }
-        // The mod list: "launcher": false turns it off, "launcherKey" moves its key (a name or a DirectInput code,
-        // as a manifest's "hotkey"; 0 or "none" = no key).
-        bool list = true;
-        std::uint32_t key = launcher::kDefaultKey;
-        if (const auto it = j.find("launcher"); it != j.end()) {
-            if (it->is_boolean()) list = it->get<bool>();
-            else Log("settings: 'launcher' is not true or false, left on");
-        }
-        if (const auto it = j.find("launcherKey"); it != j.end()) {
-            std::string err;
-            const std::uint32_t code = Magelight::HotkeyNames::Parse(*it, err);
-            if (err.empty()) key = code;
-            else Log("settings: launcherKey %s, Page Up kept", err.c_str());
-        }
-        launcher::Configure(list, key);
+        launcher::Configure(launcher::SettingsFrom(j));
     } catch (const std::exception& e) {
         Log("settings: %ls is not valid JSON (%s), defaults used", file.c_str(), e.what());
     }
@@ -229,6 +216,15 @@ const MagelightCP::Api2* Exported2() {
         2,
         [](bool on) { SetCurve(on); },
         [] { return curve::On(); },
+    };
+    return &api;
+}
+
+const MagelightCP::Api3* Exported3() {
+    static const MagelightCP::Api3 api{
+        3,
+        [] { return HasModList(); },
+        [] { return OpenModList(); },
     };
     return &api;
 }

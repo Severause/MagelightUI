@@ -4,8 +4,10 @@
 #include "Log.h"
 #include "Views.h"
 
-#include "../../src/LauncherCore.h"
+#include "../../src/HotkeyNames.h"
 #include "../../src/PathTextCore.h"
+
+#include <nlohmann/json.hpp>
 
 #include <atomic>
 #include <mutex>
@@ -18,9 +20,11 @@ namespace core = Magelight::Launcher;
 constexpr const char* kHostMod = "Magelight";
 constexpr const char* kPage = "launcher/index.html";   // under <plugin>/resources
 
-std::atomic<bool> g_enabled{true};
-std::atomic<std::uint32_t> g_key{kDefaultKey};
+std::atomic<bool> g_prepared{false};
 std::atomic<int> g_view{0};
+
+// Written by Configure, read by Prepare, both before any other thread can ask.
+auto& g_settings = *new Settings();
 
 // Written by Prepare, before any other thread can ask; never changed after.
 auto& g_entries = *new std::vector<core::Entry>();   // the rows in the page's order; Entry::view is the view's id
@@ -30,32 +34,84 @@ std::uint32_t g_open = 0;
 auto& g_payload = *new std::string();
 }
 
-void Configure(bool enabled, std::uint32_t key) {
-    g_enabled = enabled;
-    g_key = key;
+Settings SettingsFrom(const nlohmann::json& root) {
+    Settings out;
+    if (!root.is_object()) return out;
+    if (const auto it = root.find("launcher"); it != root.end()) {
+        if (it->is_boolean()) {
+            out.enabled = it->get<bool>();
+        } else if (it->is_object()) {
+            for (const auto& [k, v] : it->items()) {
+                if (k == "enabled") {
+                    if (v.is_boolean()) out.enabled = v.get<bool>();
+                    else Log("settings: launcher.enabled is not true or false, left on");
+                } else if (k == "hide") {
+                    if (!v.is_array()) {
+                        Log("settings: launcher.hide is not a list of \"ModId/viewName\", ignored");
+                        continue;
+                    }
+                    for (const auto& h : v) {
+                        if (h.is_string()) out.hide.push_back(h.get<std::string>());
+                        else Log("settings: launcher.hide holds an entry that is not text, ignored");
+                    }
+                } else if (k == "vrChord" || k == "padChord") {
+                    Log("settings: launcher.%s is the Skyrim host's: this host reads no controller", k.c_str());
+                } else {
+                    Log("settings: launcher: unknown key '%s', ignored", k.c_str());
+                }
+            }
+        } else {
+            Log("settings: 'launcher' is not true, false or { \"enabled\", \"hide\" }, left on");
+        }
+    }
+    if (const auto it = root.find("launcherKey"); it != root.end()) {
+        std::string err;
+        const std::uint32_t code = Magelight::HotkeyNames::Parse(*it, err);
+        if (err.empty()) out.key = code;
+        else Log("settings: launcherKey %s, Page Up kept", err.c_str());
+    }
+    return out;
+}
+
+void Configure(Settings settings) {
+    if (!g_prepared) g_settings = std::move(settings);
 }
 
 bool IsHostMod(const std::string& mod) { return core::LowerAscii(mod) == core::LowerAscii(kHostMod); }
 
 int View() { return g_view.load(std::memory_order_relaxed); }
 
-void Prepare(const fs::path& pluginDir, std::vector<manifest::ViewSpec>& specs) {
+std::vector<core::Entry> RowsFor(const std::vector<manifest::ViewSpec>& specs, const std::vector<std::string>& hide) {
     std::vector<core::Entry> entries;
     for (std::size_t i = 0; i < specs.size(); ++i) {
         const auto& s = specs[i];
-        if (!s.listed) continue;
+        if (!s.listed || s.host) continue;
         core::Entry e;
         e.view = i + 1;
         e.key = core::KeyOf(s.mod, s.name);
+        if (core::IsHidden(hide, e.key)) continue;
         e.modName = core::CleanTitle(s.modName.empty() ? s.mod : s.modName);
         e.title = core::CleanTitle(s.listTitle.empty() ? e.modName : s.listTitle);
         if (e.title.empty()) e.title = core::CleanTitle(s.mod);
         if (!s.listIcon.empty()) e.iconUrl = Magelight::PathText::ToRelativeFileUrl(s.mod + "/" + s.listIcon);
         entries.push_back(std::move(e));
     }
-    if (entries.empty()) return;
-    const std::uint32_t key = g_key;
-    if (!g_enabled || !key) {
+    core::Sort(entries);
+    return entries;
+}
+
+void Prepare(const fs::path& pluginDir, std::vector<manifest::ViewSpec>& specs) {
+    if (g_prepared.exchange(true)) return;
+    std::size_t listed = 0;
+    for (const auto& s : specs) listed += s.listed;
+    if (!listed) return;
+    std::vector<core::Entry> entries = RowsFor(specs, g_settings.hide);
+    if (entries.empty()) {
+        Log("launcher: %zu view(s) listed, every one hidden by \"hide\" in settings.json: no mod list", listed);
+        return;
+    }
+    const std::uint32_t key = g_settings.key;
+    if (!g_settings.enabled || !key) {
         Log("launcher: %zu view(s) listed, but the mod list is off in settings.json", entries.size());
         return;
     }
@@ -64,7 +120,6 @@ void Prepare(const fs::path& pluginDir, std::vector<manifest::ViewSpec>& specs) 
         Log("launcher: resources/%s is missing, no mod list this session", kPage);
         return;
     }
-    core::Sort(entries);
     if (entries.size() > core::kMaxEntries) {
         Log("launcher: %zu views are listed; the list shows the first %zu", entries.size(), core::kMaxEntries);
         entries.resize(core::kMaxEntries);
@@ -89,6 +144,19 @@ void Prepare(const fs::path& pluginDir, std::vector<manifest::ViewSpec>& specs) 
     g_entries.swap(entries);
     g_view = static_cast<int>(specs.size());
     Log("launcher: %zu view(s) listed, key %u", g_entries.size(), key);
+}
+
+bool Usable() {
+    const int list = View();
+    if (!list || input::Disabled()) return false;
+    for (const auto& r : views::Layout())
+        if (r.id == list) return true;
+    return false;
+}
+
+bool Open() {
+    const int list = View();
+    return list && input::OpenUIModeIfFree(list);
 }
 
 void OnOpening() {

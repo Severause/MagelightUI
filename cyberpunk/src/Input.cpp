@@ -529,6 +529,18 @@ bool OpenUIMode(int id) {
     return false;
 }
 
+bool OpenUIModeIfFree(int id) {
+    for (const auto& r : views::Layout()) {
+        if (r.id != id) continue;
+        if (!TakesUIMode(r) || g_disabled || g_blocked) return false;
+        std::lock_guard lock(g_uiMutex);
+        if (g_ui && g_ui != id) return false;
+        if (!g_ui) Open(r);
+        return true;
+    }
+    return false;
+}
+
 void CloseUIMode() { Close(); }
 
 void CloseUIMode(int id) {

@@ -162,6 +162,8 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle, RED4e
     mlcp::session::Install(aHandle, aSdk);
     mlcp::natives::Install(aHandle, aSdk);
     if (!LoadRuntime()) return true;
+    // Before the hooks: the first hooked Present starts the views, which read these on another thread.
+    mlcp::api::ReadSettings(g_root / "settings.json");
     const auto at = ResolveHash(kPresentHash);
     if (!at || !aSdk || !aSdk->hooking) {
         Log("load: GpuApi::Present not resolved (hash %u), nothing hooked", kPresentHash);
@@ -179,7 +181,6 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle, RED4e
 
     std::error_code ec;
     if (fs::exists(g_root / "snapshot.on", ec)) mlcp::gfx::EnableSnapshots(g_root / "snapshot.bmp");
-    mlcp::api::ReadSettings(g_root / "settings.json");
     return true;
 }
 
@@ -199,5 +200,6 @@ RED4EXT_C_EXPORT uint32_t RED4EXT_CALL Supports() {
 extern "C" __declspec(dllexport) const void* MagelightCP_GetApi(std::uint32_t version) {
     return version == 1 ? static_cast<const void*>(mlcp::api::Exported())
          : version == 2 ? static_cast<const void*>(mlcp::api::Exported2())
+         : version == 3 ? static_cast<const void*>(mlcp::api::Exported3())
                         : nullptr;
 }

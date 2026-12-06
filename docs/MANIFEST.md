@@ -162,7 +162,9 @@ view `"launcher"` and it gets a row in the host's mod list:
 - **A view your plugin creates** is listed with `SetViewLauncherEntry` instead (`docs/CPP.md`, "The mod list"),
   and one a script creates with `Magelight.SetLauncherEntry` (`docs/PAPYRUS.md`).
 - **Cyberpunk.** MagelightCP reads the same key. Its list has a key of its own, Page Up unless
-  `settings.json` sets `launcherKey` (`docs/CYBERPUNK.md`).
+  `settings.json` sets `launcherKey`, and the same `"launcher"` settings there (`enabled`, `hide`). It does not
+  read `minHost`, so the line a list-only mod needs for the Skyrim host costs nothing there, and
+  `capabilities.launcher` is 1 on a page while that host has its list (`docs/CYBERPUNK.md`).
 
 The list is a launcher and nothing more: it draws no settings for you. `QueryCapability("launcher")` (a page:
 `__MAGELIGHT__.capabilities.launcher`) is 1 while the player can open the list, and 0 when `Magelight.json` turned

@@ -11,6 +11,10 @@
 // TakeMessages.
 namespace mlcp::bridge {
 
+// window.__MAGELIGHT__.capabilities as a JS object: launcher is 1 while the host has its mod list this session, so
+// a page that relies on the list alone can tell when it has none. The Skyrim host's other names are absent here.
+std::string Capabilities();
+
 void InstallCore(ultralight::View* view, int id, const std::string& mod, const std::string& name);
 
 // window[channel](text) when the page defined one, else magelight._dispatch, which buffers until a subscriber.

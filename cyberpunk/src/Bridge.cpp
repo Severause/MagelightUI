@@ -91,6 +91,8 @@ JSValueRef Native(JSContextRef ctx, void* userData, JSObjectRef, JSObjectRef, si
 }
 }
 
+std::string Capabilities() { return std::string("{launcher:") + (launcher::View() ? "1" : "0") + "}"; }
+
 void InstallCore(ultralight::View* view, int id, const std::string& mod, const std::string& name) {
     {
         std::lock_guard lock(g_mutex);
@@ -110,7 +112,7 @@ void InstallCore(ultralight::View* view, int id, const std::string& mod, const s
         "if(!window.__mlCore){Object.defineProperty(window,'__mlCore',{value:true});"
         "window.__MAGELIGHT__={version:'" MLCP_VERSION "-cyberpunk',versionNumber:" +
         std::to_string(MLCP_VERSION_MAJOR * 10000 + MLCP_VERSION_MINOR * 100 + MLCP_VERSION_PATCH) + ",viewId:" + ids +
-        ",modId:" + Quote(mod) + ",viewName:" + Quote(name) + ",capabilities:{},dev:false,runtimeUrl:''};"
+        ",modId:" + Quote(mod) + ",viewName:" + Quote(name) + ",capabilities:" + Capabilities() + ",dev:false,runtimeUrl:''};"
         "window.magelight=(function(){var subs={},buf={},id='" + ids + "';"
         "function dispatch(ch,arg){var s=subs[ch];if(!s||!s.length){(buf[ch]=buf[ch]||[]).push(arg);return;}"
         "for(var i=0;i<s.length;i++){try{s[i](arg);}catch(e){console.error('[magelight] handler for '+ch+' threw',e);}}}"
