@@ -1,7 +1,7 @@
 #pragma once
-// The page core's gamepad helper (1.6.0): window.magelight.gamepad, installed in every page after window.magelight and
-// idle until the host sends a packet for an opted-in view on the reserved '__gamepad' channel (GamepadCore.h
-// PacketJson). In the navigation style it moves focus between the controls of the scopes the page attaches, by
+// The page core's gamepad helper (1.6.0): window.magelight.gamepad, installed after window.magelight by a host with a
+// gamepad layer (PageCoreScript.h, Desc::gamepad) and idle until the host sends a packet for an opted-in view on
+// the reserved '__gamepad' channel (GamepadCore.h PacketJson). In the navigation style it moves focus between the controls of the scopes the page attaches, by
 // geometry; in the keys style the host types the pad as keys and the helper only keeps the state (device, glyphs) for
 // the page's prompts. tools/gamepad-page-test runs it in Ultralight's WebKit.
 

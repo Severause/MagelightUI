@@ -18,7 +18,7 @@ over the game's own menus, HDR conversion, the GPU path (§7). Addresses and has
 | Page rules: bridge, hotkey names, cursor art, key events and the context-menu guard | `src/JsBridgeCore.h`, `src/HotkeyNames.h`, `src/MagelightCursorArt.h`, `src/InputCore.h` | Reused unchanged from `../src` |
 | The mod list: its rules and its page | `src/LauncherCore.h`, `views/launcher/index.html` | Reused unchanged; the host side is `cyberpunk/src/Launcher.cpp` (§4.1) |
 | The manifest schema | `docs/MANIFEST.md` | The same file; a subset of the keys (§4.1) |
-| The page contract (`window.__MAGELIGHT__`, `window.magelight`) | `docs/SDK.md` | The same core script |
+| The page contract (`window.__MAGELIGHT__`, `window.magelight`) | `docs/SDK.md`, `src/PageCoreScript.h` | The same script, built by the same function. Left out here, since this host has nothing to drive them: sounds, the theme call (both are there and do nothing), hit testing, the IME box, tooltips, the gamepad helper, the screen reader |
 | The D3D11 GPU driver | `gpu/` | Not used: the game is D3D12 (§3) |
 | The host (`src/Magelight.cpp`): Present hook, input, UI mode | | Rewritten for the engine (§2-§5) |
 | Papyrus | `papyrus/`, `docs/PAPYRUS.md` | Replaced by redscript, CET and a C++ export (§6) |

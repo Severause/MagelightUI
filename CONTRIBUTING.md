@@ -50,7 +50,9 @@ the example against them). Scaffold a throwaway mod against your clone with
   PR what you ran.
 - **The headers shared with the Cyberpunk host:** `src/InputCore.h`, `src/JsBridgeCore.h`,
   `src/PathTextCore.h`, `src/HotkeyNames.h`, `src/MagelightCursorArt.h`, `src/LauncherCore.h` (with the
-  `src/GamepadCore.h` it includes) and the page `views/launcher/index.html` are built into
+  `src/GamepadCore.h` it includes), `src/PageCoreScript.h` (with the page scripts it includes:
+  `A11yScript.h`, `GamepadScript.h`, `HitTestCore.h`, `ImeScript.h`, `TooltipScript.h`) and the page
+  `views/launcher/index.html` are built into
   `cyberpunk/` too. After changing one, run `.\build.ps1 -Cyberpunk`: it builds `cyberpunk/` and runs
   its offline test (`mlcp_view_test`) after the Skyrim build. Say in the PR that it passed.
 
