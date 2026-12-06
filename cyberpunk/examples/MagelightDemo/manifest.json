@@ -17,7 +17,7 @@
       "layer": "panel",
       "x": 40, "y": 40, "w": 480, "h": 240,
       "hotkey": "F11",
-      "launcher": { "title": "Magelight demo panel" }
+      "launcher": { "title": "Magelight demo panel", "icon": "icon.png" }
     }
   }
 }

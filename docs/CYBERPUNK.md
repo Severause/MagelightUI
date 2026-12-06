@@ -121,13 +121,25 @@ and ignored. The folder name `Magelight` is the host's own and no mod may take i
 `"launcher"` lists the view in the mod list (`docs/MANIFEST.md`, "The mod list"): one page of the host's own
 (`src/Launcher.cpp`) that shows a card for each listed view, so a page needs no key of its own. Its key is Page Up
 unless `settings.json` sets `"launcherKey"` (a key name or DirectInput code, as `hotkey`; `0` or `"none"` leaves the
-list without a key, so it is not made), and `"launcher": false` there turns the list off. The list is a view like
+list without a key, so it is not made). `"launcher"` there is the player's say, in `Magelight.json`'s shape: `false`
+or `{ "enabled": false }` turns the list off, and `{ "hide": ["ModId/viewName"] }` leaves rows out, any letter case
+(with every row hidden there is no list). This host reads no controller, so a `vrChord` or `padChord` there is
+logged and ignored: without a keyboard the list opens only through a mod's own binding (below). The list is a view like
 any other to the input rules below: its key opens and closes it, Escape closes it, and a pick moves UI mode to the
 picked view. Its rows are fixed at start, since views only come from manifests here. The rules (titles, order, the
 page's message, the pick) are `src/LauncherCore.h` and the page is the Skyrim host's `views/launcher/index.html`,
-staged as `resources/launcher/index.html`. No script can show, open or send to the host's page, and nothing it
-sends reaches a script. A view bound to the list's key keeps the key: there is then no list that session, and the
+staged as `resources/launcher/index.html`. No script can show or send to the host's page, and nothing it sends
+reaches a script. A view bound to the list's key keeps the key: there is then no list that session, and the
 log says so.
+
+There is no list in a session where no view is listed, every listed view is hidden, the list is off or has no
+key, its page is not installed, or a view is bound to its key. A mod that relies on the list alone can ask:
+`Magelight_HasModList()` from a script (also false until the views are made and once drawing is off, as
+`Magelight_IsReady`), and `window.__MAGELIGHT__.capabilities.launcher` (1 or 0) on a page.
+`Magelight_OpenModList()` opens the list, so a mod can give it a key or a controller button of its own through the
+game's input. Like the list's key it does nothing while another view holds UI mode; unlike the key it never closes
+the list, and answers true when the list is already open (`Magelight_UIModeView()` is then `"Magelight/launcher"`).
+It is false with no list, during a load and once drawing is off. In C++ both are `MagelightCP_GetApi(3)`.
 
 `"curve": true` draws the view bent like the game's own HUD. The game bends its whole HUD layer: with u, v from -1 to 1
 across the screen, a flat point lands at u(1 + 0.0091 v²), v(1 + 0.0895 u²). The values were measured from a straight
@@ -253,6 +265,8 @@ A view is named by mod id (any letter case) and view name. Nothing is kept in th
 | `Magelight_Send(mod, view, channel, text) -> Bool` | `window[channel](text)` if the page defined it, else `magelight.on(channel)`, buffered until a subscriber. False, and a log line, for text that is not valid UTF-8: JavaScriptCore drops such a script without an exception |
 | `Magelight_OpenUIMode(mod, view) -> Bool` / `Magelight_CloseUIMode()` | as the hotkey and Escape; false for a HUD view |
 | `Magelight_UIModeView() -> String` | `"mod/view"`, `""` when none. `"Magelight/launcher"` while the mod list is open: the host's own page, which answers false to every other native (`Magelight_CloseUIMode` does close it) |
+| `Magelight_HasModList() -> Bool` | the host has its mod list this session and its page was made (§4.1 says when there is none) |
+| `Magelight_OpenModList() -> Bool` | opens the list; false with no list, while another view holds UI mode, during a load, once drawing is off; true when it is already open |
 | `Magelight_Reload(mod, view) -> Bool` | loads the page again |
 | `Magelight_NextMessage() -> String` | the CET mod's queue (§6.4) |
 
@@ -275,6 +289,8 @@ CET and C++ listeners still work.
   once. `On(mod, channel, fn)` takes `'*'` for either; a listener that throws is printed and never stops the next.
 - **C++:** `MagelightCP_GetApi(1)` (`cyberpunk/include/MagelightCP_API.h`) returns the same calls plus
   `AddListener(mod, fn, user)`, called on the game thread: the versioned-struct way of `api/MagelightUI_API.h`.
+  `MagelightCP_GetApi(2)` is the curve's switch and `MagelightCP_GetApi(3)` the mod list's two calls; each is
+  null on a MagelightCP that does not have it.
 - Every listener kind gets every message.
 
 ### 6.5 Threads and game states
@@ -292,7 +308,8 @@ CET and C++ listeners still work.
 ### 6.6 Not built
 
 Views made at runtime without a manifest; Magelight's ownership rules (which mod a script may drive: today any script
-drives any mod); sounds, gamepad and the other reserved `__` channels.
+drives any mod); sounds, gamepad and the other reserved `__` channels. Without a gamepad layer a controller neither
+opens the mod list nor moves in it.
 
 ---
 

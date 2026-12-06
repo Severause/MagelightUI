@@ -87,13 +87,7 @@ public:
     }
 
 private:
-    // Empty for a path that leaves its root.
-    fs::path Map(const ultralight::String& path) const {
-        // Magelight's reading of a request: a query dropped (Ultralight passes "font.woff2?v=4" through).
-        const std::string s = Magelight::PathText::PathOfFileRequest(Utf8(path));
-        if (s.rfind("resources/", 0) == 0) return Under(plugin_, s);
-        return Under(mods_, s);
-    }
+    fs::path Map(const ultralight::String& path) const { return MapRequest(plugin_, mods_, Utf8(path)); }
 
     fs::path plugin_, mods_;
 };
@@ -114,6 +108,13 @@ public:
         return false;
     }
 };
+}
+
+fs::path MapRequest(const fs::path& pluginDir, const fs::path& modsRoot, const std::string& request) {
+    // Magelight's reading of a request: a query dropped (Ultralight passes "font.woff2?v=4" through).
+    const std::string s = Magelight::PathText::PathOfFileRequest(request);
+    if (s.rfind("resources/", 0) == 0) return Under(pluginDir, s);
+    return Under(modsRoot, s);
 }
 
 ultralight::RefPtr<ultralight::Renderer> CreateRenderer(const fs::path& pluginDir, const fs::path& modsRoot) {

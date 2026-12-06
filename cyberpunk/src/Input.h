@@ -34,6 +34,9 @@ int UiModeView();                // 0 = none
 // UI mode from a script, as the view's hotkey and Escape do it; both post '__uimode' to the scripts. Any thread.
 bool OpenUIMode(int id);         // false for a HUD or click-through view, or no such view
 void CloseUIMode();
+// As OpenUIMode, but false while another view holds UI mode: a key's rule, where a panel's key does nothing under
+// another open panel.
+bool OpenUIModeIfFree(int id);
 void CloseUIMode(int id);        // only while `id` holds it
 // `to` takes UI mode from `from`, which closes: only while `from` holds it. False when it does not, or `to` cannot
 // take UI mode. Any thread.

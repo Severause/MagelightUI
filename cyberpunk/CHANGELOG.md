@@ -12,6 +12,11 @@ The first version: Magelight manifest mods on Cyberpunk 2077 2.5 (`../docs/CYBER
 - The mod list: a view with `"launcher"` in its manifest gets a card on one page of the host's own, opened with
   Page Up (`settings.json` `"launcherKey"` moves the key, `"launcher": false` turns the list off). A pick opens the
   view as its hotkey would. The page and its rules are the Skyrim host's.
+- The mod list's settings take `Magelight.json`'s shape too: `"launcher": { "enabled": false }`, and
+  `{ "hide": ["ModId/viewName"] }` leaves cards out. A `vrChord` or `padChord` is logged: this host reads no
+  controller.
+- `Magelight_HasModList()` and `Magelight_OpenModList()` (C++: `MagelightCP_GetApi(3)`): a mod asks whether the list
+  exists and opens it from a binding of its own. A page reads `window.__MAGELIGHT__.capabilities.launcher`.
 - `"curve": true` draws a view bent like the game's HUD, measured from the game's own HUD layer. A curved view
   that takes the mouse is hit-tested where it is drawn. Off for every view with `{"curve": false}` in the plugin
   folder's `settings.json`, or live with `Magelight_SetCurve` / `MagelightCP_GetApi(2)`'s `SetCurve`.
