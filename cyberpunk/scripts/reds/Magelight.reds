@@ -14,5 +14,11 @@ public native func Magelight_Reload(mod: String, view: String) -> Bool;
 // Every view with "curve": true drawn bent like the game's HUD (true) or flat; settings.json's "curve" at start.
 public native func Magelight_SetCurve(on: Bool) -> Void;
 public native func Magelight_CurveOn() -> Bool;
+// The mod list: the host's page of cards for the views whose manifest says "launcher". HasModList: the host has
+// one this session and its page was made. OpenModList opens it, for a mod that binds its own key or button to it:
+// false with no list, during a load and while another view holds UI mode; true when the list is already open
+// (Magelight_UIModeView() is then "Magelight/launcher", and Magelight_CloseUIMode closes it).
+public native func Magelight_HasModList() -> Bool;
+public native func Magelight_OpenModList() -> Bool;
 // The CET door's queue (scripts/cet/magelight); redscript listens through MagelightEvents.reds instead.
 public native func Magelight_NextMessage() -> String;

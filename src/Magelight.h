@@ -378,6 +378,11 @@ namespace Magelight {
     bool SetViewHitTest(ViewId view, std::uint32_t mode);
     bool ViewOpensAtMainMenu(ViewId view);        // 1.7.1 the main menu is open and this view may show over it
     bool MainMenuPagesAvailable();                // 1.7.1 the "mainMenu" capability: the page thread is on or wanted
+    bool AtMainMenu();                            // 1.11.0 the main menu is open. Any thread
+    bool IsMainMenuPage(ViewId view);             // 1.11.0 SetViewMainMenu is on for the view, wherever the player is
+    // 1.11.0: Magelight.json gave the mod list a chord this runtime reads (launcher.vrChord on VR, launcher.padChord
+    // with the gamepad layer on). Any thread.
+    bool ListChordUsable();
     // 1.10.0: the view loads ahead of the world and draws on loading screens (LoadingScreenFrame). false: the view is
     // gone or an inspector. Any thread.
     bool SetViewLoadingScreen(ViewId view, bool on);

@@ -36,6 +36,18 @@ struct Api2 {
     bool (*CurveOn)();
 };
 
-// get(1) is an Api1, get(2) an Api2.
+// The mod list (docs/CYBERPUNK.md, 4.1): the host's own page of cards for the views whose manifest says "launcher".
+struct Api3 {
+    std::uint32_t version;   // 3
+    // The host has its list this session (docs/CYBERPUNK.md 4.1 says when it does not) and its page was made. False
+    // before the views are made and once drawing is off, as IsReady.
+    bool (*HasModList)();
+    // Opens the list, for a mod that binds its own key or button to it. Like the list's key it does nothing while
+    // another view holds UI mode (false); unlike the key it never closes the list (true when it is already open:
+    // CloseUIMode closes it). False with no list, during a load, or once drawing is off.
+    bool (*OpenModList)();
+};
+
+// get(1) is an Api1, get(2) an Api2, get(3) an Api3.
 using GetApiFn = const void* (*)(std::uint32_t version);
 }

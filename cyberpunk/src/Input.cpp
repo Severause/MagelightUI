@@ -2,6 +2,7 @@
 
 #include "Bridge.h"
 #include "Curve.h"
+#include "Launcher.h"
 #include "Log.h"
 #include "Views.h"
 
@@ -26,7 +27,9 @@ enum class Layout { Unknown, Member, Free } g_layout = Layout::Unknown;
 std::mutex g_mutex;
 auto& g_queue = *new std::vector<Event>();
 
-std::recursive_mutex g_uiMutex;   // UI mode changes: the window's thread (keys) and the game thread (scripts)
+// UI mode changes: the window's thread (keys), the game thread (scripts) and the page thread (the mod list's close
+// and pick).
+std::recursive_mutex g_uiMutex;
 std::atomic<int> g_ui{0};   // the view holding UI mode
 std::atomic<bool> g_disabled{false};   // drawing died: no UI mode, hotkeys are the game's
 std::atomic<bool> g_blocked{false};    // a load is running: no UI mode
@@ -40,6 +43,7 @@ std::bitset<256> g_down;    // DirectInput scancodes held, so a held hotkey togg
 // An up goes where its down went, so neither the game nor a page is left with a key or button held.
 std::bitset<256> g_taken;         // raw keys whose down we kept from the game
 std::bitset<256> g_pageDown;      // raw keys whose down reached a page
+std::bitset<256> g_carried;       // raw keys held while UI mode moved to another view: nobody's until their up
 auto& g_pageKey = *new std::array<Event, 256>();   // that down, by raw key: its up goes to the same view
 unsigned short g_pageButtons = 0;   // RI_MOUSE_*_DOWN bits whose down went to a page
 std::bitset<256> g_legacyTaken;   // WM_KEYDOWN by virtual key
@@ -131,6 +135,7 @@ void LoseFocus() {
     ReleasePageHeld();
     g_down.reset();
     g_taken.reset();
+    g_carried.reset();
     g_legacyTaken.reset();
     g_gameButtons = g_pageButtons = 0;
 }
@@ -144,7 +149,7 @@ void Close() {
     views::Focus(id, false);
     views::Show(id, false);
     for (const auto& r : views::Layout())
-        if (r.id == id) bridge::Post(r.mod, r.name, "__uimode", "0");
+        if (r.id == id && id != launcher::View()) bridge::Post(r.mod, r.name, "__uimode", "0");   // not the host's page
     Log("input: UI mode closed (view %d)", id);
 }
 
@@ -160,7 +165,8 @@ void Open(const views::Row& r) {
     views::Show(r.id, true);
     views::Focus(r.id, true);
     g_ui = r.id;
-    bridge::Post(r.mod, r.name, "__uimode", "1");
+    if (r.id == launcher::View()) launcher::OnOpening();   // the mod list: its rows follow the focus
+    else bridge::Post(r.mod, r.name, "__uimode", "1");
     Log("input: UI mode on %s/%s (view %d)", r.mod.c_str(), r.name.c_str(), r.id);
 }
 
@@ -389,11 +395,14 @@ bool OnKey(unsigned short vk, unsigned short makeCode, bool e0, bool up) {
     if (up) {   // an up goes where its down went
         const bool ours = g_taken[dik];
         if (g_pageDown[dik]) keyEvent();
-        g_taken[dik] = g_pageDown[dik] = false;
+        g_taken[dik] = g_pageDown[dik] = g_carried[dik] = false;
         return ours;
     }
+    if (!repeat) g_carried[dik] = false;
     if (repeat && !g_taken[dik]) return false;   // held for the game since before UI mode: still the game's
-    if (repeat && !g_ui) return true;   // held through UI mode's close: ours to its up, which the game never sees
+    // Held through UI mode's close, or through its move to another view (the Enter that picked it from the mod
+    // list): ours to its up, which neither the game nor the new page sees.
+    if (repeat && (!g_ui || g_carried[dik])) return true;
     // Alt+F4 still closes the game: raw input has no legacy WM_SYSKEYDOWN to let it through.
     if (vk == VK_F4 && AltHeld()) return false;
 
@@ -520,7 +529,35 @@ bool OpenUIMode(int id) {
     return false;
 }
 
+bool OpenUIModeIfFree(int id) {
+    for (const auto& r : views::Layout()) {
+        if (r.id != id) continue;
+        if (!TakesUIMode(r) || g_disabled || g_blocked) return false;
+        std::lock_guard lock(g_uiMutex);
+        if (g_ui && g_ui != id) return false;
+        if (!g_ui) Open(r);
+        return true;
+    }
+    return false;
+}
+
 void CloseUIMode() { Close(); }
+
+void CloseUIMode(int id) {
+    std::lock_guard lock(g_uiMutex);
+    if (id && g_ui == id) Close();
+}
+
+bool SwitchUIMode(int from, int to) {
+    const auto rows = views::Layout();
+    const views::Row* r = ById(rows, to);
+    if (!r || !TakesUIMode(*r) || g_disabled || g_blocked) return false;
+    std::lock_guard lock(g_uiMutex);
+    if (!from || g_ui != from) return false;
+    g_carried = g_down & g_taken;
+    Open(*r);
+    return true;
+}
 
 void OnFocusLost() { LoseFocus(); }
 

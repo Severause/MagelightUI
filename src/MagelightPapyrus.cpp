@@ -116,6 +116,13 @@ namespace Magelight::Papyrus {
             return &s_handles.try_emplace(Lower(modId), modId).first->second;
         }
 
+        // 1.11.0: the player picked a script's row in the mod list (SetLauncherEntry with openEvent). Game thread;
+        // `user` is the mod's slug from SlugHandle.
+        void LauncherOpenToPapyrus(ViewId view, void* user)
+        {
+            SendModEvent("Magelight_LauncherOpen", *static_cast<const std::string*>(user), static_cast<float>(view));
+        }
+
         // One string per listener name for the session, never freed: a
         // listener re-registered on every load replaces the old `user`
         // without freeing it, so a fresh allocation per call would leak.
@@ -435,6 +442,54 @@ namespace Magelight::Papyrus {
             if (ScriptMayDrive(view, "ClearCursor")) Api4::SetViewCursor(static_cast<ViewId>(view), nullptr);
         }
 
+        // 1.11.0: the view's row in the host's mod list (MagelightLauncher.h). iconPath is relative to the view's
+        // folder, as SetCursor's image. openEvent: the list closes and Magelight_LauncherOpen asks the script to open
+        // the view, instead of the host opening it.
+        bool SetLauncherEntry(RE::StaticFunctionTag*, std::int32_t view, RE::BSFixedString title, RE::BSFixedString iconPath,
+                              bool pauseGame, bool openEvent)
+        {
+            if (!ScriptMayDrive(view, "SetLauncherEntry")) return false;
+            const ViewId id = static_cast<ViewId>(view);
+            const std::string what = "SetLauncherEntry(view " + std::to_string(view) + ")";
+            const std::string icon = Str(iconPath);
+            std::string iconAbs;
+            if (!icon.empty()) {
+                std::filesystem::path file;
+                std::string why;
+                if (!Magelight::ResolveViewFile(id, icon, false, file, &why)) {
+                    RefuseOnce("SetLauncherEntry|icon|" + std::to_string(view), what + " refused - icon: " + why);
+                    return false;
+                }
+                // A missing icon leaves the row with a drawn letter tile, as a manifest's does.
+                std::error_code ec;
+                if (!std::filesystem::is_regular_file(file, ec))
+                    RefuseOnce("SetLauncherEntry|noicon|" + std::to_string(view), what + ": no icon at '" + icon +
+                               "' in the mod folder - the row shows a letter tile");
+                iconAbs = Magelight::PathText::ToUtf8(file);
+            }
+            const std::string slug = Api4::ModIdOfView(id);
+            if (slug.empty()) return false;
+            MAGELIGHT_API::LauncherEntryDesc d{};
+            d.size = sizeof(d);
+            d.flags = pauseGame ? MAGELIGHT_API::kLauncherFlagPause : 0;
+            const std::string text = Str(title);
+            d.title = text.c_str();
+            d.iconPath = iconAbs.empty() ? nullptr : iconAbs.c_str();
+            if (openEvent) {
+                d.open = &LauncherOpenToPapyrus;
+                d.user = SlugHandle(slug);
+            }
+            if (Api4::SetViewLauncherEntry(id, &d) == Result::Ok) return true;
+            RefuseOnce("SetLauncherEntry|view|" + std::to_string(view),
+                       what + " refused - " + Api4::LastErrorText(Api4::FindMod(slug.c_str())));
+            return false;
+        }
+
+        void ClearLauncherEntry(RE::StaticFunctionTag*, std::int32_t view)
+        {
+            if (ScriptMayDrive(view, "ClearLauncherEntry")) Api4::SetViewLauncherEntry(static_cast<ViewId>(view), nullptr);
+        }
+
         // 0.29.0: a UI sound through the game's audio — see PlayUISound.
         void PlaySound(RE::StaticFunctionTag*, std::int32_t view, RE::BSFixedString name)
         {
@@ -518,6 +573,8 @@ namespace Magelight::Papyrus {
             reg("PlaySound", PlaySound);
             reg("SetNetworkPolicy", SetNetworkPolicy);
             reg("LogMemoryUsage", LogMemoryUsage);
+            reg("SetLauncherEntry", SetLauncherEntry);
+            reg("ClearLauncherEntry", ClearLauncherEntry);
             SKSE::log::info("Magelight[papyrus]: {} natives registered on script '{}'", registered, kScript);
             return true;
         }

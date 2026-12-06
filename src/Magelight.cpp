@@ -6,13 +6,14 @@
 #include "MagelightApi4.h"
 #include "MagelightSound.h"
 #include "MagelightManifest.h"
+#include "MagelightLauncher.h"
+#include "LauncherCore.h"
 #include "MagelightDevWatch.h"
 #include "MagelightCursorArt.h"
 #include "MagelightFonts.h"
 #include "MagelightSysInfo.h"
 #include "HotkeyNames.h"
 #include "TooltipCore.h"
-#include "GamepadScript.h"
 #include "ImeCore.h"
 #include "MemoryReportCore.h"
 #include "LowMemoryCore.h"
@@ -21,7 +22,6 @@
 #include "PageRootCore.h"
 #include "PageStackCore.h"
 #include "A11yCore.h"
-#include "A11yScript.h"
 
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
@@ -85,6 +85,7 @@
 #include <Ultralight/platform/GPUDriver.h>
 #include <Platform/fonts/FontLoaderWin.h>   // the SDK's Windows font loader, compiled into this DLL (CMakeLists.txt)
 #include "InputCore.h"
+#include "PageCoreScript.h"
 #include "EditStateCore.h"
 
 #include "../gpu/MagelightGpuApi.h"   // the C ABI description only (MgGpuInfo); never driver internals (invariant 4)
@@ -122,6 +123,7 @@ namespace Magelight {
     //                         // operation (one always finishes; 0 = no limit)
     //   "asyncBudgetMB": 8    // pageGpu async: the same for the data it uploaded, in MB (0 = no limit)
     //   "keyFallback": true   // 1.7.0: keys that reach DirectInput but not the window go to the page anyway (flat only)
+    //   "keyMessages": true   // 1.10.1: an exclusive keyboard sends the window keys while a page has it (flat only)
     //   "vr": { "enabled": true, "submitViews": true, "mirror": true, "alpha": "straight",
     //            "beam": true, "beamAlpha": 0.55, "cursorScale": 0.012, "cursorDot": true,   // laser-end pointer: a point (0.26.12); false = the arrow art
     //            "suppressRuntimeLaser": true, "aimUseTip": true, "aimPitchDeg": -35,
@@ -153,6 +155,9 @@ namespace Magelight {
     //   "cursorFile": "", "cursorHeight": 24, "cursorHotspotX": 0, "cursorHotspotY": 0   // the host cursor
     //   "cursorForce": false, "modCursors": true   // 0.31.0: the player's say over mod cursors (Per-view cursors)
     //   "hotkeys": { "ModId/viewName": "F7", "Other/hud": 0 }   // rebind (or 0 = disable) any mod's hotkey
+    //   "launcher": { "enabled": true, "hide": ["ModId/viewName"],    // 1.11.0: the mod list the toggle key opens
+    //                 "vrChord": { "modifier": "grip", "button": "a", "hand": "left" },      // and the chords that
+    //                 "padChord": { "modifier": "leftShoulder", "button": "start" } }        // open it (none by default)
     //   "gamepad": { "enabled": true, "deadZone": 0.25, "exitDeadZone": 0.18, "cursorSpeed": 900,
     //                "repeatDelay": 0.35, "repeatInterval": 0.09, "glyphs": "xbox", "trace": false }
     //                         // 1.6.0: the gamepad layer for views that opt in, flat only (GamepadCore.h);
@@ -194,6 +199,8 @@ namespace Magelight {
     static constexpr int kMinFiberMb = 8;
     // Magelight.json "keyFallback" (1.7.0): see LostKeys in the keyboard poll.
     static bool s_keyFallback = true;
+    // Magelight.json "keyMessages" (1.10.1): see Input::KeyMessages.
+    static bool s_keyMessages = true;
     // Magelight.json "pageThread" (1.7.0, default on, flat only): Ultralight on a thread of its own (PageThreadMain),
     // the game thread only running its recorded GPU work and drawing its views. LoadHostSettings makes it Wanted; render
     // init asks the device (StartPageThread), then it is On or Off for the session. Its stack is ulFiberMB (8 when that
@@ -223,6 +230,10 @@ namespace Magelight {
     // stays closed there, so frames draw at Present, or in the UI pass in engine mode. MenuSink keeps s_mainMenuOpen;
     // s_viewsReleased turns on at the first in-game frame, when the other views load.
     static std::atomic<bool> s_mainMenuOpen{ false };
+    // 1.11.0 Magelight.json launcher.padChord / launcher.vrChord: the chord that opens the mod list. The pad's is
+    // Gamepad::Control values, button | modifier << 8, 0 = none; the VR one lives in VR::BindHostChord.
+    static std::atomic<std::uint32_t> s_listPadChord{ 0 };
+    static std::atomic<bool> s_listVrChord{ false };
     static std::atomic<bool> s_anyMainMenuPage{ false };   // written under s_viewsMutex
     static std::atomic<bool> s_viewsReleased{ false };
     static std::atomic<bool> s_mainPresenting{ false };
@@ -508,15 +519,21 @@ namespace Magelight {
     // 4 attach once SimpleIME has had time to take focus (DeferImeAttach).
     static constexpr UINT kImeCtlMsg = WM_APP + 0x4F46;
     // Lost keys (Input::LostKeys): the message that gives the game window keyboard focus back, and the one that carries
-    // a key the poll passed on (wparam vk, lparam as WM_KEYDOWN / WM_KEYUP have it). A message of our own, not a posted
-    // WM_KEYDOWN: TranslateMessage would make its text from the thread's key state, which is stale here.
+    // a key the poll passed on (wparam vk, lparam as WM_KEYDOWN / WM_KEYUP have it; a press with bit 30 is a repeat). A
+    // message of our own, not a posted WM_KEYDOWN: TranslateMessage would make its text from the thread's key state,
+    // which is stale here.
     static constexpr UINT kKeyFocusMsg = WM_APP + 0x4F4A;
     static constexpr UINT kPassedKeyMsg = WM_APP + 0x4F4B;
+    // Input::KeyMessages: wparam 1 turns the window's key messages on, 0 gives the keyboard back as it was.
+    static constexpr UINT kKeyMessagesMsg = WM_APP + 0x4F4C;
+    static std::atomic<bool> s_keyMessagesTaken{ false };   // the window thread writes it
+    static void AskKeyMessages();
     static bool s_handlingPassedKey = false;   // window thread
     // The modifiers and lock keys a passed key is read with (Input::NotePassedKey): the live state has moved on by the
     // time it goes out, and the thread's key state is stale here. The window thread writes it; the poll reads NumLock.
     static std::atomic<std::uint16_t> s_passedBits{ 0 };
     static std::atomic<std::uint64_t> s_windowKeyPresses{ 0 };   // first presses through the window proc
+    static std::atomic<std::uint64_t> s_windowKeyRepeats{ 0 };   // auto-repeated presses through it
     static std::atomic<std::uint32_t> s_keySession{ 0 };         // bumped on UI-mode entry
     static std::atomic<bool> s_imeAttached{ false };
     static std::atomic<bool> s_imeComposing{ false };
@@ -684,6 +701,7 @@ namespace Magelight {
             if (auto it = j.find("asyncBudgetMB"); it != j.end() && it->is_number())
                 s_asyncBudgetBytes = static_cast<std::uint64_t>(std::clamp(it->get<double>(), 0.0, 4096.0) * 1048576.0);
             if (auto it = j.find("keyFallback"); it != j.end() && it->is_boolean()) s_keyFallback = it->get<bool>();
+            if (auto it = j.find("keyMessages"); it != j.end() && it->is_boolean()) s_keyMessages = it->get<bool>();
             if (auto it = j.find("logLevel"); it != j.end() && it->is_string()) {
                 const std::string l = HotkeyNames::Lower(it->get<std::string>());
                 const auto lvl = l == "trace" ? spdlog::level::trace : l == "debug" ? spdlog::level::debug
@@ -701,6 +719,71 @@ namespace Magelight {
                         SKSE::log::warn("Magelight: hotkeys['{}'] {}", hk.key(), w);
                     Api4::SetHotkeyOverride(hk.key().c_str(), code);
                 }
+            }
+            // 1.11.0 "launcher": false | { "enabled": bool, "hide": ["ModId/viewName", ..] } - the mod list.
+            if (auto it = j.find("launcher"); it != j.end()) {
+                bool enabled = true;
+                std::vector<std::string> hide;
+                if (it->is_boolean()) {
+                    enabled = it->get<bool>();
+                } else if (it->is_object()) {
+                    if (auto e = it->find("enabled"); e != it->end()) {
+                        if (e->is_boolean()) enabled = e->get<bool>();
+                        else SKSE::log::warn("Magelight: launcher.enabled ignored - it must be true or false");
+                    }
+                    if (auto h = it->find("hide"); h != it->end() && h->is_array()) {
+                        for (const auto& e : *h) {
+                            if (e.is_string()) hide.push_back(e.get<std::string>());
+                            else SKSE::log::warn("Magelight: launcher.hide - {} ignored, an entry is \"ModId/viewName\"", e.dump());
+                        }
+                    } else if (h != it->end()) {
+                        SKSE::log::warn("Magelight: launcher.hide ignored - it must be a list of \"ModId/viewName\"");
+                    }
+                    // The list without a keyboard: one control held and one pressed. Off unless set.
+                    const auto chord = [&](const char* key, bool vr, std::uint32_t& button, std::uint32_t& modifier,
+                                           std::uint8_t& hand) {
+                        button = modifier = 0;
+                        hand = 0;
+                        const auto c = it->find(key);
+                        if (c == it->end() || c->is_null() || (c->is_boolean() && !c->get<bool>())) return;
+                        const auto name = [&](const char* k) {
+                            const auto f = c->is_object() ? c->find(k) : c->end();
+                            return c->is_object() && f != c->end() && f->is_string() ? f->get<std::string>() : std::string();
+                        };
+                        std::uint32_t b = 0, m = 0;
+                        if (c->is_object()) {
+                            b = vr ? Launcher::VRButtonFromName(name("button")) : Launcher::PadControlFromName(name("button"));
+                            m = vr ? Launcher::VRButtonFromName(name("modifier")) : Launcher::PadControlFromName(name("modifier"));
+                        }
+                        if (const char* why = !c->is_object() ? "it must be { \"button\", \"modifier\" }"
+                                              : vr ? Launcher::VRChordProblem(b, m) : Launcher::ChordProblem(b, m)) {
+                            SKSE::log::warn("Magelight: launcher.{} ignored - {} ({})", key, why,
+                                            vr ? "grip | a | stick | trigger | touchpad"
+                                               : "start | back | leftShoulder | rightShoulder | leftThumb | rightThumb | "
+                                                 "south | east | west | north | dpadUp | dpadDown | dpadLeft | dpadRight | "
+                                                 "leftTrigger | rightTrigger");
+                            return;
+                        }
+                        button = b;
+                        modifier = m;
+                        const std::string h = HotkeyNames::Lower(name("hand"));
+                        hand = h == "left" ? 1 : h == "right" ? 2 : 0;
+                    };
+                    // A chord is read (and a wrong one named) with the list off too, but only armed with it on: the
+                    // pad's would keep its button from the game for a list that never opens.
+                    std::uint32_t button = 0, modifier = 0;
+                    std::uint8_t hand = 0;
+                    chord("vrChord", true, button, modifier, hand);
+                    if (!enabled) button = 0;
+                    s_listVrChord.store(button != 0);
+                    VR::BindHostChord(button, modifier, hand, button ? +[](ViewId, void*) { Launcher::Toggle("vr"); } : nullptr);
+                    chord("padChord", false, button, modifier, hand);
+                    s_listPadChord.store(enabled ? button | (modifier << 8) : 0);
+                } else {
+                    SKSE::log::warn("Magelight: launcher ignored - it must be false or {{ \"enabled\", \"hide\", "
+                                    "\"vrChord\", \"padChord\" }}");
+                }
+                Launcher::Configure(enabled, std::move(hide));
             }
             if (auto it = j.find("vr"); it != j.end() && it->is_object()) {
                 VR::Settings vs;
@@ -814,13 +897,17 @@ namespace Magelight {
                             "loadStagger={}, loadBudgetMs={}, cursorForce={}, modCursors={}, msaa={}, ulFiberMB={}, "
                             "pageThread={}, pageGpu={}, exceptionTelemetry={}, memoryLogMinutes={}, lowMemoryFloorMB={}, clipCursor={}, "
                             "gamepad={}, videoMemoryGuard={}, rendererThreads={}, throttleHiddenTimers={}, "
-                            "hibernateNeverShown={})",
+                            "hibernateNeverShown={}, launcher={}, launcherChord={})",
                 s_toggleKey.load(), s_demoViews, s_imageProbe, s_devMode.load(), kConsoleLogNames[ConsoleLogLevel()],
                 s_loadStagger.load(), s_loadBudgetMs.load(), s_cursorForce.load(), s_modCursors.load(), s_msaa,
                 s_ulFiberMb, s_pageThreadMode.load() != PageThread::Mode::Off, s_pageAsyncWanted ? "async" : "deferred",
                 s_exceptionTelemetry.load(), s_memLogMinutes.load(), s_lowMemoryFloorMb.load(), s_clipCursorCfg.load(),
                 s_gamepadTuning.enabled, s_videoGuardOn.load(), s_rendererThreads.load(), s_throttleHiddenTimers.load(),
-                s_hibernateNeverShown.load());
+                s_hibernateNeverShown.load(), Launcher::Enabled(),
+                // The chord this runtime reads, now that the gamepad layer's switch is known.
+                REL::Module::IsVR() ? (s_listVrChord.load() ? "vr" : "none")
+                                    : !s_listPadChord.load() ? "none"
+                                    : s_gamepadTuning.enabled ? "pad" : "pad (not read: the gamepad layer is off)");
             if (s_gamepadTuning.enabled) {
                 static constexpr const char* kGlyphNames[] = { "xbox", "playstation", "generic" };
                 const Gamepad::Tuning& t = s_gamepadTuning;
@@ -1661,6 +1748,10 @@ namespace Magelight {
             if (id == static_cast<ViewId>(s_kbViewId.load())) OnOwnKeyboardKey(arg);
             return JSValueMakeUndefined(ctx);
         }
+        if (name == "__launcher" || name == "__launch") {   // 1.11.0: the host's mod list page only (MagelightLauncher.h)
+            Launcher::OnPageMessage(id, name, arg);
+            return JSValueMakeUndefined(ctx);
+        }
         if (name == "__sound") {   // 0.29.0: page-driven UI sound; "hover:<name>" is throttled
             PlayPageSound(id, arg);
             return JSValueMakeUndefined(ctx);
@@ -1893,229 +1984,26 @@ namespace Magelight {
         // so a payload that lands before the app mounts is replayed, not
         // lost. InteropCall to a channel with no window shim routes into
         // _dispatch (see DrainBridgeQueues) — plain HTML and the SDK share it.
+        // The script itself is PageCoreScript.h's, shared with the other hosts.
         const std::string idStr0 = std::to_string(v.id);
         const bool a11yHost = v.isInspector || v.id == static_cast<ViewId>(s_kbViewId.load());
         std::string shims;
-        if (full) shims =
-            "if(!window.__mlCore){Object.defineProperty(window,'__mlCore',{value:true});"
-            "window.__MAGELIGHT__={version:'" PLUGIN_VERSION "',versionNumber:" +
-            std::to_string(PLUGIN_VERSION_MAJOR * 10000 + PLUGIN_VERSION_MINOR * 100 + PLUGIN_VERSION_PATCH) +
-            ",viewId:" + idStr0 + "," + Api4::ViewIdentityJson(v.id) +
-            ",capabilities:" + Api4::CapabilitiesJson() +
-            ",dev:" + (s_devMode.load() ? "true" : "false") +
-            ",runtimeUrl:" + MlJsonQuote(PathToFileUrl(s_runtimeDir) + "/") + "};"
-            "window.magelight=(function(){var subs={},buf={},id='" + idStr0 + "';"
-            "function dispatch(ch,arg){var s=subs[ch];if(!s||!s.length){(buf[ch]=buf[ch]||[]).push(arg);return;}"
-            "for(var i=0;i<s.length;i++){try{s[i](arg);}catch(e){console.error('[magelight] handler for '+ch+' threw',e);}}}"
-            "return{send:function(ch,p){var a=p==null?'':(typeof p==='string'?p:JSON.stringify(p));__mlNative(id,ch,a);},"
-            // 0.29.0: magelight.sound('click') -> the reserved '__sound' channel (host plays it through the game's audio)
-            "sound:function(n){try{__mlNative(id,'__sound',n==null?'':String(n));}catch(e){}},"
-            // 0.31.9: magelight.hostTheme({v:1,keyboard:{..},cursor:{..}}) or (null) -> the reserved '__hosttheme' channel
-            "hostTheme:function(o){try{__mlNative(id,'__hosttheme',o==null?'':JSON.stringify(o));}catch(e){}},"
-            "on:function(ch,fn){(subs[ch]=subs[ch]||[]).push(fn);var b=buf[ch];if(b){delete buf[ch];for(var i=0;i<b.length;i++){try{fn(b[i]);}catch(e){console.error('[magelight] replay for '+ch+' threw',e);}}}"
-            "return function(){window.magelight.off(ch,fn);};},"
-            "off:function(ch,fn){var s=subs[ch];if(!s)return;var i=s.indexOf(fn);if(i>=0)s.splice(i,1);},"
-            "_dispatch:dispatch,pending:function(ch){return (buf[ch]||[]).length;}};})();"
-            // UI sounds (0.29.0): the markup convention. data-ml-sound="click"
-            // plays on click (keyboard activation raises click too), data-ml-sound-hover
-            // ="focus" on entering the element. Delegated on document so a manifest-only
-            // mod gets button sounds from one attribute; 'mouseover' (bubbles) with a
-            // last-element latch, since 'mouseenter' does not bubble. The host throttles
-            // hover per view.
-            "(function(){var id='" + idStr0 + "',last=null;"
-            "function up(e,a){while(e&&e.getAttribute){if(e.hasAttribute(a))return e;e=e.parentNode;}return null;}"
-            "document.addEventListener('click',function(ev){var t=up(ev.target,'data-ml-sound');if(!t)return;"
-            // A <label> wrapping its control re-dispatches the click on the control: play that one only.
-            "if(t.control&&!t.control.disabled&&!t.control.contains(ev.target)&&t.contains(t.control))return;"
-            "var n=t.getAttribute('data-ml-sound');if(n)try{__mlNative(id,'__sound',n);}catch(e){}},true);"
-            "document.addEventListener('mouseover',function(ev){var t=up(ev.target,'data-ml-sound-hover');if(t===last)return;last=t;if(!t)return;"
-            "var n=t.getAttribute('data-ml-sound-hover');if(n)try{__mlNative(id,'__sound','hover:'+n);}catch(e){}},true);"
-            "})();" +
-            // Middle, back and forward buttons: no autoscroll, auxclick instead of click; no WebKit context menu, in
-            // the page or its frames (InputCore.h).
-            std::string(Input::kPointerGuardScript) +
-            // Content hit testing: the function the host asks whether the page has an element at a point (HitTestCore.h).
-            std::string(HitTest::kPageScript) +
-            // IME: the page core draws the IME's candidate list the host hands it on '__ime' (ImeCore.h), in a box at
-            // the anchor, the composition character the IME's window would open at, in viewport CSS px (the
-            // composition itself is the field's own: Editor::SetComposition). Every message is first a cancelable
-            // 'magelight:ime' window event carrying it whole; a page that draws its own list cancels it, or sets
-            // data-ml-ime=off on the field, an ancestor, or an iframe on the way to it (<html>: the whole page). The
-            // --ml-ime-bg/-fg/-border/-font/-selected-bg/-selected-fg/-max-width properties style the box; without
-            // --ml-ime-font it takes the focused field's font family and rendered size, and without a colour of its own
-            // the page's --ml-tooltip-* one, else one read from the field (colors).
-            "(function(){if(!window.magelight)return;var box=null,edge=null,selBg='#5c5c60',selFg='#ffffff';"
-            "function off(e){while(e&&e.getAttribute){if(e.getAttribute('data-ml-ime')==='off')return true;e=e.parentNode;}return false;}"
-            // The focused element through same-origin iframes (an editor written into about:blank), and the frames on
-            // the way.
-            "function deep(){var e=document.activeElement||document.documentElement,fr=[];"
-            "for(var i=0;e&&i<16&&(e.tagName||'').toUpperCase()==='IFRAME';i++){var d=null;try{d=e.contentDocument;}catch(x){}"
-            "if(!d||!d.activeElement)break;fr.push(e);e=d.activeElement;}return{e:e,frames:fr};}"
-            "function offFocus(){var f=deep();if(off(f.e))return true;for(var i=0;i<f.frames.length;i++)if(off(f.frames[i]))return true;return false;}"
-            // The CSS zoom an element is drawn at within its document (an iframe's content is drawn 1:1 whatever zoom
-            // its frame is under).
-            "function zoomOf(e){var z=1;for(;e&&e.nodeType===1;e=e.parentNode){var v=parseFloat(e.ownerDocument.defaultView.getComputedStyle(e).zoom);if(v>0)z*=v;}return z;}"
-            // The box's font: --ml-ime-font when the page sets it, else the focused field's family at the size it is
-            // drawn at, carried into the box's own px (its zoom over the box's), line-height 1.4; 14px sans-serif with
-            // no field. Padding and the default max-width are in em, so they follow it.
-            // A custom property the page sets, as seen from the box ('' when unset).
-            "function cv(e,n){var r='';try{r=getComputedStyle(e).getPropertyValue(n);}catch(x){}return r&&r.trim()?r.trim():'';}"
-            // The focused field (through same-origin iframes), or null when focus is on no element of its own.
-            "function field(){var f=deep().e;return f&&f.nodeType===1&&f!==f.ownerDocument.documentElement&&"
-            "(f!==f.ownerDocument.body||f.isContentEditable)?f:null;}"
-            "function font(b){var s=b.style;if(cv(b,'--ml-ime-font')){s.font='var(--ml-ime-font)';return;}"
-            "var f=null,px=14,fam='sans-serif';"
-            "try{f=field();if(f){var cs=f.ownerDocument.defaultView.getComputedStyle(f),p=parseFloat(cs.fontSize);"
-            "if(p>0){px=p*zoomOf(f)/zoomOf(b);if(cs.fontFamily)fam=cs.fontFamily;}}}catch(x){}"
-            "s.font=(Math.round(px*100)/100)+'px/1.4 '+fam;}"
-            // Colours, read once per change: rgba() of a computed colour, the WCAG contrast of two.
-            "function rgba(s){var m=String(s||'').match(/-?[\\d.]+/g);if(!m||m.length<3)return null;return[+m[0],+m[1],+m[2],m.length>3?+m[3]:1];}"
-            "function css(c){return 'rgb('+Math.round(c[0])+','+Math.round(c[1])+','+Math.round(c[2])+')';}"
-            "function mix(a,b,t){return[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t,1];}"
-            "function lum(c){function f(x){x/=255;return x<=0.03928?x/12.92:Math.pow((x+0.055)/1.055,2.4);}"
-            "return 0.2126*f(c[0])+0.7152*f(c[1])+0.0722*f(c[2]);}"
-            "function ratio(a,b){var x=lum(a),y=lum(b);return(Math.max(x,y)+0.05)/(Math.min(x,y)+0.05);}"
-            // The gradients of a computed background-image, top layer first ({k: linear|radial|conic, a: its arguments});
-            // url() images are not colours and are left out.
-            "function grads(s){var out=[],re=/(?:repeating-)?(linear|radial|conic)-gradient\\(/g,m;"
-            "while((m=re.exec(s))){var j=re.lastIndex,d=1;for(;j<s.length&&d>0;j++){if(s[j]==='(')d++;else if(s[j]===')')d--;}"
-            "out.push({k:m[1],a:s.slice(re.lastIndex,j-1)});re.lastIndex=j;}return out;}"
-            // A gradient's colour at the point: along a linear one, the colour at the point's place on its line (t, 0..1
-            // from its start); a radial or conic one, its stops averaged by their alpha.
-            "function gcol(g,er,pr){var st=[],re=/rgba?\\([^)]*\\)([^,]*)/g,m;while((m=re.exec(g.a))){var c=rgba(m[0]),q=/(-?[\\d.]+)%/.exec(m[1]);"
-            "if(c)st.push({c:c,p:q?(+q[1])/100:null});}if(!st.length)return null;"
-            "if(g.k!=='linear'){var w=0,r=[0,0,0,0];for(var i=0;i<st.length;i++){var s=st[i].c;w+=s[3];r[0]+=s[0]*s[3];r[1]+=s[1]*s[3];r[2]+=s[2]*s[3];}"
-            "return w>0?[r[0]/w,r[1]/w,r[2]/w,w/st.length]:null;}"
-            "for(var i=0;i<st.length;i++)if(st[i].p==null)st[i].p=st.length>1?i/(st.length-1):0;"
-            "var head=g.a.slice(0,g.a.indexOf('rgb')),deg=180,tm=/to\\s+(top|bottom|left|right)(?:\\s+(top|bottom|left|right))?/.exec(head);"
-            "if(tm){var A={top:0,right:90,bottom:180,left:270},x=A[tm[1]];if(tm[2]){var y=A[tm[2]];x=(x===0&&y===270)||(x===270&&y===0)?315:(x+y)/2;}deg=x;}"
-            "else{var dm=/(-?[\\d.]+)(deg|turn|rad|grad)/.exec(head);if(dm){var n=+dm[1];deg=dm[2]==='turn'?n*360:dm[2]==='rad'?n*180/Math.PI:dm[2]==='grad'?n*0.9:n;}}"
-            "var th=deg*Math.PI/180,dx=Math.sin(th),dy=-Math.cos(th),L=Math.abs(er.width*dx)+Math.abs(er.height*dy),t=0.5;"
-            "if(L>0)t=0.5+(((pr.left+pr.right)/2-(er.left+er.width/2))*dx+((pr.top+pr.bottom)/2-(er.top+er.height/2))*dy)/L;"
-            "t=Math.max(0,Math.min(1,t));if(t<=st[0].p)return st[0].c;"
-            "for(var i=1;i<st.length;i++){if(t<=st[i].p){var u=(t-st[i-1].p)/Math.max(1e-6,st[i].p-st[i-1].p),A0=st[i-1].c,B0=st[i].c;"
-            "return[A0[0]+(B0[0]-A0[0])*u,A0[1]+(B0[1]-A0[1])*u,A0[2]+(B0[2]-A0[2])*u,A0[3]+(B0[3]-A0[3])*u];}}return st[st.length-1].c;}"
-            // What shows behind the field: the backgrounds painted under its centre (an element's gradient layers, then
-            // its colour), composited front to back until opaque, out of an iframe into its frame's page. A ground still
-            // see-through at the top shows the game behind the overlay, which black stands in for; one with no colour at
-            // all is null. The layers come from elementsFromPoint, which leaves out pointer-events:none elements (a
-            // backdrop layer behind the field, a vignette in front of it), so it runs under a constructed sheet that
-            // makes every element hit-testable, adopted for the call and taken off again (no DOM change for the page to
-            // observe); the box and its edge marker are skipped. Its point is in viewport px, a rect's in its own
-            // zoom's units (zoomOf). Without elementsFromPoint, the field and its ancestors.
-            "function behind(f){var a=[0,0,0,0];"
-            "function over(c){if(!c||!(c[3]>0)||a[3]>=0.995)return;var k=(1-a[3])*Math.min(1,c[3]);a=[a[0]+k*c[0],a[1]+k*c[1],a[2]+k*c[2],a[3]+k];}"
-            "function paint(e,pr){var cs=e.ownerDocument.defaultView.getComputedStyle(e),gs=grads(cs.backgroundImage||'');"
-            "if(gs.length){var er=e.getBoundingClientRect();for(var j=0;j<gs.length;j++)over(gcol(gs[j],er,pr));}over(rgba(cs.backgroundColor));}"
-            "function stack(d,x,y){var w=d.defaultView,old=d.adoptedStyleSheets,s=null;"
-            "try{s=new w.CSSStyleSheet();s.replaceSync('*,*::before,*::after{pointer-events:auto!important}');d.adoptedStyleSheets=old.concat([s]);}catch(x2){s=null;}"
-            "try{return d.elementsFromPoint(x,y);}finally{if(s)d.adoptedStyleSheets=old;}}"
-            "try{if(!f.ownerDocument.elementsFromPoint)throw 0;var d=f.ownerDocument,fz=zoomOf(f),q=f.getBoundingClientRect(),"
-            "x=(q.left+q.right)/2*fz,y=(q.top+q.bottom)/2*fz;"
-            "for(var n=0;d&&n<8&&a[3]<0.995;n++){var els=stack(d,x,y);"
-            "for(var i=0;i<els.length&&a[3]<0.995;i++){var e=els[i];if(e===box||e===edge)continue;var z=zoomOf(e);"
-            "paint(e,{left:x/z,right:x/z,top:y/z,bottom:y/z});}"
-            "var fe=d.defaultView.frameElement;if(!fe)break;var r=fe.getBoundingClientRect(),zz=zoomOf(fe);"
-            "x=(r.left+fe.clientLeft)*zz+x;y=(r.top+fe.clientTop)*zz+y;d=fe.ownerDocument;}}"
-            "catch(x3){a=[0,0,0,0];for(var e=f,pt=f,i=0;e&&i<64&&a[3]<0.995;i++){if(e.nodeType===1)paint(e,pt.getBoundingClientRect());"
-            "var p=e.parentNode;if(p&&p.nodeType===1)e=p;else{var w2=e.ownerDocument.defaultView;e=w2&&w2.frameElement;pt=e;}}}"
-            "return a[3]>0.01?[a[0],a[1],a[2],1]:null;}"
-            // Each colour: the page's --ml-ime-* one, else its --ml-tooltip-* one (bg, fg, border), else the field's
-            // (its text colour, what shows behind it, its border or a mix of the two), else the defaults. Unless the
-            // page set --ml-ime-bg or -fg, text and ground under 3:1 apart fall back to the defaults. The selected row:
-            // --ml-ime-selected-*, else the defaults over the default colours, else the ground mixed toward the text
-            // with the text on it, or the two swapped when that is under 3:1.
-            "function colors(b){var s=b.style,fg=null,bg=null,bd=null;"
-            "try{var f=field();if(f){var cs=f.ownerDocument.defaultView.getComputedStyle(f);fg=rgba(cs.color);bg=behind(f);"
-            "var bw=parseFloat(cs.borderTopWidth),bst=cs.borderTopStyle,bc=rgba(cs.borderTopColor);"
-            "if(bw>0&&bst!=='none'&&bst!=='hidden'&&bc&&bc[3]>0.1)bd=bc;}}catch(x){fg=bg=bd=null;}"
-            "if(!fg||fg[3]<0.5||!bg)fg=bg=bd=null;"
-            "function pick(n,d){if(cv(b,'--ml-ime-'+n))return 'var(--ml-ime-'+n+')';"
-            "if(cv(b,'--ml-tooltip-'+n))return 'var(--ml-tooltip-'+n+')';return d;}"
-            "var own=cv(b,'--ml-ime-bg')||cv(b,'--ml-ime-fg');"
-            "s.background=pick('bg',bg?css(bg):'#1e1e20');s.color=pick('fg',fg?css(fg):'#f0f0f0');"
-            "s.border='1px solid '+pick('border',bd?css(bd):bg?css(mix(bg,fg,0.35)):'#5c5c60');"
-            "var g=getComputedStyle(b),cb=rgba(g.backgroundColor),cf=rgba(g.color),dflt=false;"
-            "if(!own&&(!cb||!cf||ratio(cf,cb)<3)){s.background='#1e1e20';s.color='#f0f0f0';"
-            "if(!cv(b,'--ml-ime-border'))s.border='1px solid #5c5c60';cb=[30,30,32,1];cf=[240,240,240,1];}"
-            "dflt=cb&&cf&&cb[0]===30&&cb[1]===30&&cb[2]===32&&cf[0]===240&&cf[1]===240&&cf[2]===240;"
-            "var sb='#5c5c60',sf='#ffffff';"
-            "if(!dflt&&cb&&cf){var m=mix(cb,cf,0.3);if(ratio(cf,m)>=3){sb=css(m);sf=css(cf);}else{sb=css(cf);sf=css(cb);}}"
-            "selBg=cv(b,'--ml-ime-selected-bg')?'var(--ml-ime-selected-bg)':sb;"
-            "selFg=cv(b,'--ml-ime-selected-fg')?'var(--ml-ime-selected-fg)':sf;}"
-            // The box sits just below the tooltip (2147483646) and the devMode error banner (2147483647). It lives in
-            // <body>, so a page's UI-scale zoom on <body> scales it like the page; page CSS stays out of it and its rows
-            // (all:initial). `edge`, a zero-size marker at the window's bottom-right, measures the window in the units
-            // getBoundingClientRect reports there, whatever zoom applies.
-            "function el(){if(box&&box.parentNode)return box;box=document.createElement('div');box.id='__ml_ime';box.setAttribute('aria-hidden','true');"
-            "edge=document.createElement('div');var es=edge.style;es.all='initial';es.position='fixed';es.right='0';es.bottom='0';"
-            "es.width='0';es.height='0';es.visibility='hidden';es.pointerEvents='none';"
-            "var s=box.style;s.all='initial';s.position='fixed';s.left='0';s.top='0';s.zIndex='2147483645';s.pointerEvents='none';s.display='none';"
-            "s.boxSizing='border-box';s.padding='0.2143em 0';s.borderRadius='0.2143em';s.overflow='hidden';"
-            "s.maxWidth='min(var(--ml-ime-max-width,34em),90vw)';"
-            "s.boxShadow='0 2px 8px rgba(0,0,0,0.45)';var host=document.body||document.documentElement;host.appendChild(box);host.appendChild(edge);return box;}"
-            "function hide(){if(box)box.style.display='none';}"
-            "function row(t,on){var d=document.createElement('div'),s=d.style;s.all='initial';s.display='block';s.font='inherit';s.color='inherit';"
-            "s.padding='0.0714em 0.714em';s.whiteSpace='nowrap';s.overflow='hidden';s.textOverflow='ellipsis';d.textContent=t;"
-            "if(on){s.background=selBg;s.color=selFg;}return d;}"
-            // Below the anchor, else above it, kept in the window. Placement works in getBoundingClientRect's units: `k`
-            // is those units per CSS px of the box's own left/top (measured), the window's size in them is the edge
-            // marker's position, and the anchor's viewport px scale into them by that size over innerWidth/innerHeight.
-            "function draw(m){var c=m.candidates||[],a=m.anchor;if(!c.length||!a){hide();return;}"
-            "var b=el();font(b);colors(b);b.textContent='';for(var i=0;i<c.length;i++)b.appendChild(row((i+1)+'. '+c[i],i===m.selectedIndex));"
-            "b.style.display='block';b.style.left='0';b.style.top='0';var b0=b.getBoundingClientRect();b.style.left='100px';"
-            "var k=(b.getBoundingClientRect().left-b0.left)/100;if(!(k>0))k=1;b.style.left='0';"
-            "var er=edge.getBoundingClientRect(),w=er.left,h=er.top,u=innerWidth>0&&w>0?w/innerWidth:1,v=innerHeight>0&&h>0?h/innerHeight:1;"
-            "var br=b.getBoundingClientRect(),g=4*k,l=a.x*u,y=a.y*v,ah=a.h*v,fe=document.activeElement;"
-            // A single-line field of this page: the field's own top and bottom, so the box keeps clear of its border
-            // (its rect is in units of its own zoom: carried into the box's).
-            "if(fe&&(fe.tagName||'').toUpperCase()==='INPUT'){var fq=fe.getBoundingClientRect(),fz=zoomOf(fe)/zoomOf(b),"
-            "fr={left:fq.left*fz,right:fq.right*fz,top:fq.top*fz,bottom:fq.bottom*fz},cy=y+ah/2;"
-            "if(l>=fr.left-1&&l<=fr.right+1&&cy>=fr.top&&cy<=fr.bottom){y=fr.top;ah=fr.bottom-fr.top;}}"
-            "var t=y+ah+2*k;"
-            "if(l+br.width>w-g)l=w-g-br.width;if(l<g)l=g;if(t+br.height>h-g)t=Math.max(g,y-2*k-br.height);"
-            "b.style.left=Math.round((l-b0.left)/k)+'px';b.style.top=Math.round((t-b0.top)/k)+'px';}"
-            "window.magelight.on('__ime',function(a){var m;try{m=JSON.parse(a);}catch(e){return;}"
-            "var go=true;try{go=window.dispatchEvent(new CustomEvent('magelight:ime',{cancelable:true,detail:m}));}catch(x){}"
-            "if(go&&m.state!=='end'&&!offFocus())draw(m);else hide();});})();"
-            // Tooltips (1.2.0): the page draws the title the host hands it on '__tooltip' ({t, c}: the text, the
-            // cursor's height in CSS px; {l:1} = the pointer left the page, so nothing shows until it moves here
-            // again). 400 ms on a title, below the cursor, kept on screen; a click, a key or the wheel hides it and the
-            // same title stays hidden until it changes; a scroll hides it until the pointer moves. Opt out with
-            // data-ml-tooltip=off on an element (or <html>), or by cancelling the 'magelight:tooltip' event; the
-            // --ml-tooltip-bg/-fg/-border/-font properties style it.
-            "(function(){if(!window.magelight)return;var tip=null,text='',shown=false,timer=0,x=0,y=0,c=24,over=null,muted=null,away=false;"
-            "function off(e){while(e&&e.getAttribute){if(e.getAttribute('data-ml-tooltip')==='off')return true;e=e.parentNode;}return false;}"
-            "function el(){if(tip)return tip;tip=document.createElement('div');tip.id='__ml_tip';tip.setAttribute('aria-hidden','true');"
-            "var s=tip.style;s.position='fixed';s.left='0';s.top='0';s.zIndex='2147483646';s.pointerEvents='none';s.display='none';"
-            "s.whiteSpace='pre-line';s.boxSizing='border-box';s.padding='4px 8px';s.borderRadius='3px';"
-            "s.background='var(--ml-tooltip-bg,#1e1e20)';s.color='var(--ml-tooltip-fg,#f0f0f0)';"
-            "s.border='1px solid var(--ml-tooltip-border,#5c5c60)';s.font='var(--ml-tooltip-font,12px/1.35 sans-serif)';"
-            "s.boxShadow='0 2px 8px rgba(0,0,0,0.45)';document.documentElement.appendChild(tip);return tip;}"
-            "function hide(){clearTimeout(timer);timer=0;if(shown&&tip)tip.style.display='none';shown=false;}"
-            "function place(){var t=tip;t.style.left='0';t.style.top='0';var w=window.innerWidth,h=window.innerHeight,r=t.getBoundingClientRect(),l=x+2,o=y+c+4;"
-            "if(l+r.width>w-4)l=Math.max(4,w-4-r.width);if(o+r.height>h-4)o=Math.max(4,y-4-r.height);"
-            "t.style.left=Math.round(l)+'px';t.style.top=Math.round(o)+'px';}"
-            "function show(){timer=0;if(!text||text===muted||away)return;var go=!off(over);"
-            "if(go)try{go=window.dispatchEvent(new CustomEvent('magelight:tooltip',{cancelable:true,detail:{text:text,target:over}}));}catch(e){}"
-            "if(!go){hide();muted=text;return;}"
-            "var t=el();t.style.maxWidth=Math.max(160,Math.round(window.innerWidth*0.4))+'px';t.textContent=text;"
-            "t.style.display='block';shown=true;place();}"
-            "function arm(){clearTimeout(timer);timer=setTimeout(show,400);}"
-            "function quiet(){if(text)muted=text;hide();}"
-            "window.magelight.on('__tooltip',function(a){var m;try{m=JSON.parse(a);}catch(e){return;}"
-            "if(m.l){away=true;hide();return;}if(typeof m.c==='number')c=m.c;var t=typeof m.t==='string'?m.t:'';"
-            "if(t!==muted)muted=null;if(t===text&&(shown||timer))return;text=t;if(!t){hide();return;}if(shown)show();else arm();});"
-            "document.addEventListener('mousemove',function(ev){x=ev.clientX;y=ev.clientY;away=false;if(text&&!shown&&!timer&&text!==muted)arm();},true);"
-            "document.addEventListener('mouseover',function(ev){over=ev.target;},true);"
-            "document.addEventListener('mousedown',quiet,true);document.addEventListener('keydown',quiet,true);"
-            "document.addEventListener('wheel',quiet,true);document.addEventListener('scroll',hide,true);"
-            "})();" +
-            // Gamepad (1.6.0): window.magelight.gamepad, idle until the host sends '__gamepad' (GamepadScript.h).
-            std::string(Gamepad::kPageScript) +
-            // Accessibility (1.10.0): the reader, started when a listener exists now, else idle until '__a11y' "on".
-            std::string(A11y::kPageScript) + (s_a11yOn.load() && !a11yHost ? "(1);" : "(0);") +
-            "}";
+        if (full) {
+            const std::string identity = Api4::ViewIdentityJson(v.id), capabilities = Api4::CapabilitiesJson(),
+                              runtimeUrl = MlJsonQuote(PathToFileUrl(s_runtimeDir) + "/");
+            PageCore::Desc core;
+            core.version = PLUGIN_VERSION;
+            core.versionNumber = PLUGIN_VERSION_MAJOR * 10000 + PLUGIN_VERSION_MINOR * 100 + PLUGIN_VERSION_PATCH;
+            core.viewId = idStr0;
+            core.identity = identity;
+            core.capabilities = capabilities;
+            core.dev = s_devMode.load();
+            core.runtimeUrl = runtimeUrl;
+            core.sound = core.hostTheme = core.hitTest = core.ime = core.tooltips = core.gamepad = true;
+            // The reader starts at once when an assistive plugin already listens, else it waits for '__a11y' "on".
+            core.a11y = s_a11yOn.load() && !a11yHost ? PageCore::A11yStart::Started : PageCore::A11yStart::Idle;
+            shims = PageCore::Build(core);
+        }
         std::size_t count = 0;
         {
             std::lock_guard<PageThread::OwnedMutex> lk(s_viewsMutex);
@@ -3612,18 +3500,8 @@ namespace Magelight {
     static bool VrKeyRepeatDue(std::uint32_t scan, float heldSecs)
     {
         if (scan >= s_vrKeyRepeats.size() || s_vrKeyRepeats[scan] < 0) return false;
-        static const float s_delay = []() {
-            int d = 1;   // 0..3 = 250..1000 ms
-            SystemParametersInfoW(SPI_GETKEYBOARDDELAY, 0, &d, 0);
-            return 0.25f * static_cast<float>(std::clamp(d, 0, 3) + 1);
-        }();
-        static const float s_rate = []() {
-            DWORD r = 31;   // 0..31 = about 2.5..30 per second
-            SystemParametersInfoW(SPI_GETKEYBOARDSPEED, 0, &r, 0);
-            return 2.5f + 27.5f * static_cast<float>(std::min<DWORD>(r, 31)) / 31.0f;
-        }();
-        if (heldSecs < s_delay) return false;
-        const int due = 1 + static_cast<int>((heldSecs - s_delay) * s_rate);
+        static const auto s_timing = Input::RepeatTiming::OfWindows();
+        const int due = s_timing.Due(heldSecs);
         if (due <= s_vrKeyRepeats[scan]) return false;
         s_vrKeyRepeats[scan] = due;   // one message a frame at most; a slow frame does not queue a burst
         return true;
@@ -4418,9 +4296,11 @@ namespace Magelight {
         if (on) strncpy_s(s_uiModeLabel, Api4::ViewLabel(uiView).c_str(), _TRUNCATE);
         SKSE::log::info("Magelight: SetUIMode({}{}) begin - {}", on, (on && pauseGame) ? ", paused" : "",
                         s_uiModeLabel);
-        s_focused.store(on);
-        if (!on) s_lastUIModeView.store(uiView);
+        // Before s_focused: the keyboard poll must not run the last session's keys in this one.
         if (on) { s_escLogSession.store(20); s_keySession.fetch_add(1); }
+        s_focused.store(on);
+        if (on) AskKeyMessages();
+        if (!on) s_lastUIModeView.store(uiView);
         s_focusMenuHideSeen.store(false);   // a hide from an earlier session is no news about this one
         if (on) s_uiModeEnteredMs.store(GetTickCount64());
         if (!on && s_hwnd) { s_imeCaretX.store(-1); PostMessageW(s_hwnd, kImeCtlMsg, 0, 0); }   // IME follows UI mode off
@@ -5141,10 +5021,147 @@ namespace Magelight {
                         reinterpret_cast<std::uintptr_t>(before), GetFocus() == s_hwnd ? "took" : "refused");
     }
 
+    static Input::KeyMessages::Read GetKeyboardRegistration(RAWINPUTDEVICE& out)
+    {
+        using Read = Input::KeyMessages::Read;
+        std::vector<RAWINPUTDEVICE> all;
+        for (int tries = 0; tries < 4; ++tries) {   // another thread may register one between the two calls
+            UINT n = 0;
+            if (GetRegisteredRawInputDevices(nullptr, &n, sizeof(RAWINPUTDEVICE)) == static_cast<UINT>(-1) && !n)
+                return Read::Failed;
+            if (!n) return Read::None;
+            all.assign(n, {});
+            const UINT got = GetRegisteredRawInputDevices(all.data(), &n, sizeof(RAWINPUTDEVICE));
+            if (got == static_cast<UINT>(-1)) continue;
+            for (UINT i = 0; i < got && i < all.size(); ++i)
+                if (all[i].usUsagePage == 1 && all[i].usUsage == 6) { out = all[i]; return Read::Found; }
+            return Read::None;
+        }
+        return Read::Failed;
+    }
+
+    static DWORD s_rawInputError = 0;   // window thread
+    static bool SetKeyboardRegistration(const RAWINPUTDEVICE& d)
+    {
+        if (RegisterRawInputDevices(&d, 1, sizeof(d))) return true;
+        s_rawInputError = GetLastError();
+        return false;
+    }
+
+    static void AskKeyMessages()
+    {
+        if (s_keyMessages && s_hwnd && !VR::IsVRRuntime()) PostMessageW(s_hwnd, kKeyMessagesMsg, 1, 0);
+    }
+
+    static constexpr int kFirstKeyVk = VK_BACK;   // below it are the mouse buttons
+
+    static bool AnyKeyDown()
+    {
+        for (int vk = kFirstKeyVk; vk < 255; ++vk) {
+            if (vk >= VK_OEM_ATTN && vk <= VK_OEM_BACKTAB) continue;   // Japanese mode keys: one of a pair stays down
+            if (MlGetAsyncKeyState(vk) & 0x8000) return true;
+        }
+        return false;
+    }
+
+    // The window thread hears of no release from here on, so nothing may be left held in its key state.
+    static void ReleaseKeyState()
+    {
+        BYTE ks[256]{};
+        if (!GetKeyboardState(ks)) return;
+        for (int vk = kFirstKeyVk; vk < 256; ++vk) ks[vk] &= 1;
+        SetKeyboardState(ks);
+    }
+
+    // Without key messages the window thread's key state stood still. Left so, a key held since before would count as
+    // newly pressed at its next auto-repeat (the key that opened the page would close it) and text would follow the old
+    // Caps Lock. The toggles come from a thread of its own, whose key state starts from the keyboard's.
+    static void SyncKeyStateAfterSilence()
+    {
+        BYTE ks[256]{};
+        if (!GetKeyboardState(ks)) return;
+        for (int vk = kFirstKeyVk; vk < 256; ++vk)
+            ks[vk] = static_cast<BYTE>((ks[vk] & 1) | (MlGetAsyncKeyState(vk) & 0x8000 ? 0x80 : 0));
+        static constexpr int kLocks[] = { VK_CAPITAL, VK_NUMLOCK, VK_SCROLL, VK_KANA };
+        static constexpr int kRead = 1 << 8;
+        using Locks = std::atomic<int>;
+        auto locks = std::make_shared<Locks>(0);
+        auto arg = std::make_unique<std::shared_ptr<Locks>>(locks);
+        const HANDLE h = CreateThread(nullptr, 0, [](void* p) -> DWORD {
+            const std::unique_ptr<std::shared_ptr<Locks>> out(static_cast<std::shared_ptr<Locks>*>(p));
+            MSG m;
+            PeekMessageW(&m, nullptr, WM_USER, WM_USER, PM_NOREMOVE);   // gives the thread its key state
+            int bits = kRead;
+            for (int i = 0; i < 4; ++i) bits |= (MlGetKeyState(kLocks[i]) & 1) << i;
+            (*out)->store(bits);
+            return 0;
+        }, arg.get(), 0, nullptr);
+        if (h) {
+            arg.release();
+            WaitForSingleObject(h, 100);   // not for ever: a thread start waits for the loader lock
+            CloseHandle(h);
+        }
+        if (const int bits = locks->load(); bits & kRead)
+            for (int i = 0; i < 4; ++i)
+                ks[kLocks[i]] = static_cast<BYTE>((ks[kLocks[i]] & 0x80) | ((bits >> i) & 1));
+        SetKeyboardState(ks);
+    }
+
+    // kKeyMessagesMsg. Both halves run on the window thread in one go, so no key message comes between them.
+    static void HandleKeyMessages(bool on)
+    {
+        static Input::KeyMessages s_messages;
+        static std::uint64_t s_asked = 0, s_quiet = 0;   // since when it was asked to give back, and no key was down
+        static bool s_releaseAgain = false;
+        static int s_left = 12;
+        if (on != (s_focused.load() && !s_renderDead.load())) return;   // the page closed, or another opened, meanwhile
+        if (on) {
+            s_asked = s_quiet = 0;
+            s_releaseAgain = false;
+            if (s_messages.Take(GetKeyboardRegistration, SetKeyboardRegistration)) {
+                SyncKeyStateAfterSilence();
+                if (s_left-- > 0)
+                    SKSE::log::info("Magelight: the game holds the keyboard exclusively (raw input flags {:#x}), which "
+                                    "keeps keys from the window - key messages on while a page has the keyboard",
+                                    s_messages.FlagsWere());
+            } else if (RAWINPUTDEVICE d{}; !s_messages.Taken() && s_left > 0 &&
+                       GetKeyboardRegistration(d) == Input::KeyMessages::Read::Found && Input::KeyMessages::Silent(d)) {
+                --s_left;
+                SKSE::log::warn("Magelight: the game holds the keyboard exclusively (raw input flags {:#x}) and Windows "
+                                "refused to turn key messages on ({})", d.dwFlags, s_rawInputError);
+            }
+        } else if (s_releaseAgain) {
+            s_releaseAgain = false;
+            ReleaseKeyState();
+        } else {
+            // Not while a key is down: the window should hear the release of the one that closed the page. A key that
+            // never reads as up (a lost release, an overlay's hook) must not keep the keyboard shared for good.
+            const std::uint64_t now = GetTickCount64();
+            if (!s_asked) s_asked = now;
+            if (AnyKeyDown()) s_quiet = 0;
+            else if (!s_quiet) s_quiet = now;
+            if (!(s_quiet && now - s_quiet >= 100) && now - s_asked < 5000) return;
+            const auto back = s_messages.GiveBack(GetKeyboardRegistration, SetKeyboardRegistration);
+            if (back == Input::KeyMessages::Back::Retry) return;
+            // Again at the next ask: a press still queued behind this message marks its key held once more. Nothing
+            // means messages may still be flowing, so a held key is left to them.
+            s_releaseAgain = back != Input::KeyMessages::Back::Nothing;
+            if (s_releaseAgain || s_quiet) ReleaseKeyState();
+            s_asked = s_quiet = 0;
+            if (back == Input::KeyMessages::Back::Given && s_left > 0)
+                SKSE::log::info("Magelight: the keyboard is the game's alone again");
+        }
+        s_keyMessagesTaken.store(s_messages.Taken() || s_releaseAgain);
+    }
+
     // A key from the poll, through the path a window key takes, so Escape and bound hotkeys decide as usual. Window thread.
     static void HandlePassedKey(WPARAM vk, LPARAM lparam)
     {
         const bool down = !((lparam >> 31) & 1);
+        // That host's window repeats the text itself, and while it composes the key is the composition's: a held
+        // Backspace would go on into the field's own text. (Not seen: an input method of another language composing
+        // before its first text.)
+        if (down && ((lparam >> 30) & 1) && ImeHostTypesText()) return;
         static auto s_session = s_keySession.load() - 1;
         const auto session = s_keySession.load();
         const std::uint16_t was = session == s_session ? s_passedBits.load() : CaptureKeyBits(false);
@@ -5175,11 +5192,13 @@ namespace Magelight {
     {
         GameTask::Scope pumpScope;   // posts from here go through the pump (MagelightGameTask.h)
         if (msg == kKeyFocusMsg) { RestoreKeyFocus(); return 0; }
+        if (msg == kKeyMessagesMsg) { HandleKeyMessages(wparam != 0); return 0; }
         if (msg == kPassedKeyMsg) {
             if (s_focused.load() && !s_renderDead.load()) HandlePassedKey(wparam, lparam);
             return 0;
         }
-        if ((msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !(lparam & (1 << 30))) s_windowKeyPresses.fetch_add(1);
+        if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
+            (lparam & (1 << 30) ? s_windowKeyRepeats : s_windowKeyPresses).fetch_add(1);
         if (msg == WM_SETFOCUS || msg == WM_KILLFOCUS) s_imeWindowFocused = msg == WM_SETFOCUS;
         // A game that stops presenting in the background would otherwise leave the clip on the desktop.
         if (msg == WM_KILLFOCUS || (msg == WM_ACTIVATEAPP && !wparam) || msg == WM_DESTROY)
@@ -12115,7 +12134,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                                                                                                     : SwapChainKind::kWrapper);
         }
         RegisterFocusMenu();
-        // Manifest mods (Data/Magelight/<ModId>/manifest.json): folders that
+        // Manifest mods (Data/Magelight/<modId>/manifest.json): folders that
         // are mods. Registered through the v4 path like any DLL consumer.
         Manifest::LoadAll();
 
@@ -12629,6 +12648,28 @@ float4 ps_straight(VSOut i) : SV_Target {
         }
     };
 
+    // 1.11.0: the pad chord that opens the mod list (Magelight.json launcher.padChord). GamepadSink only. True: the
+    // event is the chord's and the game must not act on it - the press that completed the chord, then that button's
+    // held repeats and its release. Only with no page up: the chord opens the list, and B closes it like any page.
+    // The modifier's own press reached the game before the chord was known.
+    static bool ListPadChordTakes(Gamepad::Control c, const RE::ButtonEvent& b)
+    {
+        static bool s_taken = false;   // the chord's button is still down from the press that opened the list
+        const std::uint32_t chord = s_listPadChord.load();
+        const std::uint32_t button = chord & 0xFF, modifier = chord >> 8;
+        if (!button || Gamepad::Index(c) != button) return false;
+        if (b.IsDown()) {
+            s_taken = false;
+            if (s_focused.load() || !(s_gamepadHeld.load() & (1u << modifier))) return false;
+            s_taken = true;
+            Launcher::Toggle("gamepad");
+            return true;
+        }
+        if (!s_taken) return false;
+        if (b.IsUp()) s_taken = false;
+        return true;
+    }
+
     // The gamepad layer's sink (1.6.0), put AHEAD of the engine's own input sinks (PrependEventSink): a pad event the
     // router consumes is unlinked before MenuControls and PlayerControls see it, so the game never acts on a button
     // the page owns. The engine names pad buttons from the top input context, which while a page is open is the
@@ -12663,6 +12704,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                         const auto control = Gamepad::FromSkseKeycode(SKSE::InputMap::GamepadMaskToKeycode(b->GetIDCode()));
                         NoteGamepadControl(control, b->Value() >= 0.1f);
                         consumed = s_gamepadRouter.Button(control, b->Value());
+                        if (ListPadChordTakes(control, *b)) consumed = true;
                     } else if (b && b->GetDevice() == RE::INPUT_DEVICE::kMouse && b->IsDown()) {
                         if (b->GetIDCode() == RE::BSWin32MouseDevice::Key::kLeftButton) s_mouseLeftInBatch = true;
                         s_gamepadRouter.OtherDeviceActivity();
@@ -12807,8 +12849,8 @@ float4 ps_straight(VSOut i) : SV_Target {
     // Poll (BSIInputDevice vfunc 02); while a page is focused that poll is
     // skipped, so NO keyboard button event exists engine-wide — nothing for
     // a hook, a sink, or a Papyrus OnKeyDown to act on. The page keeps
-    // typing through the window proc (WM_KEYDOWN / WM_CHAR are the OS, not
-    // DirectInput), and Escape / bound hotkeys keep working through the
+    // typing through the window proc (WM_KEYDOWN / WM_CHAR; an exclusive
+    // keyboard has none: Input::KeyMessages), and Escape / bound hotkeys keep working through the
     // same path. Mouse and gamepad devices are untouched. While muted the
     // hook still DRAINS DirectInput's buffered queue into the engine's state
     // arrays (see the body) — skipping the read outright let the typed keys
@@ -12846,15 +12888,25 @@ float4 ps_straight(VSOut i) : SV_Target {
         }
 
         // Forward for Input::LostKeys.
-        bool PassLostKey(std::uint8_t scan, bool down)
+        bool PassLostKey(std::uint8_t scan, bool down, bool repeat)
         {
             if (!s_hwnd || GetForegroundWindow() != s_hwnd) return false;
             const bool numLock = s_lostKeys.Passed() ? (s_passedBits.load() & Input::kKbNumLock) != 0
                                                      : (MlGetKeyState(VK_NUMLOCK) & 1) != 0;
             const Input::ScancodeKey key = Input::FromScancode(scan, numLock);
             if (!key.vk) return false;
-            const LPARAM l = key.lparam | 1 | (down ? 0 : (static_cast<LPARAM>(3) << 30));
+            // An overlay's hook can take a release from the device without an error, and nothing else would end the
+            // repeat. Asked only once the system has shown a passed key down: what keeps keys from the window may keep
+            // them from this state too.
+            static bool s_asyncSeesKeys = false;   // the poll's thread
+            if (down && !(repeat && !s_asyncSeesKeys)) {
+                const bool held = (MlGetAsyncKeyState(static_cast<int>(key.vk)) & 0x8000) != 0;
+                if (repeat && !held) return false;
+                s_asyncSeesKeys |= held;
+            }
+            const LPARAM l = key.lparam | 1 | (static_cast<LPARAM>(!down ? 3 : repeat ? 1 : 0) << 30);
             if (!PostMessageW(s_hwnd, kPassedKeyMsg, key.vk, l)) return false;
+            if (repeat) return true;
             if (down && s_lostKeys.Passed() == 0) {
                 LogKeyFocus("key lost");
                 PostMessageW(s_hwnd, kKeyFocusMsg, 0, 0);
@@ -12874,6 +12926,17 @@ float4 ps_straight(VSOut i) : SV_Target {
             s_last = hr;
             if (s_left-- > 0)
                 SKSE::log::info("Magelight: keyboard device read answers {:#x}", static_cast<std::uint32_t>(hr));
+        }
+
+        // The window thread decides when (HandleKeyMessages), so it is asked until it has.
+        void GiveKeyMessagesBack()
+        {
+            static std::uint64_t s_asked = 0;   // the poll's thread
+            if (!s_keyMessagesTaken.load() || !s_hwnd) return;
+            const std::uint64_t now = GetTickCount64();
+            if (now - s_asked < 50) return;
+            s_asked = now;
+            PostMessageW(s_hwnd, kKeyMessagesMsg, 0, 0);
         }
 
         void Hook_KeyboardPoll(RE::BSWin32KeyboardDevice* self, float dt)
@@ -12905,16 +12968,22 @@ float4 ps_straight(VSOut i) : SV_Target {
                     const bool firstRead = session != s_lostKeysSession;
                     if (firstRead) {
                         s_lostKeysSession = session;
-                        s_lostKeys.Begin(s_windowKeyPresses.load());
+                        s_lostKeys.Begin(s_windowKeyPresses.load(), s_windowKeyRepeats.load(),
+                                         Input::RepeatTiming::OfWindows());
                         LogKeyFocus("at UI mode entry");
                     }
+                    // Again and again: another plugin reacquiring a keyboard of its own would end them mid-page.
+                    static std::uint64_t s_asked = 0;   // the poll's thread
+                    if (firstRead || now - s_asked >= 1000) { s_asked = now; AskKeyMessages(); }
                     auto& rd = self->GetRuntimeData();
                     if (auto* dev = reinterpret_cast<REX::W32::IDirectInputDevice8A*>(rd.dInputDevice)) {
                         REX::W32::DIDEVICEOBJECTDATA buf[32];
+                        bool lostEvents = false;   // not acquired, input lost or the device's buffer overflowed
                         for (int guard = 0; guard < 16; ++guard) {
                             std::uint32_t n = 32;
                             const auto hr = dev->GetDeviceData(sizeof(REX::W32::DIDEVICEOBJECTDATA), buf, &n, 0);
                             LogKeyDeviceRead(static_cast<std::int32_t>(hr));
+                            if (hr != 0) lostEvents = true;
                             if (hr < 0 || n == 0) break;   // not acquired / input lost: nothing to drain
                             for (std::uint32_t i = 0; i < n; ++i) {
                                 const std::uint32_t k = buf[i].ofs;
@@ -12925,10 +12994,11 @@ float4 ps_straight(VSOut i) : SV_Target {
                             }
                             if (n < 32) break;
                         }
+                        if (lostEvents) s_lostKeys.StopRepeat();
                     }
                     if (s_keyFallback) {
                         const bool heard = s_lostKeys.WindowHeard();
-                        s_lostKeys.Poll(s_windowKeyPresses.load(), now, PassLostKey);
+                        s_lostKeys.Poll(s_windowKeyPresses.load(), s_windowKeyRepeats.load(), now, PassLostKey);
                         if (!heard && s_lostKeys.WindowHeard() && s_lostKeys.Passed() > 0)
                             SKSE::log::info("Magelight: the window hears keys again, after {} passed on",
                                             s_lostKeys.Passed());
@@ -12937,6 +13007,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 return;
             }
             if (s_origKeyboardPoll) s_origKeyboardPoll(self, dt);
+            GiveKeyMessagesBack();
         }
 
         void InstallKeyboardMute()
@@ -12996,6 +13067,8 @@ float4 ps_straight(VSOut i) : SV_Target {
             }
             const ViewId target = static_cast<ViewId>(s_toggleView.load());
             if (!IsViewValid(target)) {
+                // No dev page on the key: it opens the mod list when a mod listed a view (1.11.0).
+                if (Launcher::Open()) return;
                 SKSE::log::info("Magelight: toggle ignored — no toggle view registered");
                 return;
             }
@@ -13684,6 +13757,22 @@ float4 ps_straight(VSOut i) : SV_Target {
     }
 
     bool MainMenuPagesAvailable() { return PageThreadActive(); }
+
+    bool AtMainMenu() { return s_mainMenuOpen.load(); }
+
+    bool IsMainMenuPage(ViewId view)
+    {
+        std::lock_guard<PageThread::OwnedMutex> lk(s_viewsMutex);
+        const MlView* v = FindViewLocked(view);
+        return v && v->mainMenu && !v->destroyPending;
+    }
+
+    bool ListChordUsable()
+    {
+        EnsureHostSettings();   // a plugin can ask from its own kDataLoaded, before Magelight's reads them
+        if (REL::Module::IsVR()) return s_listVrChord.load();
+        return s_listPadChord.load() != 0 && s_gamepadTuning.enabled;
+    }
 
     bool SetViewPrepaint(ViewId view, bool on)
     {

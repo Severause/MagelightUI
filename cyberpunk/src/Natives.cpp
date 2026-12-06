@@ -66,6 +66,17 @@ void CloseUIModeFn(IScriptable*, CStackFrame* f, void*, int64_t) {
     api::CloseUIMode();
 }
 
+void HasModListFn(IScriptable*, CStackFrame* f, bool* out, int64_t) {
+    f->code++;
+    if (out) *out = api::HasModList();
+}
+
+void OpenModListFn(IScriptable*, CStackFrame* f, bool* out, int64_t) {
+    f->code++;
+    const bool ok = api::OpenModList();
+    if (out) *out = ok;
+}
+
 void UIModeViewFn(IScriptable*, CStackFrame* f, CString* out, int64_t) {
     f->code++;
     if (out) *out = CString(api::UIModeView().c_str());
@@ -124,7 +135,9 @@ void PostRegisterTypes() {
     Register(rtti, "Magelight_NextMessage", &NextMessageFn, {}, "String");
     Register(rtti, "Magelight_SetCurve", &SetCurveFn, {{"Bool", "on"}}, nullptr);
     Register(rtti, "Magelight_CurveOn", &CurveOnFn, {}, "Bool");
-    Log("natives: 12 Magelight_* globals registered");
+    Register(rtti, "Magelight_HasModList", &HasModListFn, {}, "Bool");
+    Register(rtti, "Magelight_OpenModList", &OpenModListFn, {}, "Bool");
+    Log("natives: 14 Magelight_* globals registered");
 }
 
 void RegisterTypes() {}

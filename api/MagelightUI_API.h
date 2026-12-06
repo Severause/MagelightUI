@@ -105,7 +105,10 @@ struct ID3D11ShaderResourceView;
 
 namespace MAGELIGHT_API {
 
-    using ViewId = std::uint64_t;  // 0 = invalid
+    // The handle of a view (CreateView, CreateViewEx, FindView, ...); 0 = invalid. ViewHandle (1.10.1) is the same type under a
+    // name that cannot be mistaken for a view's name; use either.
+    using ViewId = std::uint64_t;
+    using ViewHandle = ViewId;
     using ImageId = std::uint32_t; // 0 = invalid
     using JsListenerFn = void (*)(const char* argument);
     using DomReadyFn = void (*)(ViewId view);
@@ -205,7 +208,10 @@ namespace MAGELIGHT_API {
     // (the consumer then no-ops — never fail hard). hostVersionNumber at the
     // end of the struct is the running host's packed version.
 
-    using ModId = std::uint32_t;   // 0 = invalid
+    // The handle RegisterMod returns, which every per-mod call takes; 0 = invalid. Not the mod's name: that is
+    // ModDesc::modId, a string. ModHandle (1.10.1) is the same type under a name that cannot be mistaken for it.
+    using ModId = std::uint32_t;
+    using ModHandle = ModId;
 
     enum class Result : std::int32_t {
         Ok = 0,
@@ -258,7 +264,9 @@ namespace MAGELIGHT_API {
         ViewReloaded = 2,     // the page was replaced: a ReloadView/Navigate landed, a RebuildViewAtScale, or (1.8.0)
                               // the next load of a view the low-memory guard released (DOM ready again; re-send state)
         ViewDestroyed = 3,    // DestroyView completed on the render thread
-        UIModeEntered = 4,    // view = the UI-mode view; detail "switched" when you retargeted an active mode
+        UIModeEntered = 4,    // view = the UI-mode view. Also sent, with no detail, when the mode moved to it from
+                              // another of your views or a reclaim kept it. Not sent when nothing moved: see
+                              // RequestUIMode
         UIModeExited = 5,     // every exit path (programmatic, Escape, key, load boundary, render-death)
         FocusDenied = 6,      // another mod asked for UI mode while you own it; detail = its modId
         DisplayResized = 7,   // x = width, y = height (backbuffer pixels)
@@ -353,7 +361,7 @@ namespace MAGELIGHT_API {
                                                             // withdraw it and keep the mode (retargeted to this
                                                             // view and pause) instead of losing it to that exit.
                                                             // No UIModeExited for the withdrawn release, and a
-                                                            // UIModeEntered ("switched") confirms the reclaim,
+                                                            // UIModeEntered confirms the reclaim,
                                                             // the same view included. Re-show a view you hid with
                                                             // the release. Ignored before 1.1.0 (gate on
                                                             // "uiModeCancel").
@@ -422,6 +430,22 @@ namespace MAGELIGHT_API {
         std::uint32_t modifier;          // kVRButton* held alongside; kVRButtonNone = bare
         std::uint32_t action;            // kHotkeyAction*
         std::uint8_t  hand;              // 0 either, 1 left, 2 right
+    };
+
+    // ── The mod list (1.11.0, SetViewLauncherEntry) ────────────────────────
+    // kLauncherFlagPause: the game pauses while a view the host opens from the list holds UI mode (ignored with an
+    // `open` callback, which opens the view itself).
+    inline constexpr std::uint32_t kLauncherFlagPause = 1;
+    // The player picked your row. Game thread, after the list has closed and let go of UI mode.
+    using LauncherOpenFn = void (*)(ViewId view, void* user);
+    struct LauncherEntryDesc {
+        std::uint32_t size;      // = sizeof(LauncherEntryDesc)
+        std::uint32_t flags;     // kLauncherFlag*
+        const char* title;       // UTF-8, shown on at most two lines, 48 characters kept; nullptr or "" = your mod's displayName
+        const char* iconPath;    // UTF-8 absolute path of a .png or .jpg, at most 256 KB, in your mod's folder under
+                                 // Data\Magelight or a folder you gave AddPageRoot; nullptr or "" = a drawn letter
+        LauncherOpenFn open;     // nullptr = the host opens the view as a BindHotkey toggle would
+        void* user;
     };
 
     // ── Per-view cursors (0.31.0) ──────────────────────────────────────────
@@ -618,7 +642,12 @@ namespace MAGELIGHT_API {
                                                             // UIModeRefused says it was not entered. Busy → the
                                                             // holder hears FocusDenied. Hud/click-through → Denied.
                                                             // While YOU hold UI mode, another of your views
-                                                            // switches in place (UIModeEntered, detail "switched")
+                                                            // switches in place (UIModeEntered or UIModeRefused).
+                                                            // The view that already holds it: Ok and NO event,
+                                                            // whatever the flags (kUIModeFlagPause and
+                                                            // kUIModeFlagPassPolledKeys are applied in place);
+                                                            // only a kUIModeFlagReclaim that withdrew a release
+                                                            // is answered, by UIModeEntered or UIModeRefused
         Result (*ReleaseUIMode)(ModId mod);                 // only the owner may release
         ModId  (*GetUIModeOwner)();                         // 0 = none
         Result (*RaiseView)(ViewId view);                   // to the top of its layer
@@ -659,7 +688,11 @@ namespace MAGELIGHT_API {
                                                             // "hitTest" (1.9.2), "pageRoot" (1.9.2),
                                                             // "loadingScreen" (1.10.0: follows "pageThread",
                                                             // 0 with Magelight.json "loadingScreenPages" false), "a11y",
-                                                            // "uiModeView" (1.10.0). The
+                                                            // "uiModeView" (1.10.0), "launcher" (1.11.0:
+                                                            // the mod list, manifest "launcher" and
+                                                            // SetViewLauncherEntry; 0 when
+                                                            // Magelight.json turned the list off, or
+                                                            // left nothing that opens it). The
                                                             // page-injected window.__MAGELIGHT__.capabilities
                                                             // (SDK: host.can) and the SDK mock carry this same
                                                             // set under the camelCase spellings shown (the page
@@ -1081,6 +1114,26 @@ namespace MAGELIGHT_API {
         // The view that holds UI mode (the page the cursor and the pause belong to), any mod's; 0 when UI mode is
         // off. GetUIModeOwner gives its mod. Any thread.
         ViewId (*GetUIModeView)();
+
+        // ── appended in 1.11.0 — gate on hostVersionNumber >= 11100 ──
+        // Lists this view in the mod list: one page of the host's own that the player opens with the host's toggle
+        // key (PageUp unless Magelight.json changed it) while no page holds UI mode, so a mod's page can be reached
+        // without a key of its own. A manifest view's "launcher" key does the same. With desc->open null the host
+        // opens the picked view as a BindHotkey toggle would (RequestUIMode, paused with kLauncherFlagPause), and
+        // you see the usual UIModeEntered. With desc->open set the host only closes the list and calls open(view,
+        // user) on the game thread once UI mode is free: open your page your own way there (the form for a mod whose
+        // open does more than show a view). Open it then or not at all; if another page took UI mode meanwhile your
+        // RequestUIMode answers Busy as always. The call replaces the view's entry; desc == nullptr removes it.
+        // title and iconPath are copied. QueryCapability("launcher") is 0 when the player turned the list off, or
+        // turned the toggle key off and set no chord for the list: the entry is kept and nothing shows it, so keep
+        // your own key or power as well. On VR and on a gamepad the list opens only with a chord the player set in
+        // Magelight.json; over the main menu it shows only views that are main-menu pages (SetViewMainMenu). Kept
+        // across reloads, hibernation and RebuildViewAtScale, ended
+        // by DestroyView. Any thread. InvalidView for a view that is gone; Denied for a Hud or click-through view;
+        // InvalidArgument for a short size, another flag, or an iconPath that is not absolute or not a .png or .jpg
+        // (GetLastErrorMessage says which). An icon that is missing, too large or outside the folders pages read is
+        // not an error: the row shows a drawn letter.
+        Result (*SetViewLauncherEntry)(ViewId view, const LauncherEntryDesc* desc);
     };
 
     inline constexpr std::uint32_t PackVersion(std::uint32_t major, std::uint32_t minor, std::uint32_t patch)

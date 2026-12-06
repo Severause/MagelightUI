@@ -3,6 +3,7 @@
 #include "Bridge.h"
 #include "Curve.h"
 #include "Input.h"
+#include "Launcher.h"
 #include "Log.h"
 
 #include <nlohmann/json.hpp>
@@ -68,14 +69,19 @@ void Deliver(const views::Message& m) {
 
 // C ABI wrappers for Exported().
 std::string S(const char* s) { return s ? s : ""; }
+
+// A script's or a plugin's name for a view. The host's own page (the mod list) is not theirs to drive.
+int IdOf(const std::string& mod, const std::string& view) {
+    return launcher::IsHostMod(mod) ? 0 : views::IdOf(mod, view);
+}
 }
 
 // Drawing works: the views are made and the host has not given up (a fault, a compositor that could not start).
 bool IsReady() { return views::Started() && !input::Disabled(); }
-bool HasView(const std::string& mod, const std::string& view) { return views::IdOf(mod, view) != 0; }
+bool HasView(const std::string& mod, const std::string& view) { return IdOf(mod, view) != 0; }
 
 bool Show(const std::string& mod, const std::string& view, bool show) {
-    const int id = views::IdOf(mod, view);
+    const int id = IdOf(mod, view);
     if (!id) return false;
     if (!show && input::UiModeView() == id) input::CloseUIMode();
     else views::Show(id, show);
@@ -83,7 +89,7 @@ bool Show(const std::string& mod, const std::string& view, bool show) {
 }
 
 bool IsVisible(const std::string& mod, const std::string& view) {
-    const int id = views::IdOf(mod, view);
+    const int id = IdOf(mod, view);
     for (const auto& r : views::Layout())
         if (r.id == id) return r.visible;
     return false;
@@ -109,7 +115,7 @@ static bool ValidUtf8(const std::string& s) {
 }
 
 bool Send(const std::string& mod, const std::string& view, const std::string& channel, const std::string& text) {
-    const int id = views::IdOf(mod, view);
+    const int id = IdOf(mod, view);
     if (!id || channel.empty()) return false;
     if (!ValidUtf8(channel) || !ValidUtf8(text)) {
         Log("api: send to %s/%s refused, its channel or text is not valid UTF-8", mod.c_str(), view.c_str());
@@ -120,11 +126,14 @@ bool Send(const std::string& mod, const std::string& view, const std::string& ch
 }
 
 bool OpenUIMode(const std::string& mod, const std::string& view) {
-    const int id = views::IdOf(mod, view);
+    const int id = IdOf(mod, view);
     return id && input::OpenUIMode(id);
 }
 
 void CloseUIMode() { input::CloseUIMode(); }
+
+bool HasModList() { return launcher::Usable(); }
+bool OpenModList() { return launcher::Open(); }
 
 std::string UIModeView() {
     const int id = input::UiModeView();
@@ -134,7 +143,7 @@ std::string UIModeView() {
 }
 
 bool Reload(const std::string& mod, const std::string& view) {
-    const int id = views::IdOf(mod, view);
+    const int id = IdOf(mod, view);
     if (id) views::Reload(id);
     return id != 0;
 }
@@ -154,6 +163,7 @@ void ReadSettings(const std::filesystem::path& file) {
             if (it->is_boolean()) SetCurve(it->get<bool>());
             else Log("settings: 'curve' is not true or false, left on");
         }
+        launcher::Configure(launcher::SettingsFrom(j));
     } catch (const std::exception& e) {
         Log("settings: %ls is not valid JSON (%s), defaults used", file.c_str(), e.what());
     }
@@ -206,6 +216,15 @@ const MagelightCP::Api2* Exported2() {
         2,
         [](bool on) { SetCurve(on); },
         [] { return curve::On(); },
+    };
+    return &api;
+}
+
+const MagelightCP::Api3* Exported3() {
+    static const MagelightCP::Api3 api{
+        3,
+        [] { return HasModList(); },
+        [] { return OpenModList(); },
     };
     return &api;
 }

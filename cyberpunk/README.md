@@ -11,7 +11,11 @@ loaded module. Changes are in [`CHANGELOG.md`](CHANGELOG.md).
 
 A mod is a folder `<game>/r6/magelight/<ModId>/` holding Magelight's `manifest.json` (`../docs/MANIFEST.md`) and its
 pages. Supported per view: `path`, `layer`, `anchor`, `x`/`y`/`w`/`h` (1080p pixels, scaled to the screen),
-`fullscreen`, `clickThrough`, `startVisible`, `hotkey`. Other Magelight keys are logged as unsupported and ignored.
+`fullscreen`, `clickThrough`, `startVisible`, `hotkey`, `launcher`. Other Magelight keys are logged as unsupported
+and ignored. A view with `"launcher"` gets a card in the host's mod list, which Page Up opens (`"launcherKey"` in
+the plugin folder's `settings.json` moves the key, `"launcher": false` turns the list off, and
+`"launcher": { "hide": ["ModId/viewName"] }` leaves cards out). `Magelight_HasModList` and `Magelight_OpenModList`
+let a script ask for the list and open it.
 `examples/MagelightDemo` is the example mod: a HUD (F10 shows and hides it) and a panel (F11), with its redscript
 half beside it in `examples/MagelightDemo.reds`. It is here, not in the repo's top-level `examples/`, because
 `build.ps1 -Examples` stages every folder there into the Skyrim build.
@@ -30,7 +34,8 @@ A mod's script drives its views and hears its pages:
   The callback gets a `MagelightEvent`, with `mod`, `view`, `channel` and `payload`. `examples/MagelightDemo.reds`
   is a working one.
 - **Hear, from CET:** `GetMod('magelight').On('<ModId>', '<channel>', fn)`. `'*'` hears every mod or every channel.
-- **Hear, from C++:** `MagelightCP_GetApi(1)` in `include/MagelightCP_API.h`, with `AddListener`.
+- **Hear, from C++:** `MagelightCP_GetApi(1)` in `include/MagelightCP_API.h`, with `AddListener`. `GetApi(2)` is
+  the curve's switch, `GetApi(3)` the mod list's two calls.
 - **The host's own channels:** `__ready` (a page loaded) and `__uimode` (`'1'` / `'0'`).
 - **When messages arrive:** on the game thread, and never while a game is loading: they wait until the load is over.
   The plugin knows a load from the engine's own state machine, three hooks. UI mode closes as a load starts or a

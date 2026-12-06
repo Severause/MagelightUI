@@ -86,6 +86,9 @@ namespace {
         // F13 (DX scancode 0x64) toggles the panel: a Panel-layer view takes UI
         // mode (cursor + suspended controls) when its key fires.
         g_mod.v4()->BindHotkey(g_view, 0x64, MAGELIGHT_API::kHotkeyActionToggleUIMode);
+        // And a card in the host's mod list (PageUp, host 1.11.0+), for players who would not give it a key. With
+        // no callback the host opens the panel as the key above does.
+        g_mod.listInLauncher(g_view, "My Mod panel", nullptr);
         SKSE::log::info("MyMod: panel ready — press F13");
     }
 

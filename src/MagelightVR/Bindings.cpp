@@ -19,6 +19,9 @@ namespace Magelight::VR {
             void*         user = nullptr;
         };
         std::mutex s_bindMutex;
+        // No view has id 0: that key is the host's own chord (BindHostChord), which rides the views' tick, latch
+        // and capture rules.
+        constexpr ViewId kHostChord = 0;
         std::map<ViewId, VRBinding> s_bindings;
         // Global bind epoch: bumped under s_bindMutex on ANY (re)bind, unbind,
         // or capture arm/disarm. The dispatch loop re-latches EVERY view when
@@ -223,6 +226,16 @@ namespace Magelight::VR {
         ++s_bindEpoch;
         SKSE::log::info("Magelight VR: view {} bound to controller button {} (modifier {}, hand {}) -> mod callback",
             view, button, modifier, static_cast<int>(hand));
+    }
+
+    void BindHostChord(std::uint32_t button, std::uint32_t modifier, std::uint8_t hand, HotkeyFn cb)
+    {
+        std::lock_guard<std::mutex> lk(s_bindMutex);
+        if (!button || !cb) { s_bindings.erase(kHostChord); ++s_bindEpoch; return; }
+        s_bindings[kHostChord] = VRBinding{ button, modifier, 0u, hand, cb, nullptr };
+        ++s_bindEpoch;
+        SKSE::log::info("Magelight VR: the host's chord is controller button {} (modifier {}, hand {})",
+            button, modifier, static_cast<int>(hand));
     }
 
     bool ViewBindsButton(ViewId view, std::uint32_t openvrButton)

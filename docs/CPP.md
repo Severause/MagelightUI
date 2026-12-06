@@ -90,6 +90,10 @@ with `v4()->RegisterJSListenerEx(view, "name", cb, user)`.
 
 ## The rules that bite
 
+- **Names and handles.** `modId` (`ModDesc::modId`, a manifest's `modId`, the page's `__MAGELIGHT__.modId`) is
+  your mod's name, a string. `ModId` is the number `RegisterMod` returns and every per-mod call takes; `ViewId` is a
+  view's number. From 1.10.1 the header also calls them `ModHandle` and `ViewHandle`: the same types, so code
+  written with either name works with any host.
 - **Threads.** Only your `onEvent` (and the wrapper's `onClose`/`onError`)
   and `EvalJS` results arrive on the callback thread you pass to `acquire` —
   default `GameThread`, the only thread where `RE::` engine state is safe.
@@ -162,7 +166,11 @@ with `v4()->RegisterJSListenerEx(view, "name", cb, user)`.
 - **Register early.** Call `RegisterMod` at `kDataLoaded` at the latest, before
   any script runs. A script that registers your slug first, or touches the
   manifest mod you ship under it, owns that mod for the session, and your
-  `RegisterMod` then returns `InvalidMod`.
+  `RegisterMod` then returns `InvalidMod`. If you adopt a manifest mod and your
+  DLL's name sorts before `Magelight.dll`, your `kDataLoaded` comes first and
+  the manifest's views appear only after Magelight's: find them with `FindView`
+  on their `ViewDomReady` or later, not right after `RegisterMod` (see
+  "What happens at runtime" in `MANIFEST.md`).
 - **One UI-mode owner.** Only one view holds UI mode (cursor + input) at a
   time; `RequestUIMode` returns `Busy` (or queues with `kUIModeFlagQueue`) if
   someone else holds it. A HUD/click-through view never takes UI mode.
@@ -322,7 +330,8 @@ change only, so a page that opts out that way cancels every event.
   From 1.9.0 the keyboard's Escape asks the view that has the keyboard (see
   "Sharing the keyboard"), and the gamepad's B the view holding UI mode.
   The host's toggle key (PageUp unless `Magelight.json` sets `toggleKey`)
-  always leaves UI mode, captured or not.
+  always leaves UI mode, captured or not. With UI mode off it opens the mod list when a
+  manifest view is listed (1.11.0, `MANIFEST.md`).
 - **Local servers.** Once the mod has called
   `SetNetworkPolicy(mod, NetworkPolicy::LoopbackOnly)` (required since
   0.30.0, see Network above), a page may `fetch()`
@@ -392,13 +401,35 @@ UI-mode enter/exit with zero page code; it is off unless you ask. There is
 deliberately no file playback: a loose `.wav` path would be a new attack
 surface (SECURITY.md) and would bypass the audio settings.
 
+## Asking for UI mode again
+
+`UIModeEntered` says the mode came to a view: a view entered UI mode, or the mode moved to it from another of
+your views. A `RequestUIMode` that moves nothing sends none, so do not wait for one after it (the one exception
+is a reclaim, the fourth row). The event is the same in every row: it carries no detail, so a switch and a first
+entry look alike.
+
+| `RequestUIMode(view, flags)` when | Returns | `UIModeEntered` |
+|---|---|---|
+| nobody holds UI mode | `Ok` | one, when the entry runs (or `UIModeRefused`) |
+| another of your views holds it | `Ok` | one (or `UIModeRefused`) |
+| `view` already holds it | `Ok` | none, with the same flags or others. `kUIModeFlagPause` and `kUIModeFlagPassPolledKeys` take the request's value in place (leaving one out turns it off; "Pause retarget", below); `kUIModeFlagNoTextEntry` stays as it was at entry, and a hidden view is not shown again |
+| `view` already holds it, and `kUIModeFlagReclaim` withdrew a release of yours that had not run | `Ok` | one (or `UIModeRefused`; "A quick close and reopen", below) |
+| your earlier request has not entered yet | `Busy` (`Ok` with `kUIModeFlagQueue`: see below) | none for this call; the earlier request still gets its `UIModeEntered` or `UIModeRefused` |
+| someone else holds it | `Busy`, or `Ok` with `kUIModeFlagQueue` | one when your turn comes, if queued |
+
+Do not repeat a request with `kUIModeFlagQueue` while your earlier one has not entered: the repeat waits behind
+your own entry. It is entered when that mode ends any way but your own release (Escape, for one), so the page
+opens again, or at once if the first entry is refused. `ReleaseUIMode`, `CancelUIModeRequest` or destroying the
+view withdraws it.
+
 ## A quick close and reopen (1.1.0)
 
 `RequestUIMode` and `ReleaseUIMode` only queue the entry or the exit: the host runs it on a later
 game-thread task, and a busy frame (a page's first parse, a save's load) can hold it for hundreds of
 milliseconds. Two orders catch a mod that closes and reopens quickly:
 
-- **A close before the entry ran.** `ReleaseUIMode` withdraws nothing that has not entered: it returns
+- **A close before the entry ran.** `ReleaseUIMode` withdraws no entry that is already posted (only your
+  queued requests): it returns
   `Ok` and the entry still runs, so the mod gets a `UIModeEntered` it no longer wants and has to give the
   mode back. Call `CancelUIModeRequest(mod)` instead, before any `ReleaseUIMode`: `Ok` means the entry
   (and any `kUIModeFlagQueue` request of yours) was withdrawn, and no `UIModeEntered` or `UIModeRefused`
@@ -408,7 +439,7 @@ milliseconds. Two orders catch a mod that closes and reopens quickly:
   in place and returns `Ok`, and then the release's queued exit takes the mode away (`UIModeExited`).
   Add `kUIModeFlagReclaim` to the reopen: your release that has not run is withdrawn and the mode is kept,
   retargeted to the new view and pause, with no `UIModeExited` for that release; a `UIModeEntered`
-  "switched" confirms it, the same view included. A view you hid with the release needs `ShowView(view, true)`.
+  confirms it, the same view included. A view you hid with the release needs `ShowView(view, true)`.
 
 Both are opt-in: a mod that never calls `CancelUIModeRequest` or passes the flag sees the earlier
 behaviour, events included. Gate on `hostVersionNumber >= 10100` and `QueryCapability("uimodecancel") == 1`;
@@ -845,8 +876,8 @@ Magelight and the mouse buttons are never hidden). A page that works together wi
 through. A barter page the player haggles on by voice is the case it was made for: the voice mod reads its
 push-to-talk key that way.
 
-- `kUIModeFlagPassPolledKeys` on `RequestUIMode` lets every read through for that UI mode. A re-request (a switch
-  to another of your views, a reclaim) takes the new request's flag.
+- `kUIModeFlagPassPolledKeys` on `RequestUIMode` lets every read through for that UI mode. A re-request (the same view, a
+  switch to another of your views, a reclaim) takes the new request's flag.
 - `SetViewPolledKeys(view, &config)` names what gets through while that view holds UI mode: the plugins in
   `modules` (DLL file names, no path, case-insensitive), the keys in `keys` (Windows virtual-key codes, not
   DirectInput scancodes), or both, in which case a read passes only when its plugin and its key are both listed.
@@ -1017,6 +1048,45 @@ if (api->hostVersionNumber >= 10902 && api->QueryCapability("pageRoot") == 1)
   `UnregisterMod` too.
 - A URL that starts with `/` (`/MyMod/Scripts/Global.js`) does not resolve against the folder. Keep shared files on
   relative paths.
+
+## The mod list (1.11.0)
+
+The host has one page that lists the pages mods put in it. The player opens it with the host's toggle key (PageUp
+unless `Magelight.json` sets `toggleKey`) while no page holds UI mode, chooses a card and the page opens. A page
+listed there needs no key of its own. A manifest view joins with its `"launcher"` key (`MANIFEST.md`, "The mod
+list"); a view your plugin created joins with `SetViewLauncherEntry` (gate `hostVersionNumber >= 11100`):
+
+```cpp
+void OnPicked(MAGELIGHT_API::ViewId, void*) { MyMenu::Open(); }   // game thread
+
+if (api->hostVersionNumber >= 11100) {
+    MAGELIGHT_API::LauncherEntryDesc d{};
+    d.size = sizeof(d);
+    d.title = "Compass Plus";                 // nullptr or "" = your ModDesc.displayName
+    d.iconPath = iconAbsolutePathUtf8;        // a .png or .jpg in your mod's folder; nullptr = a drawn letter
+    d.open = &OnPicked;                       // nullptr = the host opens the view itself
+    api->SetViewLauncherEntry(view, &d);
+}
+```
+
+- **Who opens the view.** With `open` null the host does what a `BindHotkey` toggle does: `RequestUIMode`, paused
+  when `flags` has `kLauncherFlagPause`, and you get the usual `UIModeEntered`. With `open` set the host only closes
+  its list and calls you on the game thread once UI mode is free; open your page your own way there. Use the
+  callback when opening does more than show a view (you gather data first, pass your own UI-mode flags, or show
+  the view yourself). If another page took UI mode in between, your `RequestUIMode` answers `Busy` as always.
+- **The icon** is read by the host's page, so it must lie where pages may read: your mod's folder under
+  `Data\Magelight`, or a folder you gave `AddPageRoot`. PNG or JPEG, at most 256 KB; 256 x 256 is plenty, and
+  the card rounds its corners. An icon that is missing or too large is not an error: the card shows the title's
+  first letter.
+- **The title** is shown as one or two lines, at most 48 characters, with control characters removed.
+- **Keep your own way in.** `QueryCapability("launcher")` is 0 when the player turned the list off, or turned the
+  toggle key off and set no chord for the list (`Magelight.json`), and the player can hide single rows. On VR and
+  on a gamepad the list opens only with a chord the player set there (`launcher.vrChord`, `launcher.padChord`);
+  none is set by default. So a page the list is the only way to reach cannot be opened on those installs.
+- **At the main menu** the list shows only views that are main-menu pages (`SetViewMainMenu`, or a manifest's
+  `mainMenu`), since no other page opens there. Your `open` callback runs there too, for such a view.
+- The entry is kept across reloads, hibernation and `RebuildViewAtScale`. Calling again replaces it, `nullptr`
+  removes it, `DestroyView` ends it. A Hud or click-through view cannot be listed.
 
 ## Screen readers (1.10.0)
 

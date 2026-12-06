@@ -5,7 +5,7 @@
 
 param(
     [switch]$Clean,
-    [switch]$Examples,  # stage examples\<ModId>\ manifest mods under stage\Magelight\
+    [switch]$Examples,  # stage examples\<modId>\ manifest mods under stage\Magelight\
     [switch]$Cyberpunk  # then build cyberpunk\ and run its view_test: src\ headers it shares (CONTRIBUTING.md)
 )
 
@@ -286,10 +286,10 @@ $viewSrc = Join-Path $PSScriptRoot "views"
 $viewDst = Join-Path $rtDir "views"
 Remove-Item $viewDst -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $viewDst -Force | Out-Null
-# Players get the host's own pages only: gate (the too-old notice) and
-# keyboard (the VR laser keyboard). The dev pages - probe (imageProbe:true),
+# Players get the host's own pages only: gate (the too-old notice),
+# keyboard (the VR laser keyboard) and launcher (the mod list). The dev pages - probe (imageProbe:true),
 # app + badge (demoViews:true), playground (unreferenced) - stage with -Examples.
-foreach ($v in @("gate", "keyboard")) { Copy-Item (Join-Path $viewSrc $v) -Destination (Join-Path $viewDst $v) -Recurse -Force }
+foreach ($v in @("gate", "keyboard", "launcher")) { Copy-Item (Join-Path $viewSrc $v) -Destination (Join-Path $viewDst $v) -Recurse -Force }
 if ($Examples) {
     foreach ($v in @("probe", "app")) { Copy-Item (Join-Path $viewSrc $v) -Destination (Join-Path $viewDst $v) -Recurse -Force }
     Copy-Item (Join-Path $viewSrc "*.html") -Destination $viewDst -Force
@@ -382,7 +382,7 @@ if (Test-Path $inspSrc) {
     Copy-Item $inspSrc -Destination $inspDst -Recurse -Force
     Write-Host "  Inspector assets staged"
 }
-# Example manifest mods (examples\<ModId>\) -> stage\Magelight\<ModId>\ - opt-in:
+# Example manifest mods (examples\<modId>\) -> stage\Magelight\<modId>\ - opt-in:
 # A build without -Examples must not carry what an earlier -Examples run staged.
 if (-not $Examples) {
     Remove-Item (Join-Path $buildDir "stage\Magelight") -Recurse -Force -ErrorAction SilentlyContinue
@@ -426,7 +426,7 @@ Get-ChildItem (Join-Path $buildDir "stage") -Recurse -File -Filter "README.md" |
     Where-Object { $_.Directory.Name -ne "license" } | Remove-Item -Force
 Write-Host ("  Stage: " + (Join-Path $buildDir "stage") + "  (install as a mod / copy into Data)")
 
-# The Cyberpunk host compiles five of src\'s headers (CONTRIBUTING.md): its build and offline test, on request.
+# The Cyberpunk host compiles some of src\'s headers (CONTRIBUTING.md): its build and offline test, on request.
 if ($Cyberpunk) {
     Write-Host "=== MagelightCP (cyberpunk\) build and view_test ===" -ForegroundColor Cyan
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "cyberpunk\build.ps1") -Test

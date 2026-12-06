@@ -21,6 +21,12 @@ struct ViewSpec {
     bool curve = false;          // bent like the game's own HUD (Curve.h)
     bool startVisible = false;
     std::uint32_t hotkey = 0;    // DirectInput scancode (HotkeyNames.h), 0 = none
+    // "launcher": the view's row in the mod list (Launcher.h). The title is as written ("" = the mod's name); the
+    // icon is a checked path relative to the mod folder, "" = a drawn letter.
+    bool listed = false;
+    std::string listTitle, listIcon;
+    std::string modName;         // the manifest's "name", "" = none
+    bool host = false;           // the host's own page, under <plugin>/resources: never from a manifest
 };
 
 std::vector<ViewSpec> LoadAll(const std::filesystem::path& modsRoot);

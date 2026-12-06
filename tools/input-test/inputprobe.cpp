@@ -14,6 +14,7 @@
 //            element in Ultralight's WebKit (pointer-events, <html> and <body>, an iframe), and a page that replaces
 //            elementFromPoint or __mlHit (checked)
 //   lostkeys what the muted keyboard poll passes on, Input::LostKeys: only keys the window never got (checked)
+//   keymessages  turning the window's key messages on and back under an exclusive keyboard, Input::KeyMessages (checked)
 //   keys, dead, state, mouse, wheel   the matrix the design was made from (printed, a few checks): the events
 //            Magelight 1.x built by hand, the bare 2.0 constructor and MakeKeyEvent side by side; the es-419 layout's
 //            AltGr, ñ and dead key, and the dead key a layout holds; when the constructor reads the keyboard state;
@@ -1562,22 +1563,25 @@ static void WheelTest()
     WDump("x beyond the view width:");
 }
 
-// One UI-mode session of Input::LostKeys: each poll 20 ms after the last, what went out as "<scan><d|u>".
+// One UI-mode session of Input::LostKeys: each poll 20 ms after the last, what went out as "<scan><d|u|r>" (r = a
+// repeat).
 struct LostKeysRun {
     In::LostKeys keys;
-    std::uint64_t now = 1000, window = 7;
+    std::uint64_t now = 1000, window = 7, repeats = 3;
     bool refuse = false;
     std::string sent;
-    LostKeysRun() { keys.Begin(window); }
+    LostKeysRun() { Begin(); }
+    void Begin() { keys.Begin(window, repeats, In::RepeatTiming::From(1, 31)); }   // 500 ms, then 30 a second
+    int Count(char what) const { return static_cast<int>(std::count(sent.begin(), sent.end(), what)); }
     void Key(std::uint8_t k, bool down) { keys.Note(k, down, now); }
     void Polls(int n)
     {
         for (int i = 0; i < n; ++i) {
             now += 20;
-            keys.Poll(window, now, [&](std::uint8_t k, bool down) {
+            keys.Poll(window, repeats, now, [&](std::uint8_t k, bool down, bool repeat) {
                 if (refuse) return false;
                 char b[16];
-                std::snprintf(b, sizeof(b), "%s%02X%c", sent.empty() ? "" : " ", k, down ? 'd' : 'u');
+                std::snprintf(b, sizeof(b), "%s%02X%c", sent.empty() ? "" : " ", k, !down ? 'u' : repeat ? 'r' : 'd');
                 sent += b;
                 return true;
             });
@@ -1615,9 +1619,8 @@ static void LostKeysTest()
     {
         LostKeysRun r;
         r.Key(0x1E, true);
-        r.keys.Poll(r.window, r.now + 1, [](std::uint8_t, bool) { return true; });
-        r.keys.Poll(r.window, r.now + 2, [](std::uint8_t, bool) { return true; });
-        r.keys.Poll(r.window, r.now + 3, [](std::uint8_t, bool) { return true; });
+        for (int i = 1; i <= 3; ++i)
+            r.keys.Poll(r.window, r.repeats, r.now + i, [](std::uint8_t, bool, bool) { return true; });
         r.Polls(1);
         r.Polls(1);
         Expect("many polls in one instant still wait for 60 ms", r.sent, "");
@@ -1708,7 +1711,7 @@ static void LostKeysTest()
         r.Key(0x02, true); r.Key(0x02, false); r.Key(0x03, true); r.Key(0x03, false);
         r.Polls(3);
         Expect("a quick run keeps its order", r.sent, "02d 02u 03d 03u");
-        r.keys.Begin(r.window);
+        r.Begin();
         r.Key(0x04, true);
         r.Polls(3);
         Expect("a new session starts clean", r.sent, "02d 02u 03d 03u 04d");
@@ -1719,6 +1722,265 @@ static void LostKeysTest()
         r.Polls(3);
         Expect("a burst past the queue's cap is cut, never wrapped", std::to_string(std::count(r.sent.begin(), r.sent.end(), ' ') + 1),
                std::to_string(In::LostKeys::kCap));
+    }
+    {
+        LostKeysRun r;
+        r.Key(0x0E, true);
+        r.Polls(27);   // 540 ms held
+        Expect("a held key waits for Windows' delay and the wait again", r.sent, "0Ed");
+        r.Polls(1);    // 560 ms
+        Expect("then it repeats", r.sent, "0Ed 0Er");
+        r.Polls(50);   // a second more: 30 a second
+        Expect("at the player's rate", std::to_string(r.Count('r')), "31");
+        Expect("the press is counted once", std::to_string(r.keys.Passed()), "1");
+        r.Key(0x0E, false);
+        r.Polls(10);
+        Expect("its release ends it at once", std::to_string(r.Count('r')), "31");
+        Expect("and goes out", std::to_string(r.Count('u')), "1");
+    }
+    {
+        LostKeysRun r;
+        r.Key(0x0E, true);
+        r.Polls(5);
+        r.now += 5000;
+        r.Polls(1);
+        Expect("a stall brings one repeat, never a burst", std::to_string(r.Count('r')), "1");
+        r.Key(0x0E, false);
+        r.now += 5000;
+        r.Polls(5);
+        Expect("and a release in a stall brings none", std::to_string(r.Count('r')), "1");
+    }
+    {
+        LostKeysRun r;
+        r.Key(0x1E, true);
+        r.Polls(35);
+        const int before = r.Count('r');
+        r.Key(0x30, true);
+        r.Polls(5);
+        Expect("another press ends the first key's repeat", std::to_string(r.Count('r')), std::to_string(before));
+        r.sent.clear();
+        r.Polls(30);
+        Expect("and only the newer key repeats", r.sent.substr(0, 3), "30r");
+        Expect("never the older", std::to_string(r.sent.find("1Er") == std::string::npos), "1");
+        r.Key(0x30, false);
+        r.Polls(4);
+        r.sent.clear();
+        r.Polls(60);
+        Expect("the older one does not start again", r.sent, "");
+    }
+    {
+        LostKeysRun r;
+        r.Key(0x1D, true);
+        r.Polls(5);
+        r.Key(0x0E, true);
+        r.Polls(28);
+        Expect("Ctrl held under a key lets it repeat", r.sent, "1Dd 0Ed 0Er");
+        r.Key(0x1D, false);
+        r.sent.clear();
+        r.Polls(30);
+        Expect("and after its release", std::to_string(r.Count('r') > 10), "1");
+    }
+    for (const int k : { 0x01, 0x1D, 0x9D, 0x2A, 0x36, 0xB8, 0x3A, 0x45, 0x46 }) {
+        LostKeysRun r;
+        r.Key(static_cast<std::uint8_t>(k), true);
+        r.Polls(80);
+        char what[64];
+        std::snprintf(what, sizeof(what), "key %02X goes out once and does not repeat", k);
+        Expect(what, std::to_string(r.Count('d')) + " " + std::to_string(r.Count('r')), "1 0");
+    }
+    {
+        LostKeysRun r;
+        r.Key(0x0E, true);
+        r.Polls(35);
+        r.sent.clear();
+        r.Key(0x38, true);
+        r.Polls(40);
+        Expect("left Alt, which stays with the system, ends the repeat too", r.sent, "");
+    }
+    {
+        LostKeysRun r;
+        r.Key(0x2D, true);
+        r.Key(0x2D, false);
+        r.Key(0xDB, true);
+        r.Key(0x2D, true);
+        r.Polls(60);
+        Expect("a key held with Win does not repeat for the tap before it", r.sent, "2Dd 2Du");
+    }
+    {
+        LostKeysRun r;
+        for (int i = 0; i < 32; ++i) r.Key(0x0E, (i & 1) == 0);
+        r.Key(0x0E, true);
+        r.Polls(60);
+        Expect("nor one whose press the full queue dropped", std::to_string(r.Count('r')), "0");
+    }
+    {
+        LostKeysRun r;
+        r.Key(0x0E, true);
+        r.Polls(5);
+        ++r.repeats;
+        r.Polls(60);
+        Expect("the window repeats the key itself: no second repeat", r.sent, "0Ed");
+        r.Key(0x0E, false);
+        r.Polls(4);
+        r.Key(0x0E, true);
+        r.Polls(30);
+        Expect("the next press it does not repeat has ours", std::to_string(r.Count('r') > 0), "1");
+        ++r.window;
+        r.Polls(1);
+        r.sent.clear();
+        r.Polls(60);
+        Expect("a press through the window ends every repeat", r.sent, "");
+    }
+    {
+        LostKeysRun r;
+        r.Key(0x0E, true);
+        r.Polls(35);
+        r.keys.StopRepeat();
+        r.sent.clear();
+        r.Polls(60);
+        Expect("the device lost events: no repeat that nothing could end", r.sent, "");
+        r.Key(0x0E, true);
+        r.Polls(35);
+        Expect("until the next press", std::to_string(r.Count('r') > 0), "1");
+        r.refuse = true;
+        r.Polls(5);
+        r.refuse = false;
+        r.sent.clear();
+        r.Polls(60);
+        Expect("a repeat that did not go (the window is not in front) is the last", r.sent, "");
+    }
+    {
+        LostKeysRun r;
+        r.refuse = true;
+        r.Key(0x0E, true);
+        r.Polls(5);
+        r.refuse = false;
+        r.Polls(60);
+        Expect("a press that did not go does not repeat", r.sent, "");
+    }
+    {
+        LostKeysRun r;
+        r.Key(0x0E, true);
+        r.Key(0x0E, false);
+        r.Polls(60);
+        Expect("a tap released before it went out does not repeat", r.sent, "0Ed 0Eu");
+    }
+    {
+        LostKeysRun r;
+        r.Key(0x0E, true);
+        r.Polls(10);
+        r.Begin();
+        r.sent.clear();
+        r.Polls(60);
+        Expect("a key held into a new session does not repeat there", r.sent, "");
+    }
+    {
+        const auto slow = In::RepeatTiming::From(3, 0), odd = In::RepeatTiming::From(9, 99);
+        Expect("Windows' longest delay", std::to_string(slow.Due(0.99f)) + std::to_string(slow.Due(1.0f)), "01");
+        Expect("and slowest rate", std::to_string(slow.Due(2.0f)), "3");
+        Expect("values past Windows' range are clamped", std::to_string(odd.Due(2.0f)), "31");
+    }
+}
+
+// Input::KeyMessages over a registration DirectInput keeps: flags 0x230 exclusive, 0x200 with the messages on. Each step
+// as "<result> <flags> <taken> <sets>"; a give-back's result is Nothing 0, Given 1, Theirs 2, Retry 3.
+static void KeyMessagesTest()
+{
+    struct Run {
+        using KM = In::KeyMessages;
+        KM keys;
+        RAWINPUTDEVICE reg{ 1, 6, 0x230, reinterpret_cast<HWND>(1) };
+        KM::Read read = KM::Read::Found;
+        bool refuse = false;
+        int sets = 0;
+        KM::Read Get(RAWINPUTDEVICE& d) const { if (read == KM::Read::Found) d = reg; return read; }
+        bool Set(const RAWINPUTDEVICE& d) { if (refuse) return false; reg = d; ++sets; return true; }
+        std::string Take()
+        {
+            return Now(keys.Take([&](RAWINPUTDEVICE& d) { return Get(d); }, [&](const RAWINPUTDEVICE& d) { return Set(d); }));
+        }
+        std::string GiveBack()
+        {
+            return Now(static_cast<int>(keys.GiveBack([&](RAWINPUTDEVICE& d) { return Get(d); },
+                                                      [&](const RAWINPUTDEVICE& d) { return Set(d); })));
+        }
+        std::string Now(int r) const
+        {
+            char b[48];
+            std::snprintf(b, sizeof(b), "%d %lx %d %d", r, reg.dwFlags, keys.Taken(), sets);
+            return b;
+        }
+    };
+    {
+        Run r;
+        Expect("nothing to give back before it took anything", r.GiveBack(), "0 230 0 0");
+        Expect("an exclusive keyboard loses NOLEGACY alone", r.Take(), "1 200 1 1");
+        Expect("asking again changes nothing", r.Take(), "0 200 1 1");
+        Expect("and gets it back", r.GiveBack(), "1 230 0 2");
+        Expect("once", r.GiveBack(), "0 230 0 2");
+        Expect("the next page takes it again", r.Take(), "1 200 1 3");
+        r.reg.dwFlags = 0x230;
+        Expect("DirectInput reacquired (alt-tab): its registration stays", r.GiveBack(), "2 230 0 3");
+    }
+    {
+        Run r;
+        r.Take();
+        r.reg.dwFlags = 0x230;
+        Expect("reacquired under a page: taken again", r.Take(), "1 200 1 2");
+        Expect("with what it was to go back to", r.GiveBack(), "1 230 0 3");
+    }
+    {
+        Run r;
+        r.Take();
+        r.read = Run::KM::Read::None;
+        Expect("unacquired under a page (alt-tab): nothing to take", r.Take(), "0 200 1 1");
+        Expect("and nothing is registered for it", r.GiveBack(), "0 200 0 1");
+    }
+    {
+        Run r;
+        r.Take();
+        r.read = Run::KM::Read::None;
+        r.Take();
+        r.read = Run::KM::Read::Found;
+        r.reg.dwFlags = 0x230;
+        Expect("reacquired after such a page: the window's keys are over", r.GiveBack(), "2 230 0 1");
+    }
+    {
+        Run r;
+        r.Take();
+        r.read = Run::KM::Read::Failed;
+        Expect("a failed read is tried again", r.GiveBack(), "3 200 1 1");
+        r.read = Run::KM::Read::Found;
+        r.refuse = true;
+        Expect("and so is a refused change", r.GiveBack(), "3 200 1 1");
+        r.refuse = false;
+        Expect("until it goes", r.GiveBack(), "1 230 0 2");
+    }
+    {
+        Run r;
+        r.Take();
+        r.reg.dwFlags = 0x230;
+        r.refuse = true;
+        Expect("a refused second take keeps the first to settle", r.Take(), "0 230 1 1");
+        Expect("which is DirectInput's by then", r.GiveBack(), "2 230 0 1");
+    }
+    {
+        Run r;
+        r.Take();
+        r.reg.hwndTarget = reinterpret_cast<HWND>(2);
+        Expect("another component's registration is left alone", r.GiveBack(), "0 200 0 1");
+    }
+    {
+        Run r;
+        r.reg.dwFlags = 0x100;
+        Expect("a shared keyboard is left alone", r.Take(), "0 100 0 0");
+        r.reg.dwFlags = RIDEV_PAGEONLY;
+        Expect("RIDEV_PAGEONLY is not NOLEGACY", r.Take(), "0 20 0 0");
+        r.reg.dwFlags = 0x230 | RIDEV_APPKEYS;
+        Expect("APPKEYS, which needs NOLEGACY, goes with it", r.Take(), "1 200 1 1");
+        Expect("and comes back", r.GiveBack(), "1 630 0 2");
+        r.refuse = true;
+        Expect("a refused change is not taken", r.Take(), "0 630 0 2");
     }
 }
 
@@ -1781,7 +2043,7 @@ static void HitTestTest()
 
 static int ToolMain(int argc, char** argv)
 {
-    if (argc < 2) { std::printf("usage: inputprobe <sdkDir> [paths|polled|polledcontrol|release|leave|guard|routes|queue|hittest|lostkeys|keys|dead|state|mouse|wheel|contextmenu|menufault|armfault ...]\n"); return 2; }
+    if (argc < 2) { std::printf("usage: inputprobe <sdkDir> [paths|polled|polledcontrol|release|leave|guard|routes|queue|hittest|lostkeys|keymessages|keys|dead|state|mouse|wheel|contextmenu|menufault|armfault ...]\n"); return 2; }
     const std::string sdk = argv[1];
     std::vector<std::string> want;
     for (int i = 2; i < argc; ++i) want.push_back(argv[i]);
@@ -1809,6 +2071,7 @@ static int ToolMain(int argc, char** argv)
     if (on("queue")) QueueTest();
     if (on("hittest")) HitTestTest();
     if (on("lostkeys")) LostKeysTest();
+    if (on("keymessages")) KeyMessagesTest();
     if (on("keys")) { NewView(); KeysTest(); }
     if (on("dead")) { NewView(); DeadTest(); }
     if (on("state")) { NewView(); StateTest(); }

@@ -13,6 +13,9 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 
 | Added | Gate | Feature |
 |---|---|---|
+| 1.11.0 | 11100 | The mod list: a manifest view's `"launcher"` (`true`, or `{ "title", "icon" }`) lists it in a page of the host's own that the toggle key opens while no page holds UI mode; a pick opens the view as its hotkey would; `Magelight.json` `"launcher"` (`enabled`, `hide`); `QueryCapability("launcher")` (0 when the list is off or nothing opens it). `SetViewLauncherEntry(view, desc)` lists a view a plugin created, opened by the host or by the plugin's own `open` callback; Papyrus `SetLauncherEntry` / `ClearLauncherEntry` and the `Magelight_LauncherOpen` ModEvent do the same for a script. `Magelight.json` `launcher.vrChord` / `launcher.padChord` open the list from a VR controller or a gamepad; over the main menu the list shows main-menu pages. A manifest whose `modId` is `Magelight`, the host's own, is refused |
+| 1.10.1 | — | `ModHandle` and `ViewHandle` in `MagelightUI_API.h`: other names for `ModId` and `ViewId` (the header only: no `minHost` needed) |
+| 1.10.1 | 11001 | A manifest's views join the mod of a DLL that registered its slug before Magelight read the manifests (a DLL whose name sorts before `Magelight.dll`); before, the manifest was refused |
 | 1.10.0 | 11000 | Loading-screen pages: `SetViewLoadingScreen(view, on)` lets a view draw while the game's loading screen is up (opt-in per view, off by default), manifest `"loadingScreen"`, `QueryCapability("loadingScreen")` (flat, page thread); `Magelight.json` `"loadingScreenPages": false` turns it off |
 | 1.10.0 | 11000 | Screen readers: `SetAccessibilityListener(mod, fn, user)` hears what a screen reader would say about every mod's shown pages (focus, active items, states, edits, live regions, dialogs, the page on UI-mode entry), read by the page core while a listener exists; page `window.magelight.a11y.announce(text, { assertive })` and `data-ml-a11y="off"`; `QueryCapability("a11y")` |
 | 1.10.0 | 11000 | `GetUIModeView()`: the view that holds UI mode, any mod's (0 when none); `QueryCapability("uiModeView")` |
@@ -72,6 +75,85 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 | 0.12.0 | — | `BindHotkey` registry; manifest `hotkey` |
 | 0.11.0 | — | Sessions / manifest docs |
 | 0.10.0 | — | API v4 (`MagelightApi4`): per-mod registration, texture images, UI mode, events |
+
+## 1.11.0 - Unreleased
+
+### What players notice
+
+- **One list for mod pages.** A mod can now put its page in a list instead of taking a key for it. Press the Magelight
+  key (PageUp unless you changed `toggleKey`) while no page is open: the list comes up as a grid of cards, each with
+  the mod's icon or a drawn letter. The arrow keys or the mouse choose a mod, Enter or a click opens its page, typing
+  searches, Escape closes. A gamepad works in the open list. The
+  list shows only pages whose mods asked to be in it, so with none installed the key does what it did before.
+  `Magelight.json` `"launcher": { "enabled": false }` turns the list off and `"hide": ["ModId/viewName"]` leaves
+  rows out.
+- **The list without a keyboard.** From a VR controller or a gamepad nothing opens the list until you give it a
+  chord in `Magelight.json`: one control held and one pressed, for example
+  `"launcher": { "vrChord": { "modifier": "grip", "button": "a" } }` for a VR controller or
+  `"launcher": { "padChord": { "modifier": "leftShoulder", "button": "start" } }` for a gamepad. The VR chord also
+  closes the list; on a gamepad B does. `docs/TROUBLESHOOTING.md` lists the names.
+- **The list at the main menu.** The key also opens the list over the main menu, with the pages that work there.
+
+### For mod authors
+
+- **Manifest `"launcher"`** on a view: `true`, or `{ "title": "...", "icon": "icon.png" }`. The view gets a row in the
+  host's mod list and `hotkey` becomes optional. A pick opens the view as its hotkey would (same `__uimode`, same
+  `UIModeEntered`, paused with `hotkeyPause`), so the page needs no change. A `hud` or click-through view cannot be
+  listed. A mod that relies on the list alone must set `"minHost": "1.11.0"`: an older host ignores the key. See
+  `docs/MANIFEST.md`, "The mod list".
+- **`SetViewLauncherEntry(view, desc)`** (v4, gate 11100) lists a view your plugin created: a title, an icon, and
+  either the host opens the view as a `BindHotkey` toggle would (`kLauncherFlagPause` pauses), or it calls your
+  `open` callback on the game thread once the list has closed and you open your page your own way. `nullptr` removes
+  the row. See `docs/CPP.md`, "The mod list".
+- **Papyrus `SetLauncherEntry(view, title, iconPath, pauseGame, openEvent)`** and `ClearLauncherEntry(view)` list a
+  view a script drives (guard with `GetVersion() >= 11100`). With `openEvent` the host only closes the list and
+  sends the ModEvent `Magelight_LauncherOpen` (`strArg` the modId, `numArg` the view), and the script opens the view
+  its own way. See `docs/PAPYRUS.md`.
+- **Over the main menu** the list shows only views that are main-menu pages (`"mainMenu": true`, `SetViewMainMenu`).
+- `QueryCapability("launcher")` is 1 with the toggle key off when the player set a chord this runtime reads.
+- **Cyberpunk.** MagelightCP reads the manifest's `"launcher"` too and has the same list, on a key of its own
+  (`cyberpunk/CHANGELOG.md`).
+- **One page core for every host.** The script the host installs in each page moved out of `Magelight.cpp` into
+  `src/PageCoreScript.h` (with `src/ImeScript.h` and `src/TooltipScript.h`), and MagelightCP builds its pages' core
+  with the same function. Nothing a page sees changes: the script each host installs is byte for byte what it was.
+  `tools/pagecore-test` checks what goes in for each host; `tools/ime-box-test` no longer needs node.
+- A message from the host reaches `window.<channel>` before `magelight.on(channel)`, so a channel named after a
+  global function never reaches a subscriber, a listener's own name included (the host installs `window.<name>` for
+  each): `docs/SDK.md` now says so.
+- Offline gate: `tools/launcher-test` (`src/LauncherCore.h`: a title's cleaning and limit, the hide list, the icon
+  kinds, the order, the page's message and its pick, the chord names and rule, the main-menu rule).
+
+## 1.10.1 - Unreleased
+
+### What players notice
+
+- **Pages get normal typing when the game holds the keyboard exclusively.** Skyrim asks for the keyboard exclusively for
+  whatever window is active while it starts. On PCs where that succeeds Windows sends the game's window no keys, so a
+  page got none until an alt-tab, or (from 1.7.0) only what the key fallback passed on. Magelight now turns the window's
+  key messages on while a page has the keyboard, and off again after it. `Magelight.log`: `the game holds the keyboard
+  exclusively`. Flat only. `"keyMessages": false` in `Magelight.json` turns it off.
+- **Held keys repeat when the game's window gets no keys.** On some PCs, and with SimpleIME, Magelight passes keys to
+  the page itself (`Magelight.log`: `reached DirectInput but not the window - passed on`). A key held down there acted
+  once, so Backspace had to be tapped for every letter. It now repeats at the player's Windows keyboard delay and rate;
+  Escape, the modifiers and the lock keys do not. Flat only: VR already did. While SimpleIME types into a field
+  (Japanese, Chinese or Korean, or once it has typed there) its text repeats by itself, and Backspace, the arrows and
+  the other keys still do not: during a composition they would go on into the text around it.
+
+### For mod authors
+
+- **A DLL that registers before Magelight reads the manifests adopts its manifest mod.** SKSE sends `kDataLoaded`
+  in load order, by DLL file name, so a plugin whose name sorts before `Magelight.dll` could register its slug
+  before Magelight read `Data/Magelight/<modId>/manifest.json`. The manifest was then refused ("modId already
+  registered by a DLL") and its views were never created, so `FindView` found nothing. The manifest's views now join
+  the plugin's mod when Magelight reads the folder. They exist only after Magelight's own `kDataLoaded`: find them
+  on their `ViewDomReady` or later. The mod keeps the plugin's session, and its name and version when it gave them; a
+  network policy the plugin set first stands over the manifest's `network`, and an error in one of the manifest's
+  views reaches the plugin's `onLog` too. Gate on `hostVersionNumber >= 11001`. See "What happens at runtime" in
+  `docs/MANIFEST.md`.
+- **`ModHandle` and `ViewHandle`.** `ModId`, the number `RegisterMod` returns, differs from `modId`, the mod's name,
+  only by a capital letter. The header now also names the two handle types `ModHandle` and `ViewHandle`. They are
+  the same types (`using`), so nothing changes for a built plugin and `ModId` and `ViewId` stay. Code that uses the new
+  names needs the 1.10.1 header to compile, and runs on any host, 1.10.0 and older included.
 
 ## 1.10.0 - Unreleased
 

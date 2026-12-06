@@ -23,7 +23,16 @@ window.magelight     = { send(channel, payload), on(channel, fn) → off, off(ch
 
 - **Host → page**: `InteropCall(view, channel, text)` calls `window.<channel>(text)` if the page
   defined one (the classic shim), otherwise routes into `magelight._dispatch(channel, text)`,
-  which **buffers until someone subscribes**. Nothing is lost to a late mount.
+  which **buffers until someone subscribes**. Nothing is lost to a late mount. So a channel named
+  after a function on `window` never reaches `magelight.on(channel)`: the function is called
+  instead. That holds whoever put it there: the page, a library it loads, or the host, which
+  installs `window.<name>` for each listener a mod registers (`RegisterJSListener`, Papyrus
+  `RegisterListener`). One name cannot be both a listener and a channel to the page: sent to the
+  page it runs the listener's shim, and the text comes back to the mod.
+- **One script for every host.** The Skyrim host and the Cyberpunk host build it with the same
+  function (`src/PageCoreScript.h`). A host leaves a part out only when it has nothing to drive it
+  (`docs/CYBERPUNK.md` lists what MagelightCP lacks); `sound` and `hostTheme` are then still there
+  and do nothing.
 - **Page → host**: `magelight.send(channel, payload)` reaches the listener the mod registered
   for that channel (`RegisterJSListenerEx` / Papyrus `RegisterListener`). Objects are JSON text
   on the C++ side.

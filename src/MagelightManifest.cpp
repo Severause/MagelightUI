@@ -9,6 +9,7 @@
 #include "MagelightDevWatch.h"
 #include "HitTestCore.h"
 #include "HotkeyNames.h"
+#include "LauncherCore.h"
 #include "PathTextCore.h"
 
 #include <nlohmann/json.hpp>
@@ -57,18 +58,12 @@ namespace Magelight::Manifest {
             return Layer::Panel;
         }
 
-        std::uint32_t ParseVRButton(const std::string& raw)
-        {
-            const std::string s = Lower(raw);
-            if (s.empty() || s == "none") return MAGELIGHT_API::kVRButtonNone;
-            if (s == "menu" || s == "b" || s == "y" || s == "by") return MAGELIGHT_API::kVRButtonMenu;
-            if (s == "grip" || s == "squeeze") return MAGELIGHT_API::kVRButtonGrip;
-            if (s == "a" || s == "x" || s == "ax") return MAGELIGHT_API::kVRButtonA;
-            if (s == "stick" || s == "stickclick" || s == "thumbstick") return MAGELIGHT_API::kVRButtonStickClick;
-            if (s == "trigger") return MAGELIGHT_API::kVRButtonTrigger;
-            if (s == "touchpad" || s == "pad") return MAGELIGHT_API::kVRButtonTouchpad;
-            return 0xFFFFFFFFu;   // named but unknown — the caller reports it
-        }
+        static_assert(MAGELIGHT_API::kVRButtonMenu == 1 && MAGELIGHT_API::kVRButtonGrip == 2 &&
+                      MAGELIGHT_API::kVRButtonA == 7 && MAGELIGHT_API::kVRButtonStickClick == 32 &&
+                      MAGELIGHT_API::kVRButtonTrigger == 33 && MAGELIGHT_API::kVRButtonTouchpad == 35,
+                      "LauncherCore.h VRButtonFromName holds these ids as numbers");
+        // 0xFFFFFFFF = named but unknown: the caller reports it.
+        std::uint32_t ParseVRButton(const std::string& raw) { return Magelight::Launcher::VRButtonFromName(raw); }
 
         Anchor ParseAnchor(const std::string& s)
         {
@@ -227,6 +222,12 @@ namespace Magelight::Manifest {
                                  "(or be left out); not loaded", Magelight::SysInfo::ForLog(file), modId, folder);
                 return;
             }
+            // The host's own mod (its probe page, the mod list): a manifest with that slug would be adopted by it.
+            if (Lower(modId) == "magelight") {
+                SKSE::log::error("Magelight[manifest]: {} — modId 'Magelight' is the host's own; not loaded (rename the folder)",
+                                 Magelight::SysInfo::ForLog(file));
+                return;
+            }
             const std::string name = MJStr(j, "name", modId, topCtx);
             const std::string version = MJStr(j, "version", "0.0.0", topCtx);
             const std::string minHost = MJStr(j, "minHost", "0.0.0", topCtx);
@@ -248,21 +249,25 @@ namespace Magelight::Manifest {
                                      "manifest.json edits (geometry, hotkeys, adding views) need a game restart", modId);
 
             ModId mod = 0;
+            bool joined = false;
             const std::string dirStr = Magelight::PathText::ToUtf8(modDir);
             const Result r = Api4::RegisterManifestMod(modId.c_str(), name.c_str(), ParseVersion(version),
                                                        ParseVersion(minHost),
-                                                       session == "default" ? "default" : nullptr, dirStr.c_str(), &mod);
+                                                       session == "default" ? "default" : nullptr, dirStr.c_str(), &mod,
+                                                       &joined);
             if (r != Result::Ok) {
                 const char* why = r == Result::HostTooOld ? "needs a newer Magelight (minHost)"
                                 : r == Result::InvalidArgument ? "modId is not a valid slug ([A-Za-z0-9_.-], 1..32)"
-                                : r == Result::InvalidMod ? "modId already registered by a DLL"
+                                : r == Result::InvalidMod ? "modId already registered"
                                 : r == Result::Denied ? "its storage jar (named after the modId) is a plugin's session"
                                 : "refused";
                 SKSE::log::error("Magelight[manifest]: {} — {}", Magelight::SysInfo::ForLog(file), why);
                 return;
             }
-            // Before the views exist, so each one is created at the mod's level.
-            if (loopback) Api4::SetNetworkPolicy(mod, NetworkPolicy::LoopbackOnly);
+            // Before the views exist, so each one is created at the mod's level. A plugin that registered the
+            // slug first and chose a policy keeps it, as it would by choosing after adopting.
+            if (loopback && !(joined && Api4::NetworkPolicyChosen(mod)))
+                Api4::SetNetworkPolicy(mod, NetworkPolicy::LoopbackOnly);
             // 0.31.0: the mod's default cursor, before the views exist so each one is created with it.
             if (auto c = j.find("cursor"); c != j.end()) {
                 Magelight::CursorSet set;
@@ -279,7 +284,8 @@ namespace Magelight::Manifest {
                     WarnUnknownKeys(v, { "path", "anchor", "x", "y", "w", "h", "fullscreen", "clickThrough",
                                          "startVisible", "layer", "hibernateMs", "vr", "vrHotkey", "hotkey",
                                          "hotkeyPause", "sounds", "loadOnShow", "prepaint", "cursor", "gamepad", "mainMenu",
-                                         "polledKeys", "shareFocus", "acceptFocus", "hitTest", "hiddenTimers", "loadingScreen" }, vctx);
+                                         "polledKeys", "shareFocus", "acceptFocus", "hitTest", "hiddenTimers", "loadingScreen",
+                                         "launcher" }, vctx);
                     const std::string path = MJStr(v, "path", "", vctx);
                     if (!SafeRelative(path)) {
                         SKSE::log::error("Magelight[manifest]: {} — view '{}': 'path' must be a relative path inside the mod folder", Magelight::SysInfo::ForLog(file), vname);
@@ -481,6 +487,43 @@ namespace Magelight::Manifest {
                                 SKSE::log::error("Magelight[manifest]: {} — view '{}': {}", Magelight::SysInfo::ForLog(file), vname, Api4::GetLastErrorMessage(mod));
                         }
                     }
+                    // The pause a view opens with, by its key or from the mod list.
+                    const bool openPaused = MJBool(v, "hotkeyPause", false, vctx);
+                    // 1.11.0 "launcher": true | { "title": text, "icon": "icon.png" } - the view's row in the mod list.
+                    if (auto ln = v.find("launcher"); ln != v.end()) {
+                        const std::string lctx = vctx + "launcher: ";
+                        bool listed = false;
+                        std::string title, icon, iconAbs;
+                        if (ln->is_boolean()) {
+                            listed = ln->get<bool>();
+                        } else if (ln->is_object()) {
+                            WarnUnknownKeys(*ln, { "title", "icon" }, lctx);
+                            listed = true;
+                            title = MJStr(*ln, "title", "", lctx);
+                            icon = MJStr(*ln, "icon", "", lctx);
+                        } else {
+                            SKSE::log::warn("Magelight[manifest]: {}'launcher' must be true or {{ \"title\", \"icon\" }} - ignored", vctx);
+                        }
+                        if (!icon.empty()) {
+                            // A refused icon leaves the row with a drawn letter tile; the view is still listed.
+                            const fs::path iconFile = modDir / Magelight::PathText::FromUtf8(icon).make_preferred();
+                            std::error_code iec;
+                            if (!SafeRelative(icon)) {
+                                SKSE::log::error("Magelight[manifest]: {}'icon' must be a relative path inside the mod folder", lctx);
+                            } else if (!Magelight::Launcher::IconKindOk(icon)) {
+                                SKSE::log::error("Magelight[manifest]: {}'icon' must be a .png or .jpg file", lctx);
+                            } else if (!fs::is_regular_file(iconFile, iec)) {
+                                SKSE::log::error("Magelight[manifest]: {}icon not found: {}", lctx, Magelight::SysInfo::ForLog(iconFile));
+                            } else if (const auto bytes = fs::file_size(iconFile, iec); iec || bytes > Magelight::Launcher::kMaxIconBytes) {
+                                SKSE::log::error("Magelight[manifest]: {}icon is larger than {} KB - not used", lctx,
+                                                 Magelight::Launcher::kMaxIconBytes / 1024);
+                            } else {
+                                iconAbs = Magelight::PathText::ToUtf8(iconFile);
+                            }
+                        }
+                        if (listed && Api4::ListViewInLauncher(id, title.c_str(), iconAbs.c_str(), openPaused) != Result::Ok)
+                            SKSE::log::error("Magelight[manifest]: {} — view '{}': {}", Magelight::SysInfo::ForLog(file), vname, Api4::GetLastErrorMessage(mod));
+                    }
                     if (auto hk = v.find("hotkey"); hk != v.end()) {
                         std::string err;
                         const std::uint32_t code = HotkeyNames::Parse(*hk, err);
@@ -491,8 +534,8 @@ namespace Magelight::Manifest {
                         } else {
                             const bool hud = vd.clickThrough || vd.layer == Layer::Hud;
                             const std::uint32_t action = hud ? kHotkeyActionToggleVisible
-                                                       : MJBool(v, "hotkeyPause", false, vctx) ? kHotkeyActionToggleUIModePaused
-                                                                                              : kHotkeyActionToggleUIMode;
+                                                       : openPaused ? kHotkeyActionToggleUIModePaused
+                                                                    : kHotkeyActionToggleUIMode;
                             if (Api4::BindHotkey(id, code, action) != Result::Ok)
                                 SKSE::log::error("Magelight[manifest]: {} — view '{}': {}", Magelight::SysInfo::ForLog(file), vname, Api4::GetLastErrorMessage(mod));
                         }

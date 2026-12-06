@@ -1,4 +1,4 @@
-# Manifest mods — `Data/Magelight/<ModId>/manifest.json`
+# Manifest mods — `Data/Magelight/<modId>/manifest.json`
 
 A folder under `Data/Magelight/` is a Magelight mod. Its `manifest.json` names the pages the
 host should create at data-load, with no DLL and no script. A static HUD widget is a zero-code
@@ -18,8 +18,9 @@ manifest whose `modId` differs from its folder name is refused with a log line n
 a folder whose name is not a valid slug (`My HUD`, say) cannot hold a manifest mod: rename the
 folder. A manifest can claim only the slug of the folder it sits in, and the folder is the
 identity: a `manifest.json` added to another mod's folder claims that mod's slug, and a DLL that
-registers the slug after the manifests load (kDataLoaded) adopts the views it declares. A plugin
-whose DLL adopts a manifest mod should ship that manifest itself. Everything the manifest
+registers the slug adopts the views it declares, whether it registers before or after Magelight
+reads the manifests (see "What happens at runtime"). A plugin whose DLL adopts a manifest mod
+should ship that manifest itself. Everything the manifest
 references must live inside the folder (relative paths only, no `..`).
 
 ## Schema
@@ -52,7 +53,7 @@ references must live inside the folder (relative paths only, no `..`).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `modId` | folder name | Must equal the folder name (letter case aside). Slug `[A-Za-z0-9_.-]`, 1..32 chars, unique per load order (case-insensitive) |
+| `modId` | folder name | Must equal the folder name (letter case aside). Slug `[A-Za-z0-9_.-]`, 1..32 chars, unique per load order (case-insensitive). `Magelight` is the host's own and is refused (1.11.0) |
 | `name` | `modId` | Display name for user-facing messages |
 | `version` | `0.0.0` | Informational (`a.b.c`) |
 | `minHost` | `0.0.0` | Refused with a log line if the running Magelight is older |
@@ -69,7 +70,8 @@ references must live inside the folder (relative paths only, no `..`).
 | `hotkey` | — | A DirectInput scancode number or a name: `F1`..`F12`, `Insert` `Home` `Delete` `End` `PageDown`, `Numpad0`..`Numpad9`, `Backslash` `Grave` `Minus` `Equals` (`0`, `none` or `off` = no key). A `hud`/click-through view toggles visibility; any other view toggles UI mode (opens with cursor + suspended controls; closes on the same key, or on Escape unless the page has taken Escape, and always on the host's toggle key). `PageUp` is the host's toggle key and is refused. Pick a key neither the game nor the host uses (not F5 Quicksave, F9 Quickload, F12 Steam's screenshot key or PageUp) and one other mods are unlikely to use: the press that opens a view also reaches the game. One binding per key process-wide; a clash is logged and the first binder keeps it. Players can rebind any view's key in `Magelight.json` (`"hotkeys": { "ModId/viewName": "Insert" }`) |
 | `vr` | — | VR only. Per-view placement: `{ "mode": "lazy"｜"head"｜"world", "distance": 1.6, "width": 1.4, "heightOffset": -0.15 }`. `lazy` (default for panels) places the panel level in front of you and lets it stay put until your gaze drifts ~30° or you move ~0.5 m, then it glides back. `head` glues it to your view (HUD widgets). `width` is the panel's width in metres; its height follows the page aspect. `"atGaze": true` (1.6.1) places it where you are looking, pitch included, tilted to face you, instead of level at eye height (best with `world`). Ignored on a flat runtime |
 | `vrHotkey` | — | VR only. Open the view with a CONTROLLER instead of a key: `{ "button": "a", "modifier": "grip", "hand": "either" }`. Buttons: `menu` (B/Y), `grip`, `a` (A/X), `stick`, `trigger`, `touchpad`. `hand`: `either`｜`left`｜`right`. A bare button with no `modifier` also fires during gameplay, so prefer a modifier. Same gates as a key binding: never over an engine menu, the console or game text entry |
-| `hotkeyPause` | false | With `hotkey` on a non-hud view: pause the game while the view holds UI mode |
+| `hotkeyPause` | false | On a non-hud view: pause the game while the view holds UI mode, whether its `hotkey` or the mod list opened it |
+| `launcher` | — | Host 1.11.0+. Lists the view in the host's mod list, which the host's toggle key opens (see "The mod list"). `true`: listed under the mod's `name`. `{ "title": "Compass Plus", "icon": "icon.png" }`: `title` is the row's text (default: the mod's `name`; at most 48 characters, shown as plain text), `icon` a `.png` or `.jpg` inside the mod folder, relative path, at most 256 KB and best kept small (the row draws it about 48 pixels square at 1080p; 128 a side is plenty); a missing or refused icon is logged and the row gets a drawn letter. Only a view that can take UI mode can be listed: a `hud` or click-through view is refused. With it, `hotkey` is optional. The Cyberpunk host reads it too (its list has its own key, `docs/CYBERPUNK.md`) |
 | `prepaint` | false | Host 0.31.11+. Paint the page while hidden, about 1.5 s after it loads (and, from 1.5.0, once more when it settles, which is the paint with its images), so its first show does not paint the whole page in one frame (see [CPP.md](CPP.md), "A painted first open"). The texture stays allocated while the view lives, unless it hibernates or the game runs low on memory (1.8.0) |
 | `mainMenu` | false | Host 1.7.1+, flat with the page thread. The page loads at the main menu and the view's `hotkey` opens it there. There is no world behind it: no player, no cell. See "Pages at the main menu" in `CPP.md` |
 | `loadingScreen` | false | Host 1.10.0+, flat with the page thread. The view draws while the game's loading screen is up (when shown), and its page loads ahead of the world. It takes no input there: make it `clickThrough`. The game's main thread is loading meanwhile, so send the page its data before the load. See "Pages on loading screens" in `CPP.md` |
@@ -107,6 +109,67 @@ view never stops the other views or other mods.
   ([PAPYRUS.md](PAPYRUS.md#which-mods-a-script-can-drive)). Adopt at `kDataLoaded` at the
   latest: a script that touches the mod first (`RegisterMod`, `CreateView`,
   `SetNetworkPolicy`) owns it for the session, and your `RegisterMod` then returns `InvalidMod`.
+- SKSE sends `kDataLoaded` to plugins in load order, by DLL file name, so a DLL whose name sorts
+  before `Magelight.dll` registers before the manifests are read. Its `RegisterMod` returns its
+  mod as usual and the manifest's views join that mod when Magelight reads the folder, at its own
+  `kDataLoaded` (host 1.10.1+; before, the manifest was refused and its views never existed). The
+  views do not exist yet when your `RegisterMod` returns, so look them up with `FindView` later:
+  on their `ViewDomReady`, which reaches your event sink, or at `kPostLoadGame` / `kNewGame`. The
+  mod keeps the session you registered (a different manifest `session` is logged) and the name and
+  version you gave, a `SetNetworkPolicy` you called first stands over the manifest's `network`, and
+  an error in one of the manifest's views reaches your `onLog` as well as `Magelight.log`.
+
+## The mod list
+
+Host 1.11.0+. A page a player opens now and then, such as a settings page, does not need a key of its own. Give its
+view `"launcher"` and it gets a row in the host's mod list:
+
+```json
+"views": {
+  "config": {
+    "path": "views/config/index.html",
+    "layer": "panel",
+    "fullscreen": true,
+    "launcher": { "title": "Compass Plus", "icon": "icon.png" }
+  }
+}
+```
+
+- **Opening it.** The host's toggle key (PageUp unless `Magelight.json` sets `toggleKey`) opens the list while no page
+  holds UI mode, and never over an engine menu, the console or the game's own text entry. Arrow keys or the mouse
+  choose a card, Enter or a click opens it, typing searches the list, Escape or the toggle key closes it. A gamepad
+  works in the open list (d-pad, A, B). With no listed view installed the key does what it always did: it only
+  leaves UI mode.
+- **What your page sees.** Nothing new. The view enters UI mode as it does from its `hotkey` (the same `__uimode`
+  message, the same `UIModeEntered` for a DLL that adopted the mod), paused when `hotkeyPause` is set, and closes
+  on Escape or the toggle key.
+- **A view may have both** a `hotkey` and a row. A mod with several pages can list each one.
+- **Older hosts** log `launcher` as an unknown key and ignore it. A mod whose page has no `hotkey` and relies on
+  the list must set `"minHost": "1.11.0"`, or on an older host the page cannot be opened at all.
+- **The player's say** (`Magelight.json`): `"launcher": { "enabled": false }` turns the list off, and
+  `"launcher": { "hide": ["CompassPlus/config"] }` leaves rows out, by `ModId/viewName` as in `hotkeys`. A page
+  that has no `hotkey` cannot be opened on an install where the list is off or its row is hidden.
+- **Without a keyboard** the list opens with a chord the player sets, one control held and one pressed; none is
+  set by default. In VR: `"launcher": { "vrChord": { "modifier": "grip", "button": "a", "hand": "left" } }`
+  (the names of `vrHotkey` except `menu`, since B / Y leaves every page; `hand` is optional), which also closes
+  the list. On a gamepad:
+  `"launcher": { "padChord": { "modifier": "leftShoulder", "button": "start" } }` (the gamepad
+  layer's names for the buttons and triggers; `TROUBLESHOOTING.md` lists them); it opens the list, and B closes it. The pad chord's button
+  press is kept from the game, but the held control's own press reaches it, so the player should hold one that does
+  little alone. With `"toggleKey": 0` and no chord, nothing opens the list.
+- **At the main menu** the list shows only the views that are main-menu pages (`"mainMenu": true`), since no other
+  page opens there. With none, the key does nothing there.
+- **A view your plugin creates** is listed with `SetViewLauncherEntry` instead (`docs/CPP.md`, "The mod list"),
+  and one a script creates with `Magelight.SetLauncherEntry` (`docs/PAPYRUS.md`).
+- **Cyberpunk.** MagelightCP reads the same key. Its list has a key of its own, Page Up unless
+  `settings.json` sets `launcherKey`, and the same `"launcher"` settings there (`enabled`, `hide`). It does not
+  read `minHost`, so the line a list-only mod needs for the Skyrim host costs nothing there, and
+  `capabilities.launcher` is 1 on a page while that host has its list (`docs/CYBERPUNK.md`).
+
+The list is a launcher and nothing more: it draws no settings for you. `QueryCapability("launcher")` (a page:
+`__MAGELIGHT__.capabilities.launcher`) is 1 while the player can open the list, and 0 when `Magelight.json` turned
+the list off, or turned the toggle key off with no chord set for this runtime. It does not say whether a player
+with only a controller can reach the list: with the key on and no chord set it is 1 on VR too.
 
 ## Sessions
 

@@ -5,9 +5,13 @@
 #include "../src/Bridge.h"
 #include "../src/Curve.h"
 #include "../src/Input.h"
+#include "../src/Launcher.h"
 #include "../src/Log.h"
 #include "../src/Manifest.h"
+#include "../src/Platform.h"
 #include "../src/Views.h"
+
+#include <nlohmann/json.hpp>
 
 #include <windows.h>
 
@@ -26,13 +30,18 @@ using namespace std::chrono_literals;
 namespace {
 int g_failed = 0;
 std::vector<views::Message> g_heard;
-int g_otherHeard = 0, g_reds = 0, g_all = 0;
+int g_otherHeard = 0, g_reds = 0, g_all = 0, g_host = 0;
+std::string g_caps = "none";   // what the test mod's page read in capabilities.launcher
 
 void Heard(const char* mod, const char* view, const char* channel, const char* payload, void*) {
     g_heard.push_back({mod, view, channel, payload});
 }
 void HeardOther(const char*, const char*, const char*, const char*, void*) { ++g_otherHeard; }
-void HeardAll(const char*, const char*, const char*, const char*, void*) { ++g_all; }
+void HeardAll(const char* mod, const char*, const char* channel, const char* payload, void*) {
+    ++g_all;
+    if (std::string(channel) == "test.caps") g_caps = payload;
+    if (launcher::IsHostMod(mod)) ++g_host;
+}
 bool FakeReds(const views::Message&) { return ++g_reds, true; }
 
 void Check(bool ok, const char* what) {
@@ -48,6 +57,13 @@ void Press(unsigned short vk) {
     Key(vk, false);
     Key(vk, true);
     std::this_thread::sleep_for(60ms);
+}
+
+// Page Up, the mod list's key: an extended key, which MapVirtualKey's code alone would make Numpad 9.
+void PressPageUp() {
+    input::OnKey(VK_PRIOR, 0x49, true, false);
+    input::OnKey(VK_PRIOR, 0x49, true, true);
+    std::this_thread::sleep_for(300ms);
 }
 
 void Type(const char* text) {
@@ -123,6 +139,7 @@ std::filesystem::path MakeModsRoot(const std::filesystem::path& stageMods) {
           R"("x":600,"y":40,"w":200,"h":100,"hotkey":"F9","curve":true}}})");
     write(root / L"MlcpTest" / L"views" / L"other" / L"index.html",
           "<!doctype html><body>other<script>console.log('ml-secret-log');"
+          "magelight.send('test.caps',String(window.__MAGELIGHT__.capabilities.launcher));"
           "setTimeout(function(){throw new Error('ml-test-throw');},0);</script></body>");
     return root;
 }
@@ -195,6 +212,7 @@ int wmain(int argc, wchar_t** argv) {
 
     auto specs = manifest::LoadAll(mods);
     Check(specs.size() == 3, "the demo and the test mod give three views");
+    const auto manifestSpecs = specs;
     views::SetScreen(1920, 1080);
     input::SetScreen(1920, 1080);
     views::Start(plugin, mods, std::move(specs));
@@ -480,10 +498,84 @@ int wmain(int argc, wchar_t** argv) {
     Check(g_heard.size() == 1 && g_heard[0].channel == "__ready" && g_heard[0].view == "hud", "the reload told '__ready'");
     Check(api::Exported()->version == 1 && api::Exported()->HasView("MagelightDemo", "panel"), "the C++ export works");
 
+    // The mod list: the demo's panel is listed, so the host's key opens the list and a pick opens the panel.
+    const int listId = views::IdOf("Magelight", "launcher");
+    Check(listId != 0 && launcher::View() == listId, "a listed view gives the host its mod list");
+    Check(!api::HasView("Magelight", "launcher") && !api::OpenUIMode("magelight", "launcher") &&
+              !api::Send("Magelight", "launcher", "__launcher", "{}"),
+          "a script cannot drive the host's page");
+    PressPageUp();
+    Check(input::UiModeView() == listId && Named(views::Layout(), "launcher")->visible, "Page Up opens the mod list");
+    Check(api::UIModeView() == "Magelight/launcher", "Magelight_UIModeView names it");
+    Press(VK_RETURN);
+    std::this_thread::sleep_for(300ms);
+    Check(input::UiModeView() == panelId, "Enter opens the listed panel from the list");
+    Check(!Named(views::Layout(), "launcher")->visible && Named(views::Layout(), "panel")->visible,
+          "the list is hidden and the panel shown");
+    PressPageUp();
+    Check(input::UiModeView() == panelId, "the list's key leaves another open panel alone");
+    Press(VK_ESCAPE);
+    std::this_thread::sleep_for(200ms);
+    PressPageUp();
+    PressPageUp();
+    Check(input::UiModeView() == 0 && !Named(views::Layout(), "launcher")->visible, "Page Up closes the list it opened");
+    PressPageUp();
+    Press(VK_ESCAPE);
+    std::this_thread::sleep_for(200ms);
+    Check(input::UiModeView() == 0, "Escape closes the list");
+    // A script can ask whether there is a list, and open it for a key or button of its own.
+    Check(api::HasModList() && api::Exported3()->version == 3 && api::Exported3()->HasModList(),
+          "a script can ask whether the host has its mod list");
+    Check(g_caps == "1", "and a page reads capabilities.launcher as 1");
+    Press(VK_F11);
+    Check(input::UiModeView() == panelId && !api::OpenModList() && input::UiModeView() == panelId,
+          "Magelight_OpenModList does nothing under another open panel, as the list's key");
+    Press(VK_ESCAPE);
+    std::this_thread::sleep_for(200ms);
+    input::SetLoading(true);
+    Check(!api::OpenModList() && input::UiModeView() == 0, "nor during a load");
+    input::SetLoading(false);
+    Check(api::OpenModList() && input::UiModeView() == listId, "Magelight_OpenModList opens the list");
+    Check(api::Exported3()->OpenModList() && input::UiModeView() == listId, "and leaves an open list open");
+    api::CloseUIMode();
+    std::this_thread::sleep_for(200ms);
+    Check(input::UiModeView() == 0 && !Named(views::Layout(), "launcher")->visible, "Magelight_CloseUIMode closes it");
+    api::Pump(true);
+    Check(g_host == 0, "nothing of the host's page reaches a listener");
+    g_heard.clear();
+
+    // The player's settings, in the Skyrim host's shape, and the rows they leave.
+    {
+        using nlohmann::json;
+        auto s = launcher::SettingsFrom(json::parse(R"({"launcher":false})"));
+        Check(!s.enabled && s.key == launcher::kDefaultKey && s.hide.empty(), "\"launcher\": false turns the list off");
+        s = launcher::SettingsFrom(
+            json::parse(R"({"launcher":{"enabled":false,"hide":["MagelightDemo/Panel",7]},"launcherKey":"F6"})"));
+        Check(!s.enabled && s.hide.size() == 1 && s.hide[0] == "MagelightDemo/Panel" && s.key == 0x40,
+              "{ \"enabled\", \"hide\" } is read as Magelight.json's, and \"launcherKey\" moves the key");
+        s = launcher::SettingsFrom(json::parse(R"({"launcher":"yes","launcherKey":"no such key"})"));
+        Check(s.enabled && s.key == launcher::kDefaultKey, "a wrong value leaves the default");
+        s = launcher::SettingsFrom(json::parse(R"({"launcher":{"padChord":{"button":"start"}}})"));
+        Check(s.enabled && LogHas(log, "this host reads no controller"), "a chord is named as the Skyrim host's");
+
+        const auto rows = launcher::RowsFor(manifestSpecs, {});
+        Check(rows.size() == 1 && rows[0].title == "Magelight demo panel" &&
+                  rows[0].iconUrl == "file:///MagelightDemo/icon.png",
+              "the listed panel gives one row, with its icon");
+        Check(rows.size() == 1 && rows[0].iconUrl.size() > 8 &&
+                  std::filesystem::is_regular_file(platform::MapRequest(plugin, mods, rows[0].iconUrl.substr(8))),
+              "the icon's URL reads the mod's own file");
+        Check(platform::MapRequest(plugin, mods, "MagelightDemo/../../icon.png").empty(), "a request cannot leave the mods folder");
+        Check(launcher::RowsFor(manifestSpecs, {"magelightdemo/PANEL"}).empty() &&
+                  launcher::RowsFor(manifestSpecs, {"MagelightDemo/hud"}).size() == 1,
+              "\"hide\" leaves a row out, any letter case");
+    }
+
     // Last: the host giving up (a fault, a compositor that could not start) is not ready, and refuses UI mode.
     Check(api::IsReady(), "a working host is ready");
     input::Disable();
     Check(!api::IsReady() && !api::OpenUIMode("MagelightDemo", "panel"), "a host that gave up is not ready");
+    Check(!api::HasModList() && !api::OpenModList(), "and has no mod list to open");
 
     std::printf("%s\n", g_failed ? "FAILED" : "ALL PASSED");
     std::fflush(stdout);
