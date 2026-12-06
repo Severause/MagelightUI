@@ -56,6 +56,17 @@ the example against them). Scaffold a throwaway mod against your clone with
   `cyberpunk/` too. After changing one, run `.\build.ps1 -Cyberpunk`: it builds `cyberpunk/` and runs
   its offline test (`mlcp_view_test`) after the Skyrim build. Say in the PR that it passed.
 
+## The Cyberpunk host
+
+`cyberpunk/` (MagelightCP) was written by blackpotoftea, who knows that host and its game best. GitHub's
+CODEOWNERS only takes people with write access, so this is a rule the maintainer keeps too, not a file:
+
+- A pull request that changes `cyberpunk/`, `docs/CYBERPUNK.md` or one of the shared files listed above
+  mentions `@blackpotoftea` in its description, so he sees it before it merges. His review is asked for,
+  not required.
+- The maintainer's own changes to those files reach `main` as a pull request with that mention, never as
+  a direct push.
+
 ## The rules that get PRs rejected
 
 - **The ABI is append-only** (`api/MagelightUI_API.h`). New calls go at the struct tail,
