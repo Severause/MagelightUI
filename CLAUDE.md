@@ -8,7 +8,9 @@ first consumer is SeverActions; the goal is a public framework.
 
 Repo: `https://github.com/Severause/MagelightUI`. Work on a branch and open a PR; the
 maintainer reviews and merges. Run `git remote -v` before any push and push only to the
-remote you mean. No double quotes in commit messages; trailer
+remote you mean. A PR that changes `cyberpunk/`, `docs/CYBERPUNK.md` or a header that host shares
+mentions its author (CONTRIBUTING.md, The Cyberpunk host); such a change never reaches `main` by a
+direct push. No double quotes in commit messages; trailer
 `Co-Authored-By: Claude <model> <noreply@anthropic.com>`.
 
 ## Layout

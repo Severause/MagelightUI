@@ -9,6 +9,7 @@
 - [ ] Deployable change: `CMakeLists.txt` VERSION bumped and a CHANGELOG.md entry added (docs/CI-only changes need neither)
 - [ ] Rendering change: checked in `tools/desktop-harness` before any game cycle
 - [ ] Full build passes (`build.ps1`) and `tools/check_stage.ps1` is green (use `-NoPex` only where no Papyrus compiler exists)
+- [ ] Touches `cyberpunk/`, `docs/CYBERPUNK.md` or a header that host shares: `build.ps1 -Cyberpunk` passes and the description mentions its author (CONTRIBUTING.md, The Cyberpunk host)
 
 ## Notes for the reviewer
 
