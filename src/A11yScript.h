@@ -1,6 +1,6 @@
 #pragma once
-// The page core's accessibility reader (1.10.0; A11yCore.h has the host's rules). Installed in every page after
-// window.magelight and idle until the host sends '__a11y' "on", which it does only while an assistive plugin has a
+// The page core's accessibility reader (1.10.0; A11yCore.h has the host's rules). Installed after window.magelight
+// by a host that has the channel (PageCoreScript.h, Desc::a11y) and idle until the host sends '__a11y' "on", which it does only while an assistive plugin has a
 // listener (SetAccessibilityListener). While on, it tells the host what a screen reader would say: the focused
 // element's accessible name, role, states and value; a composite's active item (aria-activedescendant, aria-selected,
 // aria-current); a field's edits; live-region text (aria-live, role alert / status / log, <output>); a dialog

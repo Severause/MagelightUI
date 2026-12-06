@@ -35,9 +35,12 @@ src/A11yCore.h              the accessibility channel's rules (1.10.0): which re
 src/MagelightLauncher.cpp   the mod list (1.11.0): the host's own page of the views mods listed, the toggle key's open, the hand-over to a picked view
 src/LauncherCore.h          the mod list's rules: a title's cleaning and limit, the hide list, the icon kinds, the order, the page's message and its pick, the chord names and rules, what is listed at the main menu (also compiled into cyberpunk/)
 src/A11yScript.h            the page core's accessibility reader, window.magelight.a11y (names, roles, states, live regions, dialogs)
+src/PageCoreScript.h        the page core every host installs: PageCore::Build composes __MAGELIGHT__, window.magelight and the parts a host has the other half of (shared with cyberpunk/)
+src/ImeScript.h             the page core's IME candidate box ('__ime'; ImeCore.h has the host's rules)
+src/TooltipScript.h         the page core's tooltip ('__tooltip'; TooltipCore.h has the host's half)
 papyrus/Magelight.psc       the script consumers compile against (staged as Scripts/Magelight.pex)
 views/gate/                 the version-gate notice page
-views/launcher/             the mod list's page (also staged into the Cyberpunk host, whose core has no capabilities: keep it working without them)
+views/launcher/             the mod list's page (also staged into the Cyberpunk host, whose capabilities hold `launcher` only: keep it working without the others)
 examples/                   manifest example mods (build.ps1 -Examples stages them)
 api/MagelightUI_API.h       the PUBLIC header consumers vendor (SA: Native/src/MagelightUI_API.h)
 gpu/                        MagelightGPU.dll — D3D11 GPUDriver adapted from the SDK's reference driver (Zlib), C ABI only
@@ -54,7 +57,7 @@ tools/visibility-test/      View::set_visible on CPU and GPU views: hidden pages
 tools/pathtext-test/        src/PathTextCore.h's conversions, and a page loaded through Ultralight from a folder named in Chinese and Cyrillic with # and % (build.bat)
 tools/input-test/           src/InputCore.h's key events on the flat and VR paths, the polled-keys exemption, the releases, the leave, the pointer guard (the context-menu guard in every frame, with its menufault and armfault controls), the input queue's rule, content hit testing's page function and the lost keys (build.bat; MinHook from the build dir)
 tools/ime-test/             src/ImeCore.h's candidate-list parsing and '__ime' payload rules (ime_test), the Editor calls the native composition relies on (imeprobe); build.bat builds and runs both
-tools/ime-box-test/         the page core's IME candidate box in Ultralight's own WebKit: a reading the Editor composed, zoom, an iframe editor, device scale, the opt-outs (build.bat; needs node)
+tools/ime-box-test/         the page core's IME candidate box in Ultralight's own WebKit: a reading the Editor composed, zoom, an iframe editor, device scale, the opt-outs (build.bat)
 tools/editor-test/          src/EditStateCore.h's text-focus rules on real EditableState reports, typed text as the host fires it, views/keyboard's layouts (build.bat)
 tools/gamepad-test/         src/GamepadCore.h's ledger, router, keys style and packet (build.bat)
 tools/gamepad-page-test/    the gamepad helper in Ultralight's own WebKit: focus by geometry under zoom and device scale, scopes, editing, stale packets (build.bat)
@@ -66,6 +69,7 @@ tools/polledkeys-test/      src/PolledKeysCore.h's rule for the key reads a page
 tools/lowmemory-test/       src/LowMemoryCore.h's needs, floor, hysteresis, growth room and setting clamp, the video-memory guard, ReleasedMayReload and hibernation's clock (build.bat)
 tools/focusshare-test/      src/FocusShareCore.h's press and settle rules (build.bat)
 tools/hittest-test/         src/HitTestCore.h's walk, cursor, mode and answer rules (build.bat)
+tools/pagecore-test/        src/PageCoreScript.h's Build: what a host with every part gets, what one with none gets, each switch's own part (build.bat)
 tools/launcher-test/        src/LauncherCore.h's title, hide, icon, order, message, pick, chord and main-menu rules (build.bat)
 tools/pageroot-test/        src/PageRootCore.h's containment, folder rules and deepest root (build.bat); ingame/ = MgPageRootTest, AddPageRoot in game (-DMG_TEST_PLUGINS=ON, README)
 tools/a11y-test/            src/A11yCore.h's rules, then the page core's reader in Ultralight's WebKit (build.bat); ingame/ = MgA11yTest, a listener that logs every message (-DMG_TEST_PLUGINS=ON, README)

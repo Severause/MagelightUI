@@ -41,4 +41,6 @@ The first version: Magelight manifest mods on Cyberpunk 2077 2.5 (`../docs/CYBER
   to back; a show is never undone by a resize in the same tick.
 - The DLL carries a Windows file version, the same three numbers, for other plugins to read off the loaded module.
 - `IsReady` / `Magelight_IsReady` mean drawing works: false before the views are made and after the host gave up.
+- The page core is Magelight's own, built by the same function as on Skyrim (`src/PageCoreScript.h`); a part this
+  host leaves out reaches it by a switch, once the host can drive it.
 - Libraries from vcpkg, as the root's: RED4ext.SDK is the overlay port `cyberpunk/ports/red4ext-sdk` (outside the root's `ports/`, so the Skyrim build's library tree is untouched), pinned to game 2.5's types.

@@ -5,6 +5,7 @@
 
 #include "../../src/InputCore.h"
 #include "../../src/JsBridgeCore.h"
+#include "../../src/PageCoreScript.h"
 
 #include <algorithm>
 #include <atomic>
@@ -107,24 +108,18 @@ void InstallCore(ultralight::View* view, int id, const std::string& mod, const s
     if (fn) JSObjectSetProperty(ctx, JSContextGetGlobalObject(ctx), fnName, fn, kJSPropertyAttributeNone, nullptr);
     JSStringRelease(fnName);
 
+    // The script is Magelight's (src/PageCoreScript.h), so a page behaves here as it does on Skyrim. This host has
+    // no half for sounds, the theme, the IME box, tooltips, the gamepad, the screen reader or hit testing, so those
+    // parts are left out: magelight.sound and magelight.hostTheme are there and do nothing.
     const std::string ids = std::to_string(id);
-    const std::string core =
-        "if(!window.__mlCore){Object.defineProperty(window,'__mlCore',{value:true});"
-        "window.__MAGELIGHT__={version:'" MLCP_VERSION "-cyberpunk',versionNumber:" +
-        std::to_string(MLCP_VERSION_MAJOR * 10000 + MLCP_VERSION_MINOR * 100 + MLCP_VERSION_PATCH) + ",viewId:" + ids +
-        ",modId:" + Quote(mod) + ",viewName:" + Quote(name) + ",capabilities:" + Capabilities() + ",dev:false,runtimeUrl:''};"
-        "window.magelight=(function(){var subs={},buf={},id='" + ids + "';"
-        "function dispatch(ch,arg){var s=subs[ch];if(!s||!s.length){(buf[ch]=buf[ch]||[]).push(arg);return;}"
-        "for(var i=0;i<s.length;i++){try{s[i](arg);}catch(e){console.error('[magelight] handler for '+ch+' threw',e);}}}"
-        "return{send:function(ch,p){var a=p==null?'':(typeof p==='string'?p:JSON.stringify(p));__mlNative(id,ch,a);},"
-        "sound:function(){},hostTheme:function(){},"
-        "on:function(ch,fn){(subs[ch]=subs[ch]||[]).push(fn);var b=buf[ch];if(b){delete buf[ch];"
-        "for(var i=0;i<b.length;i++){try{fn(b[i]);}catch(e){console.error('[magelight] replay for '+ch+' threw',e);}}}"
-        "return function(){window.magelight.off(ch,fn);};},"
-        "off:function(ch,fn){var s=subs[ch];if(!s)return;var i=s.indexOf(fn);if(i>=0)s.splice(i,1);},"
-        "_dispatch:dispatch,pending:function(ch){return (buf[ch]||[]).length;}};})();" +
-        // No WebKit context menu in the page or its frames: over selected text in a field it faults (InputCore.h).
-        std::string(Magelight::Input::kPointerGuardScript) + "}";
+    const std::string identity = "modId:" + Quote(mod) + ",viewName:" + Quote(name), capabilities = Capabilities();
+    Magelight::PageCore::Desc desc;
+    desc.version = MLCP_VERSION "-cyberpunk";
+    desc.versionNumber = MLCP_VERSION_MAJOR * 10000 + MLCP_VERSION_MINOR * 100 + MLCP_VERSION_PATCH;
+    desc.viewId = ids;
+    desc.identity = identity;
+    desc.capabilities = capabilities;
+    const std::string core = Magelight::PageCore::Build(desc);
     std::string result;
     Magelight::JsBridge::ErrorInfo err;
     if (!Magelight::JsBridge::Evaluate(ctx, core, "magelight:core", result, err))

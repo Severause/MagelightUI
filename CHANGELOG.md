@@ -113,6 +113,13 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 - `QueryCapability("launcher")` is 1 with the toggle key off when the player set a chord this runtime reads.
 - **Cyberpunk.** MagelightCP reads the manifest's `"launcher"` too and has the same list, on a key of its own
   (`cyberpunk/CHANGELOG.md`).
+- **One page core for every host.** The script the host installs in each page moved out of `Magelight.cpp` into
+  `src/PageCoreScript.h` (with `src/ImeScript.h` and `src/TooltipScript.h`), and MagelightCP builds its pages' core
+  with the same function. Nothing a page sees changes: the script each host installs is byte for byte what it was.
+  `tools/pagecore-test` checks what goes in for each host; `tools/ime-box-test` no longer needs node.
+- A message from the host reaches `window.<channel>` before `magelight.on(channel)`, so a channel named after a
+  global function never reaches a subscriber, a listener's own name included (the host installs `window.<name>` for
+  each): `docs/SDK.md` now says so.
 - Offline gate: `tools/launcher-test` (`src/LauncherCore.h`: a title's cleaning and limit, the hide list, the icon
   kinds, the order, the page's message and its pick, the chord names and rule, the main-menu rule).
 
