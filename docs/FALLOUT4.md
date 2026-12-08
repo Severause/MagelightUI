@@ -63,10 +63,18 @@ Fallout 4's device manager has no event source to add a sink to, so the three re
 - **The pointer** is the game layer's own, moved by the mouse events and drawn by the host. The game's Cursor Menu is
   not opened.
 
+## The engine menu
+
+UI mode opens a menu of its own, `MagelightFocus` (`fallout4/src/EngineFocusMenu.inl`), as on Skyrim, but only for what
+a menu alone can ask of the engine: the pause (`hotkeyPause`, `SetUIModePause`) and the world freeze. It takes no
+cursor and no input. Its movie is `Interface/magelightfocus.swf`, an empty ActionScript 3 movie that
+`fallout4/tools/make_blank_swf.py` writes (Skyrim's is a version 6 movie). Without the file UI mode runs with no menu
+and nothing pauses. The pattern is F4SE's own custom menu (`CustomMenu.cpp`): a `GameMenuBase` registered with
+`UI::RegisterMenu` that loads its movie through `BSScaleformManager::LoadMovie`.
+
 ## Not built on Fallout 4
 
-- **Engine menus:** UI mode opens no menu of its own, so nothing pauses the game (`hotkeyPause`, `SetUIModePause`),
-  the world freeze is off, and views draw at Present, never in the game's UI pass.
+- **The UI-pass composite:** views draw at Present, never in the game's UI pass (no carrier menu).
 - **Papyrus.** Manifest mods and the C++ API (`api/MagelightUI_API.h`) work; scripts have no natives yet.
 - **The gamepad layer** (`window.magelight.gamepad`): a pad is kept from the game while a page is open, and does
   nothing in the page.
@@ -109,3 +117,5 @@ the mod list, Escape closes.
 | `the game holds the keyboard exclusively ... key messages on` | Fallout 4 keeps keys from the window, and the host turned them on for the page |
 | `key scan ... reached DirectInput but not the window - passed on` | The window still hears no keys; they are passed on from the engine's events |
 | `Escape via the input receivers - leaving UI mode` | Escape closed the page from the engine's events |
+| `engine menu 'MagelightFocus' registered`, then `menu 'MagelightFocus' seen` at the first UI mode | The engine built the menu from the blank movie |
+| `the focus menu's movie ... did not load`, or `focus menu is not open while UI mode is on` every second | The engine refused the movie or the menu. Delete `Interface/magelightfocus.swf` to run without it |

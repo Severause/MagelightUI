@@ -112,9 +112,9 @@ def main() -> int:
             shutil.copy2(page, views)
 
     shutil.copytree(ROOT / "assets", runtime, dirs_exist_ok=True)
-    # the engine menus' blank movie: Skyrim's only (Fallout 4 opens no engine menu)
-    if args.game == "skyrim":
-        shutil.copytree(ROOT / "interface", stage / "Interface", dirs_exist_ok=True)
+    # the engine menus' blank movie, each game's own
+    interface = ROOT / "interface" if args.game == "skyrim" else ROOT / args.game / "interface"
+    shutil.copytree(interface, stage / "Interface", dirs_exist_ok=True)
 
     licenses = fresh_dir(runtime / "license")
     shutil.copy2(ROOT / "LICENSE", licenses / "LICENSE.txt")
