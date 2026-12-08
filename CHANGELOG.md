@@ -79,6 +79,15 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 
 ## 1.11.1 - Unreleased
 
+### What players notice
+
+- **Pages open on setups that load SKSE plugins on a thread of their own.** Magelight starts its pages only on the
+  game's main thread, which it took to be the thread SKSE loaded it on. Where a plugin loader runs on a short-lived
+  thread instead, no page ever opened: every view was refused with `renderer not initialised yet (world not ready)`.
+  Magelight now asks the game which thread is its main one, and moves to it when the engine and the game window both
+  name the same thread. `Magelight.log` names the threads when they differ, and says so when in-game frames never
+  reach the main thread.
+
 ### Fixed
 
 - **Main-menu pages now show behind swapchain wrappers, Streamline, and upscalers (Theo's Render Pipeline, Community Shaders Streamline / DLSS-G, Skyrim Upscaler).** Previously, `ChooseCompositeTarget` and `SyncOverlayMenu` bypassed the `MagelightOverlay` UI-pass carrier and end-of-frame fallback while the Main Menu was open, forcing main-menu pages to draw onto `IDXGISwapChain::GetBuffer(0)` at `Present`. Render pipelines that composite the game's UI pass separately (such as Theo's Render Pipeline's dedicated native UI texture, or Streamline frame generation) discarded those `Present`-time draws, leaving main-menu pages invisible even though in-game pages drew normally. Main-menu pages now follow the same UI-pass / end-of-frame composite path as in-game pages; if the page thread is refused at the Main Menu, the fallback task hides `MagelightOverlay` alongside ending UI mode.
