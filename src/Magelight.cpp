@@ -4236,7 +4236,8 @@ namespace Magelight {
         return true;
     }
 
-    static void SetUIModeImpl(bool on, bool hideView, bool pauseGame, bool noTextEntry)
+    // noinline: under clang-cl its SEH guard catches a fault only in a frame below the guard's own
+    __declspec(noinline) static void SetUIModeImpl(bool on, bool hideView, bool pauseGame, bool noTextEntry)
     {
         if (s_focused.load() == on) return;
         const ViewId uiView = static_cast<ViewId>(s_uiModeView.load());
@@ -4817,7 +4818,8 @@ namespace Magelight {
                         composing, endedOnThisKey, held, decision);
     }
 
-    static bool HandleFocusedMsg(UINT msg, WPARAM wparam, LPARAM lparam)
+    // noinline: under clang-cl its SEH guard catches a fault only in a frame below the guard's own
+    __declspec(noinline) static bool HandleFocusedMsg(UINT msg, WPARAM wparam, LPARAM lparam)
     {
         switch (msg) {
         case WM_MOUSEMOVE:
@@ -7233,7 +7235,8 @@ float4 ps_straight(VSOut i) : SV_Target {
 
     // `ctx` is what the GPU driver draws through: the game's immediate context, or with pageThread the page thread's
     // deferred one (MgGpu_Create, contract 3), or null with pageGpu async, whose driver StartPageThread made. Ultralight's thread: whichever thread calls this owns WebKit from here on.
-    static bool CreateUltralight(ID3D11DeviceContext* ctx)
+    // noinline: under clang-cl its SEH guard catches a fault only in a frame below the guard's own
+    __declspec(noinline) static bool CreateUltralight(ID3D11DeviceContext* ctx)
     {
         ultralight::Config cfg;
         // resource_path_prefix defaults to "resources/" resolved against the
@@ -10325,7 +10328,8 @@ float4 ps_straight(VSOut i) : SV_Target {
     // An OwnedMutex: a fault in a frame runs no destructor (/EHsc), so the frame's SEH guard gives it back.
     static PageThread::OwnedMutex s_presentMutex;
 
-    static void FrameWork(IDXGISwapChain* sc)
+    // noinline: under clang-cl its SEH guard catches a fault only in a frame below the guard's own
+    __declspec(noinline) static void FrameWork(IDXGISwapChain* sc)
     {
         // Diagnostic: name every present-thread change (bounded — a session
         // sees at most a couple). This is what proved the two-thread pattern.
@@ -10566,7 +10570,8 @@ float4 ps_straight(VSOut i) : SV_Target {
     // end-of-frame fallback (s_endOfFrameFallback), at the engine's end of frame into the target it left bound. The
     // fallback takes the frame only when a target is bound and never counts toward the no-target latch: without
     // one, Present keeps drawing as before.
-    static void UiPassCompositeImpl(bool endOfFrameFallback)
+    // noinline: under clang-cl its SEH guard catches a fault only in a frame below the guard's own
+    __declspec(noinline) static void UiPassCompositeImpl(bool endOfFrameFallback)
     {
         if (endOfFrameFallback) {
             if (!s_context || !s_device || s_renderDead.load()) return;
@@ -10779,7 +10784,8 @@ float4 ps_straight(VSOut i) : SV_Target {
     // that rendered nothing hands over no list and no frame, so the game thread does no Direct3D work while nothing is
     // shown. Its own cost line every 2 s, timed as FrameWork's:
     // ul.update from just before Update, the page work before it apart.
-    static void PageThreadFrame()
+    // noinline: under clang-cl its SEH guard catches a fault only in a frame below the guard's own
+    __declspec(noinline) static void PageThreadFrame()
     {
         using ClockT = std::chrono::steady_clock;
         const auto t0 = ClockT::now();
