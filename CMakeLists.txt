@@ -96,6 +96,7 @@ add_library(${PROJECT_NAME} SHARED
     src/MagelightLog.cpp
     src/skyrim/Game.cpp          # the game under the host (src/Game.h)
     src/skyrim/Controls.cpp
+    src/skyrim/Papyrus.cpp       # the Papyrus tier's registration and events (src/MagelightPapyrus.cpp has the natives)
     src/MagelightFonts.rc        # the bundled fallback font (src/fonts/DejaVuSans.ttf)
     ${CMAKE_CURRENT_BINARY_DIR}/version.rc
 )

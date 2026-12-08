@@ -82,6 +82,10 @@ namespace Magelight::Game
     [[nodiscard]] bool GamepadConnected();              // connected and enabled
     void ReadGamepad(Gamepad::PadSnapshot& pad);        // left alone when the device cannot be read
 
+    // An event of the Papyrus tier to the scripts listening for `name`: a ModEvent on Skyrim, an F4SE external event
+    // on Fallout 4. Game thread.
+    void SendScriptEvent(const std::string& name, const std::string& text, float number);
+
     [[nodiscard]] bool PlayerInLoadedWorld();
     struct PlayerSummary {
         std::string name = "?", location;
