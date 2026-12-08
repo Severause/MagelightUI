@@ -210,28 +210,6 @@
         }
     };
 
-    // 1.11.0: the pad chord that opens the mod list (Magelight.json launcher.padChord). GamepadSink only. True: the
-    // event is the chord's and the game must not act on it - the press that completed the chord, then that button's
-    // held repeats and its release. Only with no page up: the chord opens the list, and B closes it like any page.
-    // The modifier's own press reached the game before the chord was known.
-    static bool ListPadChordTakes(Gamepad::Control c, const RE::ButtonEvent& b)
-    {
-        static bool s_taken = false;   // the chord's button is still down from the press that opened the list
-        const std::uint32_t chord = s_listPadChord.load();
-        const std::uint32_t button = chord & 0xFF, modifier = chord >> 8;
-        if (!button || Gamepad::Index(c) != button) return false;
-        if (b.IsDown()) {
-            s_taken = false;
-            if (s_focused.load() || !(s_gamepadHeld.load() & (1u << modifier))) return false;
-            s_taken = true;
-            Launcher::Toggle("gamepad");
-            return true;
-        }
-        if (!s_taken) return false;
-        if (b.IsUp()) s_taken = false;
-        return true;
-    }
-
     // The gamepad layer's sink (1.6.0), put AHEAD of the engine's own input sinks (PrependEventSink): a pad event the
     // router consumes is unlinked before MenuControls and PlayerControls see it, so the game never acts on a button
     // the page owns. The engine names pad buttons from the top input context, which while a page is open is the
@@ -266,7 +244,7 @@
                         const auto control = Gamepad::FromSkseKeycode(SKSE::InputMap::GamepadMaskToKeycode(b->GetIDCode()));
                         NoteGamepadControl(control, b->Value() >= 0.1f);
                         consumed = s_gamepadRouter.Button(control, b->Value());
-                        if (ListPadChordTakes(control, *b)) consumed = true;
+                        if (ListPadChordTakes(control, b->IsDown(), b->IsUp())) consumed = true;
                     } else if (b && b->GetDevice() == RE::INPUT_DEVICE::kMouse && b->IsDown()) {
                         if (b->GetIDCode() == RE::BSWin32MouseDevice::Key::kLeftButton) s_mouseLeftInBatch = true;
                         s_gamepadRouter.OtherDeviceActivity();

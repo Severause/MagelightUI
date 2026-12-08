@@ -60,6 +60,9 @@ Fallout 4's device manager has no event source to add a sink to, so the three re
 - **Typing** rides the window's key messages, as on Skyrim. The host already turns them on when a game holds the
   keyboard through raw input, and passes on keys the window never hears (`Input::LostKeys`).
 - **Escape** seen in the engine's events closes UI mode too, so a page can always be left.
+- **The gamepad layer** (`window.magelight.gamepad`, `docs/SDK.md`) is the shared one: the hooks hand every pad button
+  and stick to its router (`GamepadCore.h`), which consumes what an opted-in page owns. Fallout 4's pad button ids
+  are XInput's masks, with 9 and 10 for the triggers; the pad's state at a connect comes from XInput itself.
 - **The pointer** is the game layer's own, moved by the mouse events and drawn by the host. The game's Cursor Menu is
   not opened.
 
@@ -90,8 +93,6 @@ The call into a script builds its arguments in the running game's `std::function
 ## Not built on Fallout 4
 
 - **The UI-pass composite:** views draw at Present, never in the game's UI pass (no carrier menu).
-- **The gamepad layer** (`window.magelight.gamepad`): a pad is kept from the game while a page is open, and does
-  nothing in the page.
 - **Sounds:** every name is unknown here and plays nothing.
 - **The game's text-entry flag** is not raised.
 - **VR.**

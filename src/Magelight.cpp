@@ -11792,6 +11792,28 @@ float4 ps_straight(VSOut i) : SV_Target {
         }
     }
 
+    // 1.11.0: the pad chord that opens the mod list (Magelight.json launcher.padChord). The game's input dispatch only. True: the
+    // event is the chord's and the game must not act on it - the press that completed the chord, then that button's
+    // held repeats and its release. Only with no page up: the chord opens the list, and B closes it like any page.
+    // The modifier's own press reached the game before the chord was known.
+    static bool ListPadChordTakes(Gamepad::Control c, bool down, bool up)
+    {
+        static bool s_taken = false;   // the chord's button is still down from the press that opened the list
+        const std::uint32_t chord = s_listPadChord.load();
+        const std::uint32_t button = chord & 0xFF, modifier = chord >> 8;
+        if (!button || Gamepad::Index(c) != button) return false;
+        if (down) {
+            s_taken = false;
+            if (s_focused.load() || !(s_gamepadHeld.load() & (1u << modifier))) return false;
+            s_taken = true;
+            Launcher::Toggle("gamepad");
+            return true;
+        }
+        if (!s_taken) return false;
+        if (up) s_taken = false;
+        return true;
+    }
+
 #include "EngineInput.inl"
 
     // Game thread. If the engine dropped the CursorMenu under us while UI

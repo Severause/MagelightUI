@@ -101,6 +101,7 @@ target_link_libraries(MagelightF4 PRIVATE
     windowscodecs
     imm32
     ole32
+    xinput9_1_0     # the pad's state for the gamepad layer (src/Game.cpp)
     delayimp
 )
 # The Ultralight runtime is loaded by full path from F4SE/Plugins/Magelight (invariant 3).

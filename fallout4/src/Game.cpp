@@ -5,6 +5,9 @@
 
 #include <mutex>
 
+#include <windows.h>
+#include <xinput.h>
+
 namespace Magelight::Game
 {
     namespace
@@ -171,9 +174,23 @@ namespace Magelight::Game
     std::uint32_t FindSound(const std::string&, std::uint32_t) { return 0; }
     void PlaySound(std::uint32_t) {}
 
-    // the gamepad layer: not built on this game yet
-    bool GamepadConnected() { return false; }
-    void ReadGamepad(Gamepad::PadSnapshot&) {}
+    bool GamepadConnected()
+    {
+        auto* devices = RE::BSInputDeviceManager::GetSingleton();
+        return devices && devices->IsGamepadConnected();
+    }
+
+    // the first pad XInput reports, which is the one the game reads
+    void ReadGamepad(Gamepad::PadSnapshot& pad)
+    {
+        for (DWORD user = 0; user < XUSER_MAX_COUNT; ++user) {
+            XINPUT_STATE state{};
+            if (XInputGetState(user, &state) != ERROR_SUCCESS) continue;
+            const auto& g = state.Gamepad;
+            pad = { g.wButtons, g.bLeftTrigger, g.bRightTrigger, g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY };
+            return;
+        }
+    }
 
     // Nothing to take: while a page holds UI mode the input hooks hand the game no event (EngineKeyboard.inl).
     void SuspendControls(bool, bool) {}

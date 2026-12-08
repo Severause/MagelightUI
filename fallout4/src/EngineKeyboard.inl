@@ -92,6 +92,9 @@
             s_wasFocused = focused;
             s_gameList.clear();
             s_gameListCut = false;
+            // The gamepad layer (GamepadCore.h): every pad event passes its router, whether or not a view holds the pad.
+            const bool pad = BeginGamepadBatch(head == nullptr);
+            if (pad) s_mouseLeftInBatch = false;
             for (const auto* e = head; e; e = e->next) {
                 bool toGame = true;
                 if (const auto* b = e->As<RE::ButtonEvent>()) {
@@ -101,7 +104,20 @@
                     const bool up = b->value == 0.0f;
                     const std::uint64_t key = (static_cast<std::uint64_t>(device) << 32) | id;
                     if (down || up) LogInputEvent(receiver, *b);
-                    if (!focused) {
+                    bool padTook = false;
+                    if (pad && device == RE::INPUT_DEVICE::kGamepad) {
+                        const auto control = Gamepad::FromXInputMask(id);
+                        NoteGamepadControl(control, b->value >= 0.1f);
+                        padTook = s_gamepadRouter.Button(control, b->value);
+                        if (ListPadChordTakes(control, down, up)) padTook = true;
+                    } else if (pad && device == RE::INPUT_DEVICE::kMouse && down) {
+                        if (id == 0) s_mouseLeftInBatch = true;
+                        s_gamepadRouter.OtherDeviceActivity();
+                        ReleaseGamepadCursorPress();   // before this button's own press is queued
+                    }
+                    if (padTook) {
+                        toGame = false;
+                    } else if (!focused) {
                         if (s_downInPage.contains(key) && !down) {
                             // pressed into a page that has closed since: the game never saw the press
                             if (up) s_downInPage.erase(key);
@@ -133,9 +149,15 @@
                             }
                         }
                     }
+                } else if (const auto* stick = e->As<RE::ThumbstickEvent>(); pad && stick && *stick->device == RE::INPUT_DEVICE::kGamepad &&
+                           s_gamepadRouter.Stick(stick->idCode == RE::ThumbstickEvent::kLeft ? Gamepad::Control::LeftStick
+                                                                                             : Gamepad::Control::RightStick,
+                                                 stick->xValue, stick->yValue)) {
+                    toGame = false;
                 } else if (focused) {
                     const auto type = *e->eventType;
                     if (const auto* mm = e->As<RE::MouseMoveEvent>(); mm && (mm->mouseInputX || mm->mouseInputY)) {
+                        if (pad) s_gamepadRouter.OtherDeviceActivity();
                         const int bw = s_backbufferW.load(), bh = s_backbufferH.load();
                         if (Game::CursorPos c; Game::GetCursor(c) && bw > 0 && bh > 0) {
                             c.x = std::clamp(c.x + static_cast<float>(mm->mouseInputX), 0.0f, static_cast<float>(bw - 1));
@@ -151,6 +173,7 @@
                 if (toGame) s_gameList.push_back(e);
                 else s_gameListCut = true;
             }
+            if (pad) EndGamepadBatch();
             if (focused) {
                 static std::uint64_t s_asked = 0;
                 if (now - s_asked >= 1000) { s_asked = now; AskKeyMessages(); }
