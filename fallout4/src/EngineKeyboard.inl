@@ -1,8 +1,8 @@
-// Fallout 4's side of the host: input. The engine hands each frame's events to its receivers (PlayerControls,
-// MenuControls, UI); all three are hooked. A page's hotkeys are read there, and while a page holds UI mode the mouse
-// goes to the page and the game is handed no key, button, stick or pointer event but the releases of what was already
-// down. Typing rides the window's key messages, as on Skyrim. Included by src/Magelight.cpp, inside namespace
-// Magelight's unnamed namespace.
+// Fallout 4's side of the host: input. The engine hands each poll's events to its receivers (PlayerControls in the
+// frame they were polled, MenuControls and UI at the start of the next); all three are hooked. A page's hotkeys are
+// read there, and while a page holds UI mode the mouse goes to the page and the game is handed no key, button, stick
+// or pointer event but the releases of what was already down. Typing rides the window's key messages, as on Skyrim.
+// Included by src/Magelight.cpp, inside namespace Magelight's unnamed namespace.
 
         using InputProcessingFn = void (*)(RE::BSInputEventReceiver*, const RE::InputEvent*);
         constexpr int kReceivers = 3;
@@ -76,7 +76,8 @@
                 b.timeCode);
         }
 
-        // Once per batch, whichever receiver gets it first. Main thread.
+        // Once per batch of events, by whichever receiver gets it first, and with no events about once a frame for
+        // what runs on time alone (the gamepad's repeats, the keys the window did not hear). Main thread.
         void ObserveBatch(int receiver, const RE::InputEvent* head)
         {
             const bool focused = s_focused.load() && !s_renderDead.load();
@@ -90,8 +91,10 @@
                 }
             }
             s_wasFocused = focused;
-            s_gameList.clear();
-            s_gameListCut = false;
+            if (head) {
+                s_gameList.clear();
+                s_gameListCut = false;
+            }
             // The gamepad layer (GamepadCore.h): every pad event passes its router, whether or not a view holds the pad.
             const bool pad = BeginGamepadBatch(head == nullptr);
             if (pad) s_mouseLeftInBatch = false;
@@ -194,23 +197,26 @@
             }
             struct Depth { Depth() { ++s_depth; } ~Depth() { --s_depth; } } depth;
             GameTask::Scope pumpScope;
-            // The receivers are handed the same list one after the other: the first to see it reads it for the host.
-            // A later receiver more than 2 ms on starts a batch too: the first one is not called every frame.
-            static const RE::InputEvent* s_batchHead = nullptr;
+            // A batch of events is one poll's, named by the time code its events carry: the first receiver handed it
+            // reads it for the host, and the others get what that reading left for the game. With no events the
+            // timed work runs from PlayerControls, or from any receiver once that one has not been called for a while.
             static std::uint32_t s_batchTime = 0;
-            static int s_batchFirst = -1;
+            static bool s_anyBatch = false;
             static std::uint64_t s_batchNo = 0;
-            static std::chrono::steady_clock::time_point s_batchAt{};
-            const std::uint32_t time = head ? head->timeCode : 0;
+            static std::chrono::steady_clock::time_point s_idleAt{}, s_playerAt{};
             const auto at = std::chrono::steady_clock::now();
-            if (receiver == s_batchFirst || s_batchFirst < 0 || head != s_batchHead || time != s_batchTime ||
-                at - s_batchAt > std::chrono::milliseconds(2)) {
-                s_batchFirst = receiver;
-                s_batchHead = head;
-                s_batchTime = time;
-                s_batchAt = at;
-                ++s_batchNo;
-                ObserveBatch(receiver, head);
+            if (receiver == 0) s_playerAt = at;
+            if (head) {
+                if (!s_anyBatch || head->timeCode != s_batchTime) {
+                    s_anyBatch = true;
+                    s_batchTime = head->timeCode;
+                    ++s_batchNo;
+                    ObserveBatch(receiver, head);
+                }
+            } else if ((receiver == 0 || at - s_playerAt > std::chrono::milliseconds(100)) &&
+                       at - s_idleAt > std::chrono::milliseconds(3)) {
+                s_idleAt = at;
+                ObserveBatch(receiver, nullptr);
             }
             {
                 static bool s_seen[kReceivers]{};
@@ -221,7 +227,7 @@
                 }
             }
             if (!orig) return;
-            if (!s_gameListCut) {
+            if (!head || !s_gameListCut) {
                 orig(self, head);
                 return;
             }
