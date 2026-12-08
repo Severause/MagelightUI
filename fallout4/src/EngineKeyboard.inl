@@ -64,13 +64,15 @@
             }
         }
 
-        // The first events of a session, for a log that shows how this runtime reports input. Never which key.
+        // The first events of a session, for a log that shows how this runtime reports input: so many of the
+        // keyboard's, so many of the other devices'. Never which key.
         void LogInputEvent(int receiver, const RE::ButtonEvent& b)
         {
-            static int s_left = 40;
-            if (s_left <= 0) return;
-            --s_left;
+            static int s_keysLeft = 12, s_othersLeft = 60;
             const bool keyboard = *b.device == RE::INPUT_DEVICE::kKeyboard;
+            int& left = keyboard ? s_keysLeft : s_othersLeft;
+            if (left <= 0) return;
+            --left;
             Log::info("Magelight: input via {}: device {} id {} value {:.2f} held {:.2f} timeCode {}",
                 kReceiverNames[receiver], static_cast<int>(*b.device), keyboard ? -1 : b.idCode, b.value, b.heldDownSecs,
                 b.timeCode);
@@ -90,6 +92,15 @@
                     LogKeyFocus("at UI mode entry");
                 }
             }
+            // A key's message reaches the window, and can close the page, before the engine's event for the same press
+            // comes here: the keys down as UI mode ends were pressed into the page, whatever this has seen of them.
+            if (!focused && s_wasFocused) {
+                for (int vk = kFirstKeyVk; vk < 0xFF; ++vk) {
+                    const std::uint64_t key = (static_cast<std::uint64_t>(RE::INPUT_DEVICE::kKeyboard) << 32) | static_cast<std::uint32_t>(vk);
+                    // not one held since before the page opened: that release is the game's
+                    if ((MlGetAsyncKeyState(vk) & 0x8000) && !s_downInGame.contains(key)) s_downInPage.insert(key);
+                }
+            }
             s_wasFocused = focused;
             if (head) {
                 s_gameList.clear();
@@ -106,7 +117,8 @@
                     const bool down = b->value != 0.0f && b->heldDownSecs == 0.0f;
                     const bool up = b->value == 0.0f;
                     const std::uint64_t key = (static_cast<std::uint64_t>(device) << 32) | id;
-                    if (down || up) LogInputEvent(receiver, *b);
+                    // the wheel and the side buttons whatever they report: how this runtime sends them is not yet seen
+                    if (down || up || (device == RE::INPUT_DEVICE::kMouse && id >= 3)) LogInputEvent(receiver, *b);
                     bool padTook = false;
                     if (pad && device == RE::INPUT_DEVICE::kGamepad) {
                         const auto control = Gamepad::FromXInputMask(id);
@@ -121,12 +133,11 @@
                     if (padTook) {
                         toGame = false;
                     } else if (!focused) {
-                        if (s_downInPage.contains(key) && !down) {
-                            // pressed into a page that has closed since: the game never saw the press
+                        if (s_downInPage.contains(key)) {
+                            // pressed into a page that has closed since: the game sees none of it, up to its release
                             if (up) s_downInPage.erase(key);
                             toGame = false;
                         } else {
-                            s_downInPage.erase(key);
                             if (down) s_downInGame.insert(key);
                             else if (up) s_downInGame.erase(key);
                             if (down && device == RE::INPUT_DEVICE::kKeyboard) {
