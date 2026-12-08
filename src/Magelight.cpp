@@ -4277,7 +4277,8 @@ namespace Magelight {
             // No renderer = nothing to show: entering UI mode here would only
             // suspend the game's controls over an empty screen (field
             // 2026-09-03, the missed-kNewGame session). Refuse, loudly.
-            SKSE::log::warn("Magelight: UI mode refused — renderer not initialised yet (world not ready)");
+            SKSE::log::warn("Magelight: UI mode refused — renderer not initialised yet ({})",
+                            s_worldReady.load() ? "no in-game frame on the main thread yet" : "world not ready");
             Emit(HostEvent::UIModeRefused, uiView, 0, 0, "renderer not ready");
             return;
         }
@@ -10345,11 +10346,17 @@ float4 ps_straight(VSOut i) : SV_Target {
         const bool onMain = tid == s_mainThreadId;
         s_mainPresenting.store(onMain);
         // Gameplay frames that never come from the main thread mean no page can open; the log says so once, since the
-        // gate below returns before the foreign-thread warning.
-        static MainThread::ForeignRun s_foreignRun;
-        if (!s_renderInit && s_foreignRun.Note(onMain, s_worldReady.load(), s_loadingMenuOpen.load(), tid))
-            SKSE::log::warn("Magelight: no page can open - in-game frames come from thread {}, not the main thread {}, "
-                            "so Ultralight never starts", tid, s_mainThreadId.load());
+        // gate below returns before the foreign-thread warning. The loading screen's thread and this one can present at
+        // once at the ends of a load: a frame that finds the run taken skips it.
+        if (!s_renderInit && !s_renderDead.load()) {
+            static std::mutex s_foreignRunLock;
+            static MainThread::ForeignRun s_foreignRun;
+            std::unique_lock runLock(s_foreignRunLock, std::try_to_lock);
+            if (runLock.owns_lock() &&
+                s_foreignRun.Note(onMain, s_worldReady.load(), s_loadingMenuOpen.load() || s_mainMenuOpen.load(), tid))
+                SKSE::log::warn("Magelight: no page can open - in-game frames come from thread {}, not the main thread {}, "
+                                "so Ultralight never starts", tid, s_mainThreadId.load());
+        }
         if (onMain && TakePageInitFailure()) return;
         // World-ready FALLBACK (0.17.9): SKSEVR never delivered kNewGame for
         // an Alternate Perspective new game (field 2026-09-03: SKSE dispatched
@@ -12005,7 +12012,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                             "and the game window both name it", engine, load);
             break;
         case MainThread::Verdict::kDisagree:
-            SKSE::log::warn("Magelight: main thread kept at {} (the load thread); the engine names {}, the game "
+            SKSE::log::info("Magelight: main thread kept at {} (the load thread); the engine names {}, the game "
                             "window {}", load, engine, window);
             break;
         case MainThread::Verdict::kKeep:

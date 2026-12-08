@@ -26,17 +26,18 @@ namespace Magelight::MainThread {
         return engine == load ? Verdict::kKeep : Verdict::kAdopt;
     }
 
-    // In-game frames in a row from one thread other than the main thread, with the world ready and no loading screen
-    // up, before the host says why no page can open (about ten seconds at 60 fps).
+    // In-game frames in a row from one thread other than the main thread, with the world ready and neither a loading
+    // screen nor the main menu up (their frames can come from another thread), before the host says why no page can
+    // open: about ten seconds at 60 fps.
     inline constexpr int kForeignRunBeforeWarning = 600;
 
-    // Counts that run: a frame on the main thread, a loading screen or a world not ready yet ends it; a frame from a
-    // thread other than the run's starts a new one. Returns true once, on the frame that completes it.
+    // Counts that run: a frame on the main thread, a loading screen or the main menu, or a world not ready yet ends it;
+    // a frame from a thread other than the run's starts a new one. Returns true once, on the frame that completes it.
     class ForeignRun {
     public:
-        bool Note(bool onMain, bool worldReady, bool loadingScreen, std::uint32_t tid)
+        bool Note(bool onMain, bool worldReady, bool otherScreen, std::uint32_t tid)
         {
-            if (onMain || !worldReady || loadingScreen) {
+            if (onMain || !worldReady || otherScreen) {
                 count_ = 0;
                 return false;
             }
