@@ -1,0 +1,27 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "linux-clang-cl",
+      "displayName": "Release, cross-built on Linux with clang-cl against an xwin splat",
+      "description": "Needs VCPKG_ROOT and MAGELIGHT_CROSS_TOOLCHAIN (a CMake toolchain file for clang-cl, lld-link and the splat)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/../build/fallout4",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+        "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "$env{MAGELIGHT_CROSS_TOOLCHAIN}",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/triplets",
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-clangcl",
+        "VCPKG_HOST_TRIPLET": "x64-linux",
+        "VCPKG_INSTALL_OPTIONS": "--allow-unsupported"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "linux-clang-cl",
+      "configurePreset": "linux-clang-cl"
+    }
+  ]
+}

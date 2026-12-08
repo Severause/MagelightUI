@@ -1,0 +1,25 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg/master/scripts/vcpkg.schema.json",
+  "name": "commonlibf4rd",
+  "version-date": "2026-10-04",
+  "port-version": 0,
+  "description": "CommonLibF4RD, pinned to Zzyxz/CommonLibF4RD b092bcc: F4SE plugin library for Fallout 4 1.10.163, 1.10.984 and 1.11.x.",
+  "homepage": "https://github.com/Zzyxz/CommonLibF4RD",
+  "license": "MIT",
+  "supports": "windows & x64",
+  "dependencies": [
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    },
+    {
+      "name": "vcpkg-cmake-config",
+      "host": true
+    },
+    "boost-stl-interfaces",
+    "fmt",
+    "rsm-mmio",
+    "spdlog",
+    "zydis"
+  ]
+}
