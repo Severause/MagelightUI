@@ -1,0 +1,216 @@
+// Fallout 4's side of the host: input. The engine hands each frame's events to its receivers (PlayerControls,
+// MenuControls, UI); all three are hooked. A page's hotkeys are read there, and while a page holds UI mode the mouse
+// goes to the page and the game is handed no key, button, stick or pointer event but the releases of what was already
+// down. Typing rides the window's key messages, as on Skyrim. Included by src/Magelight.cpp, inside namespace
+// Magelight's unnamed namespace.
+
+        using InputProcessingFn = void (*)(RE::BSInputEventReceiver*, const RE::InputEvent*);
+        constexpr int kReceivers = 3;
+        constexpr const char* kReceiverNames[kReceivers] = { "PlayerControls", "MenuControls", "UI" };
+        InputProcessingFn s_origInputProcessing[kReceivers]{};
+
+        // the events of the batch being handed round that the game still gets while a page holds UI mode
+        std::vector<const RE::InputEvent*> s_passToGame;
+        // (device << 32 | id) of the keys and buttons down outside UI mode: their releases are the game's
+        std::unordered_set<std::uint64_t> s_downInGame;
+        bool s_wasFocused = false;
+
+        // The DirectInput code of a virtual key, the numbering hotkeys are bound in. 0: none.
+        std::uint32_t DikOfVk(std::uint32_t vk)
+        {
+            const std::uint32_t scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) & 0xFF;
+            if (!scan) return 0;
+            switch (vk) {
+            case VK_PRIOR: case VK_NEXT: case VK_END: case VK_HOME: case VK_LEFT: case VK_UP: case VK_RIGHT: case VK_DOWN:
+            case VK_INSERT: case VK_DELETE: case VK_DIVIDE: case VK_RCONTROL: case VK_RMENU: case VK_LWIN: case VK_RWIN:
+            case VK_APPS:
+                return scan | 0x80;
+            default:
+                return scan;
+            }
+        }
+
+        void QueueMouseButton(std::uint32_t id, bool down, bool up)
+        {
+            const LPARAM pos = PackCursorPos();
+            switch (id) {
+            case 0:
+                if (down) { QueueInput(WM_LBUTTONDOWN, 0, pos); s_mouseDown.store(true); }
+                else if (up) { QueueInput(WM_LBUTTONUP, 0, pos); s_mouseDown.store(false); }
+                break;
+            case 1:
+                if (down) QueueInput(WM_RBUTTONDOWN, 0, pos);
+                else if (up) QueueInput(WM_RBUTTONUP, 0, pos);
+                break;
+            case 2:
+                if (down) QueueInput(WM_MBUTTONDOWN, 0, pos);
+                else if (up) QueueInput(WM_MBUTTONUP, 0, pos);
+                break;
+            case 3:
+            case 4:
+                if (down) QueueInput(WM_XBUTTONDOWN, MAKEWPARAM(0, id == 3 ? XBUTTON1 : XBUTTON2), pos);
+                else if (up) QueueInput(WM_XBUTTONUP, MAKEWPARAM(0, id == 3 ? XBUTTON1 : XBUTTON2), pos);
+                break;
+            case 8:
+                if (down) QueueInput(WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), pos);
+                break;
+            case 9:
+                if (down) QueueInput(WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<WORD>(-WHEEL_DELTA)), pos);
+                break;
+            default:
+                break;
+            }
+        }
+
+        void LogInputEvent(int receiver, const RE::InputEvent& e)
+        {
+            static int s_left = 60;
+            if (s_left <= 0) return;
+            --s_left;
+            const auto* b = e.As<RE::ButtonEvent>();
+            Log::info("Magelight: input via {}: type {} device {} id {} value {:.2f} held {:.2f} timeCode {}",
+                kReceiverNames[receiver], static_cast<int>(*e.eventType), static_cast<int>(*e.device),
+                b ? b->idCode : -1, b ? b->value : 0.0f, b ? b->heldDownSecs : 0.0f, e.timeCode);
+        }
+
+        // Once per batch, whichever receiver gets it first. Main thread.
+        void ObserveBatch(int receiver, const RE::InputEvent* head)
+        {
+            const bool focused = s_focused.load() && !s_renderDead.load();
+            const std::uint64_t now = GetTickCount64();
+            if (focused && !s_wasFocused) {
+                const auto session = s_keySession.load();
+                if (session != s_lostKeysSession) {
+                    s_lostKeysSession = session;
+                    s_lostKeys.Begin(s_windowKeyPresses.load(), s_windowKeyRepeats.load(), Input::RepeatTiming::OfWindows());
+                    LogKeyFocus("at UI mode entry");
+                }
+            }
+            s_wasFocused = focused;
+            s_passToGame.clear();
+            for (const auto* e = head; e; e = e->next) {
+                if (const auto* b = e->As<RE::ButtonEvent>()) {
+                    const auto device = *b->device;
+                    const auto id = static_cast<std::uint32_t>(b->idCode);
+                    const bool down = b->value != 0.0f && b->heldDownSecs == 0.0f;
+                    const bool up = b->value == 0.0f;
+                    const std::uint64_t key = (static_cast<std::uint64_t>(device) << 32) | id;
+                    if (down || up) LogInputEvent(receiver, *e);
+                    if (!focused) {
+                        if (down) s_downInGame.insert(key);
+                        else if (up) s_downInGame.erase(key);
+                        if (down && device == RE::INPUT_DEVICE::kKeyboard) {
+                            if (const std::uint32_t dik = DikOfVk(id)) {
+                                if (dik == s_toggleKey.load()) ToggleVisible();
+                                else Api4::DispatchHotkey(dik);
+                            }
+                        }
+                        continue;
+                    }
+                    if (up && s_downInGame.erase(key)) s_passToGame.push_back(e);
+                    if (device == RE::INPUT_DEVICE::kMouse) {
+                        QueueMouseButton(id, down, up);
+                    } else if (device == RE::INPUT_DEVICE::kKeyboard && (down || up)) {
+                        const std::uint32_t dik = DikOfVk(id);
+                        if (dik && dik < 0x100) s_lostKeys.Note(static_cast<std::uint8_t>(dik), down, now);
+                        // Escape closes from here too, whether or not the window hears keys: the same exit, once.
+                        if (down && id == VK_ESCAPE && !EscapeCapturedByUiView()) {
+                            Log::info("Magelight: Escape via the input receivers - leaving UI mode");
+                            GameTask::Post([]() { SetUIMode(false); });
+                        }
+                    }
+                } else if (const auto* mm = e->As<RE::MouseMoveEvent>()) {
+                    if (!focused || (!mm->mouseInputX && !mm->mouseInputY)) continue;
+                    const int bw = s_backbufferW.load(), bh = s_backbufferH.load();
+                    if (Game::CursorPos c; Game::GetCursor(c) && bw > 0 && bh > 0) {
+                        c.x = std::clamp(c.x + static_cast<float>(mm->mouseInputX), 0.0f, static_cast<float>(bw - 1));
+                        c.y = std::clamp(c.y + static_cast<float>(mm->mouseInputY), 0.0f, static_cast<float>(bh - 1));
+                        Game::SetCursor(c);
+                    }
+                    QueueInput(WM_MOUSEMOVE, 0, PackCursorPos(mm->mouseInputX, mm->mouseInputY));
+                } else if (focused) {
+                    const auto type = *e->eventType;
+                    if (type != RE::INPUT_EVENT_TYPE::kCursorMove && type != RE::INPUT_EVENT_TYPE::kChar &&
+                        type != RE::INPUT_EVENT_TYPE::kThumbstick)
+                        s_passToGame.push_back(e);   // a device connecting, say
+                }
+            }
+            if (focused) {
+                static std::uint64_t s_asked = 0;
+                if (now - s_asked >= 1000) { s_asked = now; AskKeyMessages(); }
+                if (s_keyFallback) s_lostKeys.Poll(s_windowKeyPresses.load(), s_windowKeyRepeats.load(), now, PassLostKey);
+            } else {
+                GiveKeyMessagesBack();
+            }
+        }
+
+        void ProcessInput(int receiver, RE::BSInputEventReceiver* self, const RE::InputEvent* head)
+        {
+            GameTask::Scope pumpScope;
+            // The receivers are handed the same list one after the other: the first to see it reads it for the host.
+            // A later receiver more than 2 ms on starts a batch too: the first one is not called every frame.
+            static const RE::InputEvent* s_batchHead = nullptr;
+            static std::uint32_t s_batchTime = 0;
+            static int s_batchFirst = -1;
+            static std::uint64_t s_batchNo = 0;
+            static std::chrono::steady_clock::time_point s_batchAt{};
+            const std::uint32_t time = head ? head->timeCode : 0;
+            const auto at = std::chrono::steady_clock::now();
+            if (receiver == s_batchFirst || s_batchFirst < 0 || head != s_batchHead || time != s_batchTime ||
+                at - s_batchAt > std::chrono::milliseconds(2)) {
+                s_batchFirst = receiver;
+                s_batchHead = head;
+                s_batchTime = time;
+                s_batchAt = at;
+                ++s_batchNo;
+                ObserveBatch(receiver, head);
+            }
+            {
+                static bool s_seen[kReceivers]{};
+                if (!s_seen[receiver]) {
+                    s_seen[receiver] = true;
+                    Log::info("Magelight: input receiver {} is called (batch {}, thread {})", kReceiverNames[receiver], s_batchNo,
+                        GetCurrentThreadId());
+                }
+            }
+            const auto orig = s_origInputProcessing[receiver];
+            if (!orig) return;
+            if (!(s_focused.load() && !s_renderDead.load())) {
+                orig(self, head);
+                return;
+            }
+            // The game's own list, relinked to the events it still gets, and put back after the call.
+            struct Link { RE::InputEvent* event; RE::InputEvent* next; };
+            std::vector<Link> saved;
+            RE::InputEvent* first = nullptr;
+            RE::InputEvent* last = nullptr;
+            for (const auto* e : s_passToGame) {
+                auto* m = const_cast<RE::InputEvent*>(e);
+                saved.push_back({ m, m->next });
+                if (last) last->next = m;
+                else first = m;
+                last = m;
+            }
+            if (last) last->next = nullptr;
+            orig(self, first);
+            for (const auto& link : saved) link.event->next = link.next;
+        }
+
+        void Hook_PlayerInput(RE::BSInputEventReceiver* self, const RE::InputEvent* head) { ProcessInput(0, self, head); }
+        void Hook_MenuInput(RE::BSInputEventReceiver* self, const RE::InputEvent* head) { ProcessInput(1, self, head); }
+        void Hook_UiInput(RE::BSInputEventReceiver* self, const RE::InputEvent* head) { ProcessInput(2, self, head); }
+
+        void InstallKeyboardMute()
+        {
+            static bool s_done = false;
+            if (s_done) return;
+            s_done = true;
+            REL::Relocation<std::uintptr_t> player{ RE::VTABLE::PlayerControls[0] };
+            REL::Relocation<std::uintptr_t> menus{ RE::VTABLE::MenuControls[0] };
+            REL::Relocation<std::uintptr_t> ui{ RE::VTABLE::UI[0] };
+            s_origInputProcessing[0] = reinterpret_cast<InputProcessingFn>(player.write_vfunc(0, &Hook_PlayerInput));
+            s_origInputProcessing[1] = reinterpret_cast<InputProcessingFn>(menus.write_vfunc(0, &Hook_MenuInput));
+            s_origInputProcessing[2] = reinterpret_cast<InputProcessingFn>(ui.write_vfunc(0, &Hook_UiInput));
+            Log::info("Magelight: input receivers hooked (PlayerControls, MenuControls, UI): the game gets no input while "
+                            "a page holds UI mode");
+        }

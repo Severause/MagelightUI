@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Stage a cross-built Skyrim host as build.ps1 stages a Windows one: <build>/stage, laid out as Data.
+"""Stage a cross-built host as build.ps1 stages a Windows one: <build>/stage, laid out as Data.
 
-    python3 tools/stage.py <build dir> [--examples]
+    python3 tools/stage.py <build dir> [--game skyrim|fallout4] [--examples]
 
 Not done here: Magelight.pex (no Papyrus compiler is run) and the npm build of examples that have one.
 """
@@ -19,6 +19,7 @@ RENAMES = {
     "Ultralight.dll": "Magelight1.dll",
     "WebCore.dll": "MgWCore.dll",
 }
+EXTENDER_FOLDER = {"skyrim": "SKSE", "fallout4": "F4SE"}
 HOST_VIEWS = ("gate", "keyboard", "launcher")
 DEV_VIEWS = ("probe", "app")
 EXAMPLE_DIRS_LEFT_OUT = ("node_modules", "src", "scripts", ".vite")
@@ -46,6 +47,7 @@ def fresh_dir(path: Path) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("build_dir", type=Path)
+    parser.add_argument("--game", choices=tuple(EXTENDER_FOLDER), default="skyrim")
     parser.add_argument("--examples", action="store_true", help="also stage the dev views and examples/<ModId>")
     args = parser.parse_args()
 
@@ -59,7 +61,7 @@ def main() -> int:
         return 1
 
     stage = build / "stage"
-    plugins = stage / "SKSE" / "Plugins"
+    plugins = stage / EXTENDER_FOLDER[args.game] / "Plugins"
     runtime = plugins / "Magelight"
     runtime.mkdir(parents=True, exist_ok=True)
 
@@ -90,7 +92,9 @@ def main() -> int:
             shutil.copy2(page, views)
 
     shutil.copytree(ROOT / "assets", runtime, dirs_exist_ok=True)
-    shutil.copytree(ROOT / "interface", stage / "Interface", dirs_exist_ok=True)
+    # the engine menus' blank movie: Skyrim's only (Fallout 4 opens no engine menu)
+    if args.game == "skyrim":
+        shutil.copytree(ROOT / "interface", stage / "Interface", dirs_exist_ok=True)
 
     licenses = fresh_dir(runtime / "license")
     shutil.copy2(ROOT / "LICENSE", licenses / "LICENSE.txt")
@@ -115,7 +119,8 @@ def main() -> int:
         if readme.parent.name != "license":
             readme.unlink()
 
-    print("  WARNING: Magelight.pex NOT staged (Papyrus is not compiled here)")
+    if args.game == "skyrim":
+        print("  WARNING: Magelight.pex NOT staged (Papyrus is not compiled here)")
     print(f"  Stage: {stage}  (install as a mod / copy into Data)")
     return 0
 
