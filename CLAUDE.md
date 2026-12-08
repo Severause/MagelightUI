@@ -81,6 +81,7 @@ tools/pageroot-test/        src/PageRootCore.h's containment, folder rules and d
 tools/a11y-test/            src/A11yCore.h's rules, then the page core's reader in Ultralight's WebKit (build.bat); ingame/ = MgA11yTest, a listener that logs every message (-DMG_TEST_PLUGINS=ON, README)
 tools/pagethread-test/      src/PageThreadCore.h: Decide, a replaced d3d11/dxgi, the handoff (no page frame dropped, the game thread never waits, a stuck page included), OwnedMutex released after a fault; src/CxxThrowCore.h: a thrown exception named and stopped at a mod's call, a fault not (build.bat)
 tools/load-test/            MgLoadTest, the in-game load kit for pageThread off and on (package.ps1 zips it; README has the protocol)
+tools/stage-load/           the staged Skyrim host loaded with no game and no runtime, under Wine: check_stage.ps1's last check for a Linux cross-build (check.py)
 docs/                       MANIFEST.md, CPP.md, SDK.md, PAPYRUS.md, VR_PRESENTER.md
 build.ps1                   build → C:\b\mgl (or MG_BUILD_DIR), stage → <that>\stage (namespaced runtime patch)
 ```

@@ -8,7 +8,11 @@ side of the game layer.
 in CommonLibF4RD's and F4SE's headers, not seen working. The first run's `Magelight.log` settles most of it; "The first
 test" says what to look for.
 
-Players need F4SE and CommonLibF4RD's Runtime Database, `Data/F4SE/Plugins/f4rd-runtime.bin`.
+Players need F4SE and CommonLibF4RD's Runtime Database, `Data/F4SE/Plugins/f4rd-runtime.bin`. The plugin needs it while
+it loads: CommonLibF4RD's headers resolve a game address (`fWorldGravity`) in every plugin's static initialisers and
+check it against the game's executable. Without the file the load ends with a `failed to open ... f4rd-runtime.bin`
+message. For the same reason the DLL cannot be loaded outside the game, so `tools/stage-load`, which loads the staged
+Skyrim host under Wine, has no Fallout 4 run.
 
 ## How the two games share one host
 
@@ -99,7 +103,8 @@ the mod list, Escape closes.
 | `input receivers hooked`, then `input receiver <name> is called` for each | Which receivers the engine really calls, and on which thread |
 | `input via <receiver>: device .. value .. held ..` | How this runtime reports presses and releases (the first 40; a key's id is never logged) |
 | `menu '<name>' seen` | The real menu names, `MainMenu` and `LoadingMenu` among them or not |
-| `main thread <id>` and `present thread now <id>` | Pages run only on frames the plugin's load thread presents. If gameplay presents from another thread, nothing draws, and `frame on foreign thread` or no render-init line says so |
+| `main thread <id>` and `present thread now <id>` | Pages run only on frames the plugin's load thread presents |
+| `no page can start - the world is ready, but ... every frame has been presented by thread <id>` | Gameplay is presented from another thread than the plugin loaded on, so nothing will draw. The gate needs a Fallout 4 answer for which thread owns the pages |
 | `world ready`, then the renderer's start lines | Ultralight started on the game's device |
 | `the game holds the keyboard exclusively ... key messages on` | Fallout 4 keeps keys from the window, and the host turned them on for the page |
 | `key scan ... reached DirectInput but not the window - passed on` | The window still hears no keys; they are passed on from the engine's events |
