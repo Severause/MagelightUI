@@ -6942,7 +6942,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         td.SampleDesc.Count = 1;
         td.Usage = D3D11_USAGE_IMMUTABLE;
         td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        D3D11_SUBRESOURCE_DATA sub{ img.px.data(), static_cast<UINT>(img.w) * sizeof(std::uint32_t), 0 };
+        D3D11_SUBRESOURCE_DATA sub{ img.px.data(), static_cast<UINT>(img.w * sizeof(std::uint32_t)), 0 };
         if (FAILED(s_device->CreateTexture2D(&td, &sub, &out.tex))) return false;
         if (FAILED(s_device->CreateShaderResourceView(out.tex, nullptr, &out.srv))) {
             out.tex->Release();

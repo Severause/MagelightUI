@@ -34,6 +34,17 @@ find_package(nlohmann_json CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(CommonLibSSE CONFIG REQUIRED)
 
+# A case-sensitive file system has the Windows SDK's import libraries under lowercase names.
+get_target_property(_clib_links CommonLibSSE::CommonLibSSE INTERFACE_LINK_LIBRARIES)
+set(_clib_links_lower "")
+foreach(_lib IN LISTS _clib_links)
+    if(_lib MATCHES "^[A-Za-z0-9]+\\.lib$")
+        string(TOLOWER "${_lib}" _lib)
+    endif()
+    list(APPEND _clib_links_lower "${_lib}")
+endforeach()
+set_target_properties(CommonLibSSE::CommonLibSSE PROPERTIES INTERFACE_LINK_LIBRARIES "${_clib_links_lower}")
+
 set(PLUGIN_NAME "${PROJECT_NAME}")
 set(PLUGIN_AUTHOR "Severause")
 set(PLUGIN_VERSION "${PROJECT_VERSION}")
@@ -121,6 +132,10 @@ set_source_files_properties(${MAGELIGHT_PLATFORM_SOURCES} PROPERTIES
     SKIP_PRECOMPILE_HEADERS ON
     COMPILE_OPTIONS "/wd5043"
 )
+# clang-cl: wrl.h, which the font loader includes, parses only with MSVC's delayed template parsing.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    set_property(SOURCE ${MAGELIGHT_PLATFORM_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "/Zc:twoPhase-")
+endif()
 
 target_link_directories(${PROJECT_NAME} PRIVATE ${ULTRALIGHT_DIR}/lib)
 

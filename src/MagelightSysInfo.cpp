@@ -86,11 +86,11 @@ namespace Magelight::SysInfo {
         std::string CpuBrand()
         {
             int regs[4]{};
-            __cpuid(regs, static_cast<int>(0x80000000));
+            __cpuidex(regs, static_cast<int>(0x80000000), 0);
             if (static_cast<unsigned>(regs[0]) < 0x80000004u) return "unknown CPU";
             char brand[49]{};
             for (unsigned leaf = 0; leaf < 3; ++leaf) {
-                __cpuid(regs, static_cast<int>(0x80000002u + leaf));
+                __cpuidex(regs, static_cast<int>(0x80000002u + leaf), 0);
                 std::memcpy(brand + leaf * 16, regs, 16);
             }
             const std::string s = Trimmed(brand);
