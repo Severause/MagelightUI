@@ -39,6 +39,14 @@ namespace Magelight::Game
     [[nodiscard]] bool ControlsReady();
     void AllowTextInput(bool allow);
     [[nodiscard]] std::uint32_t TextEntryCount();   // the game's own text fields and every AllowTextInput(true)
+    // The controls UI mode takes from the game, and gives back. fightingToo: with no menu of the host's open, whose
+    // input context would keep attack and block from the game. Game thread.
+    void SuspendControls(bool suspend, bool fightingToo);
+    // a few times a second while ControlsWatchDue; ForgetFreeCameraCopy at a load
+    [[nodiscard]] bool ControlsWatchDue();
+    void WatchFreeCameraCopy();
+    void ForgetFreeCameraCopy();
+    [[nodiscard]] std::string InputContextStackText();   // bottom to top, for the gamepad trace
 
     [[nodiscard]] bool RendererReady();
     // engine-owned, never Released
