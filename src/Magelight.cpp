@@ -9664,6 +9664,29 @@ float4 ps_straight(VSOut i) : SV_Target {
     // An OwnedMutex: a fault in a frame runs no destructor (/EHsc), so the frame's SEH guard gives it back.
     static PageThread::OwnedMutex s_presentMutex;
 
+    // Pages start only on a frame the plugin's load thread presents (invariant 1). A game that presents its gameplay
+    // from another thread never starts them and nothing else says so: one line, after five seconds of such frames with
+    // the world ready and no loading screen up (those present from a thread of their own).
+    static void NoteFramesOffMainThread(bool onMain, DWORD tid)
+    {
+        static std::atomic<std::uint64_t> s_since{ 0 };   // GetTickCount64 at the run's first frame; 0: no run
+        static std::atomic<bool> s_logged{ false };
+        if (s_logged.load()) return;
+        if (onMain || s_renderInit || !s_worldReady.load() || s_loadingMenuOpen.load()) {
+            s_since.store(0);
+            return;
+        }
+        const std::uint64_t now = GetTickCount64();
+        const std::uint64_t since = s_since.load();
+        if (!since) {
+            s_since.store(now);
+            return;
+        }
+        if (now - since < 5000 || s_logged.exchange(true)) return;
+        Log::warn("Magelight: no page can start - the world is ready, but for 5 s every frame has been presented by "
+                        "thread {}, not the thread the plugin loaded on ({}), the only one pages run on", tid, s_mainThreadId);
+    }
+
     // noinline: under clang-cl its SEH guard catches a fault only in a frame below the guard's own
     __declspec(noinline) static void FrameWork(IDXGISwapChain* sc)
     {
@@ -9689,6 +9712,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         // Taken: this frame already passed the page fiber by, so the next one starts Ultralight, as after a refusal.
         const bool onMain = tid == s_mainThreadId;
         s_mainPresenting.store(onMain);
+        NoteFramesOffMainThread(onMain, tid);
         if (onMain && TakePageInitFailure()) return;
         // World-ready FALLBACK (0.17.9): SKSEVR never delivered kNewGame for
         // an Alternate Perspective new game (field 2026-09-03: SKSE dispatched
