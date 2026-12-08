@@ -103,7 +103,6 @@ close pair: `open` is `UIMenuPopUpGeneric` and `close` is `UIMenuCancel`.
 ## Not built on Fallout 4
 
 - **The UI-pass composite:** views draw at Present, never in the game's UI pass (no carrier menu).
-- **The game's text-entry flag** is not raised.
 - **VR.**
 - **A Windows build:** there is no `build.ps1 -Fallout4` and no CI job. See "Building".
 

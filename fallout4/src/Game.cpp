@@ -100,8 +100,10 @@ namespace Magelight::Game
 
     bool ControlsReady() { return RE::ControlMap::GetSingleton() != nullptr; }
 
-    // not raised on this game yet: while a page holds UI mode the game gets no input at all (EngineKeyboard.inl)
-    void AllowTextInput(bool) {}
+    void AllowTextInput(bool allow)
+    {
+        if (auto* cm = RE::ControlMap::GetSingleton()) cm->SetTextEntryMode(allow);
+    }
 
     std::uint32_t TextEntryCount()
     {
