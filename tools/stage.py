@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Stage a cross-built host as build.ps1 stages a Windows one: <build>/stage, laid out as Data.
 
-    python3 tools/stage.py <build dir> [--game skyrim|fallout4] [--examples]
+    python3 tools/stage.py <build dir> [--game skyrim|fallout4] [--examples] [--pex Magelight.pex]
 
-Not done here: Magelight.pex (no Papyrus compiler is run) and the npm build of examples that have one.
+Not done here: the npm build of examples that have one, and the Papyrus compile. --pex stages a Magelight.pex compiled
+elsewhere from papyrus/Magelight.psc (Skyrim only).
 """
 import argparse
 import shutil
+import struct
 import sys
 from pathlib import Path
 
@@ -38,6 +40,21 @@ def patch_module_names(path: Path) -> None:
     print(f"  patched {path.name} ({total} name refs)")
 
 
+def stage_pex(source: Path, target: Path) -> None:
+    """Copies a compiled script without the source path, user name and machine name its header records."""
+    data = source.read_bytes()
+    if data[:4] != bytes.fromhex("fa57c0de"):
+        raise SystemExit(f"{source} is not a Skyrim compiled script")
+    at = 16   # magic, version, game id, compile time
+    header = bytearray(data[:at])
+    for neutral in (b"Magelight.psc", b"", b""):
+        (length,) = struct.unpack_from(">H", data, at)
+        at += 2 + length
+        header += struct.pack(">H", len(neutral)) + neutral
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(bytes(header) + data[at:])
+
+
 def fresh_dir(path: Path) -> Path:
     shutil.rmtree(path, ignore_errors=True)
     path.mkdir(parents=True)
@@ -49,7 +66,10 @@ def main() -> int:
     parser.add_argument("build_dir", type=Path)
     parser.add_argument("--game", choices=tuple(EXTENDER_FOLDER), default="skyrim")
     parser.add_argument("--examples", action="store_true", help="also stage the dev views and examples/<ModId>")
+    parser.add_argument("--pex", type=Path, help="a compiled papyrus/Magelight.psc to stage (Skyrim)")
     args = parser.parse_args()
+    if args.pex and args.game != "skyrim":
+        parser.error("--pex is Skyrim's")
 
     build = args.build_dir.resolve()
     host = build / "Magelight.dll"
@@ -119,8 +139,15 @@ def main() -> int:
         if readme.parent.name != "license":
             readme.unlink()
 
-    if args.game == "skyrim":
-        print("  WARNING: Magelight.pex NOT staged (Papyrus is not compiled here)")
+    shutil.rmtree(stage / "Scripts", ignore_errors=True)
+    shutil.rmtree(stage / "Source", ignore_errors=True)
+    if args.pex:
+        stage_pex(args.pex, stage / "Scripts" / "Magelight.pex")
+        (stage / "Source" / "Scripts").mkdir(parents=True)
+        shutil.copy2(ROOT / "papyrus" / "Magelight.psc", stage / "Source" / "Scripts")
+        print("  Papyrus: Magelight.pex staged")
+    elif args.game == "skyrim":
+        print("  WARNING: Magelight.pex NOT staged (pass --pex)")
     print(f"  Stage: {stage}  (install as a mod / copy into Data)")
     return 0
 
