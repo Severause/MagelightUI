@@ -25,8 +25,7 @@
 #include "PageStackCore.h"
 #include "A11yCore.h"
 
-#include <RE/Skyrim.h>
-#include <SKSE/SKSE.h>
+#include "Engine.h"
 
 #include "MagelightGameTask.h"   // after CommonLib, which must precede windows.h
 #include "PageThreadCore.h"      // the same

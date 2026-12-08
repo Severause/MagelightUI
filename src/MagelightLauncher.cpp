@@ -1,6 +1,6 @@
 // The mod list - see MagelightLauncher.h.
 
-#include <SKSE/SKSE.h>
+#include "Engine.h"
 
 #include "Magelight.h"
 #include "MagelightApi4.h"

@@ -102,7 +102,8 @@ add_library(${PROJECT_NAME} SHARED
 set_source_files_properties(src/MagelightFonts.rc PROPERTIES
     OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/fonts/DejaVuSans.ttf)
 
-target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+# src/skyrim: this game's side of the game layer (Engine.h; Game.cpp implements src/Game.h)
+target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/src/skyrim)
 # SYSTEM: the SDK's headers are third-party code (/external:W0). Their unreferenced-parameter
 # warnings (over a hundred per build) otherwise bury the host's own.
 target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE ${ULTRALIGHT_DIR}/include)

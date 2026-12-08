@@ -1,6 +1,6 @@
 // Manifest mods — see MagelightManifest.h and docs/MANIFEST.md.
 
-#include <SKSE/SKSE.h>
+#include "Engine.h"
 
 #include "Magelight.h"
 #include "MagelightLog.h"

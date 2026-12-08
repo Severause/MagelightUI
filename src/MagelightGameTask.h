@@ -21,7 +21,7 @@
 #include <thread>
 #include <utility>
 
-#include <SKSE/SKSE.h>
+#include "Engine.h"
 #include "Game.h"
 #include "MagelightLog.h"
 

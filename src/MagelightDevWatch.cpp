@@ -1,6 +1,6 @@
 // Dev loop hot reload — see MagelightDevWatch.h.
 
-#include <SKSE/SKSE.h>
+#include "Engine.h"
 
 #include "MagelightDevWatch.h"
 #include "MagelightLog.h"

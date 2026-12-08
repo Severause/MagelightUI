@@ -5,8 +5,7 @@
 #include "MagelightLog.h"
 #include "MagelightSysInfo.h"
 
-#include <RE/Skyrim.h>
-#include <SKSE/SKSE.h>   // CommonLib before windows.h
+#include "Engine.h"   // CommonLib before windows.h
 
 #include <windows.h>
 #include <dxgi.h>
@@ -159,16 +158,9 @@ namespace Magelight::SysInfo {
         return Narrow(out);
     }
 
-    void LogPlatform(const SKSE::LoadInterface* skse)
+    void LogPlatform(std::string_view game)
     {
-        const char* flavour = REL::Module::IsVR() ? "VR" : REL::Module::IsAE() ? "AE" : "SE";
-        std::string skseVer = "?";
-        if (skse) {
-            // Packed like the game's own version (8.8.12.4 bits, REL::Version::pack).
-            const auto v = REL::Version::unpack(skse->SKSEVersion());
-            skseVer = std::format("{}.{}.{}", v.major(), v.minor(), v.patch());
-        }
-        Log::info("Magelight: Skyrim {} {}, SKSE {}", flavour, REL::Module::get().version().string("."), skseVer);
+        Log::info("Magelight: {}", game);
         Log::info("Magelight: Windows {}", WindowsVersion());
         unsigned cores = 0, threads = 0;
         CpuCounts(cores, threads);

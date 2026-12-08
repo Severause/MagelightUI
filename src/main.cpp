@@ -134,7 +134,13 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
     Magelight::Papyrus::Register();   // before the runtime check: scripts must always find their natives
 
     Magelight::InstallCrashTelemetry();
-    Magelight::SysInfo::LogPlatform(a_skse);
+    {
+        const char* flavour = REL::Module::IsVR() ? "VR" : REL::Module::IsAE() ? "AE" : "SE";
+        // Packed like the game's own version (8.8.12.4 bits, REL::Version::pack).
+        const auto v = REL::Version::unpack(a_skse->SKSEVersion());
+        Magelight::SysInfo::LogPlatform(std::format("Skyrim {} {}, SKSE {}.{}.{}", flavour,
+                                                    REL::Module::get().version().string("."), v.major(), v.minor(), v.patch()));
+    }
 
     // Load the Ultralight runtime DLLs from Data/SKSE/Plugins/Magelight/ NOW,
     // before any delay-loaded import fires. If the runtime is missing the

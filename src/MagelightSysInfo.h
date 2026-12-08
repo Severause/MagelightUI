@@ -2,14 +2,13 @@
 
 #include <filesystem>
 #include <string>
-
-namespace SKSE { class LoadInterface; }
+#include <string_view>
 
 namespace Magelight::SysInfo {
 
-    // Game runtime and flavour, SKSE, Windows (or the Wine under Proton), CPU and RAM, one line each. Plugin load,
-    // main thread, after the crash telemetry is armed.
-    void LogPlatform(const SKSE::LoadInterface* skse);
+    // `game` (the runtime and its script extender, from the plugin entry), then Windows (or the Wine under Proton),
+    // CPU and RAM, one line each. Plugin load, main thread, after the crash telemetry is armed.
+    void LogPlatform(std::string_view game);
 
     // Every hardware graphics adapter with its VRAM and user-mode driver version, the one the game renders on
     // marked. kDataLoaded, main thread. DXGI is loaded from the system directory by full path, so a proxy

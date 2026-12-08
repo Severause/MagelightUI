@@ -129,6 +129,52 @@ namespace Magelight::Game
         return devices && devices->IsMouseBackground();
     }
 
+    namespace
+    {
+        struct Builtin { const char* name; RE::FormID id; };
+        // Skyrim.esm SNDR records — byte-verified against the ESM 2026-09-12;
+        // these seven are ALL the UIMenu* descriptors it carries.
+        constexpr Builtin kBuiltins[] = {
+            { "ok",       0x03C751 },   // UIMenuOKSD
+            { "click",    0x03C751 },   //   (alias)
+            { "cancel",   0x03C752 },   // UIMenuCancelSD
+            { "prevnext", 0x03C753 },   // UIMenuPrevNextSD
+            { "focus",    0x03C759 },   // UIMenuFocus
+            { "hover",    0x03C759 },   //   (alias)
+            { "open",     0x03F2BD },   // UIMenuBladeOpenSD
+            { "close",    0x03F2BF },   // UIMenuBladeCloseSD
+            { "inactive", 0x057F93 },   // UIMenuInactiveSD
+        };
+        // The whole vanilla UI*/ITM* family by EditorID (lowercased), so a page
+        // can say magelight.sound('UIJournalOpen') or 'ITMGoldUpSD' and get the
+        // exact sound the vanilla menu uses there. Generated — see the .inc.
+        constexpr Builtin kVanilla[] = {
+#include "MagelightSoundTable.inc"
+        };
+    }
+
+    std::uint32_t FindBuiltinSound(const std::string& lowercaseName)
+    {
+        for (const auto& b : kBuiltins) if (lowercaseName == b.name) return FindSound("Skyrim.esm", b.id);
+        for (const auto& b : kVanilla)  if (lowercaseName == b.name) return FindSound("Skyrim.esm", b.id);
+        return 0;
+    }
+
+    const char* BuiltinSoundNames() { return "ok click cancel prevnext focus hover open close inactive"; }
+
+    std::uint32_t FindSound(const std::string& plugin, std::uint32_t localFormId)
+    {
+        auto* dh = RE::TESDataHandler::GetSingleton();
+        if (!dh) return 0;
+        auto* f = dh->LookupForm(static_cast<RE::FormID>(localFormId), plugin);
+        return (f && f->Is(RE::FormType::SoundRecord)) ? f->GetFormID() : 0;
+    }
+
+    void PlaySound(std::uint32_t formId)
+    {
+        if (auto* am = RE::BSAudioManager::GetSingleton()) am->Play(formId);
+    }
+
     bool PlayerInLoadedWorld()
     {
         auto* pc = RE::PlayerCharacter::GetSingleton();
