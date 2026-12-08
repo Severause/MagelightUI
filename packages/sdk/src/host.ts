@@ -1,4 +1,4 @@
-import type { HostInfo, HostTheme } from './types.js';
+import type { FilesHelper, HostInfo, HostTheme } from './types.js';
 
 const absent: HostInfo = {
   version: '',
@@ -87,6 +87,20 @@ export const host = {
   announce(text: string, opts?: { assertive?: boolean }): void {
     const core = typeof window !== 'undefined' ? window.magelight : undefined;
     core?.a11y?.announce(text, opts);
+  },
+  /**
+   * Read-only access to the folders the mod's manifest names in `readFolders` (host 1.12.0; see `FilesHelper`).
+   * With no host or an older one every call rejects with the code `unavailable`; `host.can('readFolders')` tells
+   * whether the player left reads on.
+   */
+  get files(): FilesHelper {
+    const core = typeof window !== 'undefined' ? window.magelight : undefined;
+    if (core?.files) return core.files;
+    const no = () => {
+      const e = Object.assign(new Error('magelight.files is not available here'), { code: 'unavailable' });
+      return Promise.reject(e);
+    };
+    return { list: no, stat: no, read: no };
   },
   /** URL of a host-registered texture image (`RegisterTextureImage` name) */
   imageUrl(name: string): string {

@@ -52,7 +52,7 @@ namespace
         d.capabilities = "{\"gpu\":1}";
         d.dev = true;
         d.runtimeUrl = "\"file:///C:/x/\"";
-        d.sound = d.hostTheme = d.hitTest = d.ime = d.tooltips = d.gamepad = true;
+        d.sound = d.hostTheme = d.hitTest = d.ime = d.tooltips = d.gamepad = d.files = true;
         d.a11y = PC::A11yStart::Idle;
         return d;
     }
@@ -79,8 +79,11 @@ int main()
     Check(EndsWith(bare, "}") && EndsWith(full, "(0);}"), "the guard's block is closed last");
 
     // A host with no part's host half: the verbs are there and do nothing, and no part's script is installed.
-    Check(Has(bare, "sound:function(){},hostTheme:function(){},"), "without their host halves sound and hostTheme do nothing");
-    for (const char* channel : { "'__sound'", "'__hosttheme'", "'__ime'", "'__tooltip'", "'__gamepad'", "'__a11y'" })
+    Check(Has(bare, "sound:function(){},hostTheme:function(){},files:(function(){function no(){"),
+          "without their host halves sound and hostTheme do nothing, and files rejects");
+    Check(Has(bare, "e.code='unavailable';return Promise.reject(e);}return{list:no,stat:no,read:no};})(),"),
+          "files' three calls reject with the code 'unavailable'");
+    for (const char* channel : { "'__sound'", "'__hosttheme'", "'__ime'", "'__tooltip'", "'__gamepad'", "'__a11y'", "'__files'" })
         Check(!Has(bare, channel) && Has(full, channel), (std::string("only a host with that part names ") + channel).c_str());
     Check(Has(bare, pointer) && EndsWith(bare, (std::string(pointer) + "}").c_str()),
           "the pointer guard is every host's, and the bare core ends with it");
@@ -114,6 +117,12 @@ int main()
         Check(Has(theme, "hostTheme:function(o){try{__mlNative(id,'__hosttheme'") && Has(theme, "sound:function(){},") &&
                   !Has(theme, "data-ml-sound"),
               "hostTheme adds its verb and nothing of sound's");
+        const std::string files = with([](PC::Desc& d) { d.files = true; });
+        Check(Has(files, "m.on('__files',") && Has(files, "__mlNative(id,'__files',") && Has(files, "m.files={list:") &&
+                  Count(files, "'26'") == 2 && !Has(files, "data-ml-sound"),
+              "files adds the working calls under the same view id, and nothing of sound's");
+        Check(files.find("m.files={list:") < files.find(Magelight::Input::kPointerGuardScript),
+              "files replaces the stub before the other parts are installed");
     }
 
     // Every part, in the order a later one may rely on: window.magelight first, the reader last.

@@ -18,5 +18,8 @@ export type {
   GamepadScope,
   GamepadHelper,
   A11yHelper,
+  FilesHelper,
+  FileEntry,
+  FileStat,
 } from './types.js';
 export type { MockOptions } from './mock.js';

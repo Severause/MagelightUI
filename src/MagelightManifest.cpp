@@ -11,6 +11,7 @@
 #include "HotkeyNames.h"
 #include "LauncherCore.h"
 #include "PathTextCore.h"
+#include "ReadFolderCore.h"
 
 #include <nlohmann/json.hpp>
 
@@ -212,7 +213,8 @@ namespace Magelight::Manifest {
                 return;
             }
             const std::string topCtx = Magelight::SysInfo::ForLog(file) + " — ";
-            WarnUnknownKeys(j, { "modId", "name", "version", "minHost", "session", "network", "dev", "views", "cursor" }, topCtx);
+            WarnUnknownKeys(j, { "modId", "name", "version", "minHost", "session", "network", "dev", "views", "cursor",
+                                 "readFolders" }, topCtx);
             const std::string modId = MJStr(j, "modId", folder, topCtx);
             // The folder is the mod's identity: a manifest naming another
             // modId would take over that mod's slug, and with it the network
@@ -268,6 +270,46 @@ namespace Magelight::Manifest {
             // slug first and chose a policy keeps it, as it would by choosing after adopting.
             if (loopback && !(joined && Api4::NetworkPolicyChosen(mod)))
                 Api4::SetNetworkPolicy(mod, NetworkPolicy::LoopbackOnly);
+            // 1.12.0 "readFolders": [ "folder inside Data", ... ] - what the mod's pages may read with magelight.files
+            // (ReadFolderCore.h). Each folder is named in the log, so a player can see what a mod reads.
+            if (auto rf = j.find("readFolders"); rf != j.end()) {
+                std::vector<fs::path> folders;
+                if (!rf->is_array()) {
+                    SKSE::log::error("Magelight[manifest]: {}'readFolders' must be a list of folders inside Data - ignored",
+                                     topCtx);
+                } else {
+                    for (const auto& e : *rf) {
+                        if (!e.is_string()) {
+                            SKSE::log::error("Magelight[manifest]: {}readFolders: {} is not a folder name - ignored", topCtx,
+                                             e.dump());
+                            continue;
+                        }
+                        const std::string text = e.get<std::string>();
+                        fs::path cleaned;
+                        const char* why = text.size() > Magelight::ReadFolders::kMaxPathBytes
+                                              ? "the path is too long"
+                                              : Magelight::ReadFolders::EntryProblem(
+                                                    Magelight::PathText::FromUtf8(text).native(), cleaned);
+                        if (why) {
+                            SKSE::log::error("Magelight[manifest]: {}readFolders: '{}' refused - {}", topCtx, text, why);
+                            continue;
+                        }
+                        if (std::find(folders.begin(), folders.end(), cleaned) != folders.end()) continue;
+                        if (folders.size() >= Magelight::ReadFolders::kMaxFolders) {
+                            SKSE::log::error("Magelight[manifest]: {}readFolders: more than {} folders - '{}' and the rest "
+                                             "ignored", topCtx, Magelight::ReadFolders::kMaxFolders, text);
+                            break;
+                        }
+                        std::error_code ec;
+                        const fs::path full = Magelight::GameRootPath() / L"Data" / cleaned;
+                        SKSE::log::info("Magelight[manifest]: '{}' pages may read Data\\{}{}", modId,
+                                        Magelight::PathText::ToUtf8(cleaned),
+                                        fs::is_directory(full, ec) ? "" : " (not there yet)");
+                        folders.push_back(std::move(cleaned));
+                    }
+                }
+                if (!folders.empty()) Api4::SetReadFolders(mod, std::move(folders));
+            }
             // 0.31.0: the mod's default cursor, before the views exist so each one is created with it.
             if (auto c = j.find("cursor"); c != j.end()) {
                 Magelight::CursorSet set;

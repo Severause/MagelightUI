@@ -59,6 +59,7 @@ references must live inside the folder (relative paths only, no `..`).
 | `minHost` | `0.0.0` | Refused with a log line if the running Magelight is older |
 | `session` | `isolated` | `isolated`: this mod's own localStorage/IndexedDB jar under `Magelight-cache/<modId>/`. `default`: the shared jar (only if you must share with a v1-v3 consumer; scripts then cannot drive the mod, since that jar holds plugins' storage). A manifest whose `modId` equals a plugin's custom session name is refused |
 | `network` | `file` | Host 0.30.0+. What the mod's pages may reach. `file`: files under `Data\Magelight`, registered page folders and the host's runtime folder, nothing over the network. `loopback`: also `http(s)` and `ws(s)` to this machine (`localhost`, `127.0.0.1`), e.g. a companion app's local server. `any` is refused with a log line and the mod stays file-only: internet reach is a plugin's call (C++ `SetNetworkPolicy`). Before 0.30.0 every page could reach loopback; a mod that relied on that now declares `"loopback"` |
+| `readFolders` | — | Host 1.12.0+. Folders inside the game's `Data` folder that the mod's pages may list and read with `magelight.files` (see "Reading files"), e.g. `["SKSE/Plugins/MyTool/data"]`. Relative to `Data`, `/` or `\`; no `..`, drive, stream or device name; not `Data` itself, `SKSE` or `SKSE/Plugins` (too wide: they hold every SKSE plugin's settings); at most 16. Each folder is named in the log at load. Read-only |
 | `views.<name>.path` | required | Page, relative to the mod folder |
 | `layer` | `panel` | `hud` < `panel` < `popup` < `system` (z-order tier; `hud` never takes UI mode) |
 | `anchor` | `top-left` | `top-left` `top-right` `bottom-left` `bottom-right` — `x`/`y` offset from that corner |
@@ -170,6 +171,44 @@ The list is a launcher and nothing more: it draws no settings for you. `QueryCap
 `__MAGELIGHT__.capabilities.launcher`) is 1 while the player can open the list, and 0 when `Magelight.json` turned
 the list off, or turned the toggle key off with no chord set for this runtime. It does not say whether a player
 with only a controller can reach the list: with the key on and no chord set it is 1 on VR too.
+
+## Reading files
+
+A page cannot `fetch()` files (the network policy is a Content-Security-Policy, see `docs/SDK.md`, "What a page can
+reach"). Since 1.12.0 a manifest mod that needs data from another folder names it, and its pages read it through the
+page core:
+
+```json
+{ "modId": "MyViewer", "minHost": "1.12.0", "readFolders": ["SKSE/Plugins/MyTool/data"], "views": { ... } }
+```
+
+```js
+const { entries, truncated } = await magelight.files.list('SKSE/Plugins/MyTool/data');
+const info = await magelight.files.stat('SKSE/Plugins/MyTool/data/state.json');   // { dir, size, modified }
+const text = await magelight.files.read('SKSE/Plugins/MyTool/data/state.json');
+const bytes = await magelight.files.read('SKSE/Plugins/MyTool/data/icon.png', { as: 'base64' });
+```
+
+- **Paths** are relative to `Data` and must lie inside a folder `readFolders` names (the folder itself can be listed).
+  `modified` is milliseconds since 1970; poll `stat` to see a file change. The host reads through the game's own view
+  of `Data`, so files another mod installs through a mod manager are there.
+- **Read-only, and bounded.** No writes, no deletes. A read takes at most 8 MB, a listing returns at most 4096 entries
+  (sorted by name, `truncated` when there were more), and a view may have 16 requests waiting. Text is UTF-8 (a byte
+  order mark dropped, invalid bytes read as U+FFFD); anything else, read as `base64`. The reads run on a thread of
+  their own, never the game's, so a slow disk does not stall the game.
+- **Links.** A folder link (a junction or symbolic link) inside a declared folder is refused, so a page cannot be led
+  out of it; the declared folder itself and a file may be links (some mod managers deploy every file as one).
+- **Refusals** reject the promise with an `Error` whose `code` says why: `unavailable` (no host, or one older than
+  1.12.0), `off` or `denied` (the player turned reads off), `not-declared`, `outside`, `bad-path`, `bad-request`,
+  `busy`, `not-found`, `not-a-folder`, `not-a-file`, `too-large`, `link`, `io`.
+- **What it does not change.** Reads give a page data, not reach: what it can send anywhere is still its `network`
+  policy, and a manifest can never ask for the internet. A folder you name may still hold things a player would not
+  want read, such as another mod's settings with an API key in them: name the narrowest folder that holds your data.
+- **The player's say** (`Magelight.json`): `"readFolders": false` turns reads off for every mod, and
+  `"readFolders": { "deny": ["MyViewer"] }` for the mods named. `QueryCapability("readFolders")` (a page:
+  `__MAGELIGHT__.capabilities.readFolders`) is 0 while reads are off for everyone.
+- **Older hosts** log `readFolders` as an unknown key, and `magelight.files` is not there: guard with
+  `magelight.files` (or the SDK's `host.files`, which rejects `unavailable`), or set `minHost`.
 
 ## Sessions
 

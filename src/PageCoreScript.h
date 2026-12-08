@@ -19,11 +19,16 @@
 #include "InputCore.h"
 #include "TooltipScript.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
 
 namespace Magelight::PageCore {
+
+    // The largest '__files' request the page core sends, in UTF-8 bytes: the host drops a longer one unanswered
+    // (ReadFolders::kMaxRequestBytes, which MagelightFiles.cpp checks is the same).
+    inline constexpr std::size_t kFilesMaxRequestBytes = 2048;
 
     // The accessibility reader: left out, installed idle (it starts on '__a11y' "on"), or installed started.
     enum class A11yStart { Absent, Idle, Started };
@@ -47,6 +52,7 @@ namespace Magelight::PageCore {
         bool ime = false;         // ImeScript.h ('__ime')
         bool tooltips = false;    // TooltipScript.h ('__tooltip')
         bool gamepad = false;     // GamepadScript.h ('__gamepad')
+        bool files = false;       // magelight.files ('__files', MagelightFiles.h); off, its calls reject 'unavailable'
         A11yStart a11y = A11yStart::Absent;   // A11yScript.h ('__a11y')
     };
 
@@ -74,6 +80,9 @@ namespace Magelight::PageCore {
         // 0.31.9: magelight.hostTheme({v:1,keyboard:{..},cursor:{..}}) or (null) -> the reserved '__hosttheme' channel
         out += d.hostTheme ? "hostTheme:function(o){try{__mlNative(id,'__hosttheme',o==null?'':JSON.stringify(o));}catch(e){}},"
                            : "hostTheme:function(){},";
+        // 1.12.0: magelight.files, replaced below by the working one when the host has it.
+        out += "files:(function(){function no(){var e=new Error('magelight.files is not available here');e.code='unavailable';"
+               "return Promise.reject(e);}return{list:no,stat:no,read:no};})(),";
         out +=
             "on:function(ch,fn){(subs[ch]=subs[ch]||[]).push(fn);var b=buf[ch];if(b){delete buf[ch];for(var i=0;i<b.length;i++){try{fn(b[i]);}catch(e){console.error('[magelight] replay for '+ch+' threw',e);}}}"
             "return function(){window.magelight.off(ch,fn);};},"
@@ -96,6 +105,25 @@ namespace Magelight::PageCore {
                 "document.addEventListener('mouseover',function(ev){var t=up(ev.target,'data-ml-sound-hover');if(t===last)return;last=t;if(!t)return;"
                 "var n=t.getAttribute('data-ml-sound-hover');if(n)try{__mlNative(id,'__sound','hover:'+n);}catch(e){}},true);"
                 "})();";
+        }
+        if (d.files) {
+            // magelight.files (1.12.0): each call is one '__files' request; the host answers every one on '__files'
+            // with its q and op. q starts at a random number on every load, so a reply still queued for the page's
+            // last load (a reload, a hibernate) matches nothing here and is dropped. A request the host would drop
+            // unanswered for its size is refused here instead.
+            out +=
+                "(function(){var m=window.magelight,id='" + id + "',n=Math.floor(Math.random()*1e9)*1000,wait={};"
+                "m.on('__files',function(t){var r;try{r=JSON.parse(t);}catch(e){return;}var w=r&&wait[r.q];"
+                "if(!w||w[2]!==r.op)return;delete wait[r.q];"
+                "if(r.ok)w[0](r.op==='list'?{entries:r.entries,truncated:!!r.truncated}:r.op==='stat'?r.stat:r.data);"
+                "else{var e=new Error(r.message||r.code);e.code=r.code;w[1](e);}});"
+                "function ask(op,p,as){return new Promise(function(ok,no){var q=++n,"
+                "a=JSON.stringify({q:q,op:op,path:p==null?'':String(p),as:as});"
+                "if(new TextEncoder().encode(a).length>" + std::to_string(kFilesMaxRequestBytes) + "){"
+                "var e=new Error('the path is too long');e.code='bad-path';no(e);return;}"
+                "wait[q]=[ok,no,op];try{__mlNative(id,'__files',a);}catch(x){delete wait[q];no(x);}});}"
+                "m.files={list:function(p){return ask('list',p);},stat:function(p){return ask('stat',p);},"
+                "read:function(p,o){return ask('read',p,o&&o.as==='base64'?'base64':'text');}};})();";
         }
         // Middle, back and forward buttons: no autoscroll, auxclick instead of click; no WebKit context menu, in
         // the page or its frames (InputCore.h).

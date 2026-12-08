@@ -13,6 +13,7 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 
 | Added | Gate | Feature |
 |---|---|---|
+| 1.12.0 | 11200 | Reading files: a manifest's `"readFolders"` names folders inside Data that its pages list and read with `magelight.files` (`list`, `stat`, `read` as text or base64; promises; read-only, 8 MB a read, 4096 entries a listing); `Magelight.json` `"readFolders"` (`false`, or `{ "deny": [modId] }`); `QueryCapability("readFolders")`; SDK `host.files` and the mock's `files` |
 | 1.11.1 | 11101 | Main-menu pages draw in the game's UI pass (`MagelightOverlay` / end-of-frame fallback) behind swapchain wrappers, Streamline and upscalers instead of bypassing to `Present` |
 | 1.11.0 | 11100 | The mod list: a manifest view's `"launcher"` (`true`, or `{ "title", "icon" }`) lists it in a page of the host's own that the toggle key opens while no page holds UI mode; a pick opens the view as its hotkey would; `Magelight.json` `"launcher"` (`enabled`, `hide`); `QueryCapability("launcher")` (0 when the list is off or nothing opens it). `SetViewLauncherEntry(view, desc)` lists a view a plugin created, opened by the host or by the plugin's own `open` callback; Papyrus `SetLauncherEntry` / `ClearLauncherEntry` and the `Magelight_LauncherOpen` ModEvent do the same for a script. `Magelight.json` `launcher.vrChord` / `launcher.padChord` open the list from a VR controller or a gamepad; over the main menu the list shows main-menu pages. A manifest whose `modId` is `Magelight`, the host's own, is refused |
 | 1.10.1 | — | `ModHandle` and `ViewHandle` in `MagelightUI_API.h`: other names for `ModId` and `ViewId` (the header only: no `minHost` needed) |
@@ -76,6 +77,28 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 | 0.12.0 | — | `BindHotkey` registry; manifest `hotkey` |
 | 0.11.0 | — | Sessions / manifest docs |
 | 0.10.0 | — | API v4 (`MagelightApi4`): per-mod registration, texture images, UI mode, events |
+
+## 1.12.0 - Unreleased
+
+### What players notice
+
+- **Mods that read files.** A page-only mod can now read files from folders its manifest names, without a program of
+  its own running beside the game. `Magelight.log` names each folder a mod reads at load.
+  `Magelight.json` `"readFolders": false` turns this off for every mod, `"readFolders": { "deny": ["ModId"] }` for
+  the mods named.
+
+### For mod authors
+
+- **Manifest `"readFolders"`**: folders inside `Data` the mod's pages may read, e.g.
+  `["SKSE/Plugins/MyTool/data"]`. Pages call `magelight.files.list(path)`, `.stat(path)` and
+  `.read(path, { as: 'text' | 'base64' })`, each a promise; a refusal rejects with an `Error` whose `code` says why.
+  Read-only; paths stay inside the named folders (no `..`, drives, streams or device names, and no folder link
+  below a named folder); `Data` itself, `SKSE` and `SKSE/Plugins` are too wide to name; 8 MB a read, 4096 entries
+  a listing, 16 requests waiting per view; the reads run on a thread of their own. On the Cyberpunk host
+  `magelight.files` rejects `unavailable`; a host older than 1.12.0 has no `magelight.files` at all. SDK: `host.files`, the `FilesHelper` / `FileEntry` / `FileStat` types, and
+  `installMock({ files })`. See `docs/MANIFEST.md`, "Reading files".
+- Offline gate: `tools/readfolder-test` (`src/ReadFolderCore.h`: the path rules, which folder a request reads, the
+  deny list, base64); `tools/pagecore-test` checks the `files` part.
 
 ## 1.11.1 - Unreleased
 

@@ -13,6 +13,8 @@ export interface MockOptions {
   info?: Partial<HostInfo>;
   /** called for every page → host send */
   onSend?: (channel: string, payload: string) => void;
+  /** files `magelight.files` serves, by path relative to Data (`/` separators), as text; none by default */
+  files?: Record<string, string>;
 }
 
 export function installMock(opts: MockOptions = {}): PageCore {
@@ -40,7 +42,7 @@ export function installMock(opts: MockOptions = {}): PageCore {
                     loadStagger: 0, loadOnShow: 0, cursor: 0, cursorTint: 0, rebuildScale: 0, keyboardTheme: 0, prepaint: 0,
                     uiModeCancel: 0, hostThemeReply: 0, tooltips: 0, scriptErrors: 0, pageVisibility: 0, keyboardCode: 0,
                     auxButtons: 0, imeCandidates: 0, gamepad: 0, pageThread: 0, vrGaze: 0, mainMenu: 0,
-                    polledKeys: 0, focusShare: 0, hitTest: 0, pageRoot: 0, loadingScreen: 0, a11y: 0, uiModeView: 0, launcher: 0, mock: 1 },
+                    polledKeys: 0, focusShare: 0, hitTest: 0, pageRoot: 0, loadingScreen: 0, a11y: 0, uiModeView: 0, launcher: 0, readFolders: 1, mock: 1 },
     dev: true,
     runtimeUrl: '',
     ...opts.info,
@@ -104,6 +106,52 @@ export function installMock(opts: MockOptions = {}): PageCore {
     sound(name) {
       log(`\u266a sound(${name})`);
     },
+    // magelight.files over opts.files: a path is a file when it is a key, a folder when a key starts with it.
+    files: (() => {
+      const all = opts.files ?? {};
+      const norm = (p: string) => String(p ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+      const clean = (p: string) => String(p ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+      const keys = Object.keys(all).map((k) => ({ key: k, low: norm(k) }));
+      const bytes = (k: string) => new TextEncoder().encode(all[k]).length;
+      const fail = (code: string, message: string) => Promise.reject(Object.assign(new Error(message), { code }));
+      const isDir = (p: string) => keys.some((k) => k.low.startsWith(p ? p + '/' : ''));
+      return {
+        list(p: string) {
+          const d = norm(p);
+          log(`\u{1F4C2} files.list(${d})`);
+          if (keys.some((k) => k.low === d)) return fail('not-a-folder', 'the path names a file');
+          if (!isDir(d)) return fail('not-found', 'no such file or folder');
+          const seen = new Map<string, { name: string; dir: boolean; size: number; modified: number }>();
+          for (const k of keys) {
+            if (!k.low.startsWith(d ? d + '/' : '')) continue;
+            const rest = clean(k.key).split('/').slice(d ? d.split('/').length : 0);
+            const dir = rest.length > 1;
+            const name = rest[0];
+            if (!seen.has(name.toLowerCase()))
+              seen.set(name.toLowerCase(), { name, dir, size: dir ? 0 : bytes(k.key), modified: 0 });
+          }
+          const entries = [...seen.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+          return Promise.resolve({ entries, truncated: false });
+        },
+        stat(p: string) {
+          const d = norm(p);
+          const f = keys.find((k) => k.low === d);
+          if (f) return Promise.resolve({ dir: false, size: bytes(f.key), modified: 0 });
+          return isDir(d) ? Promise.resolve({ dir: true, size: 0, modified: 0 }) : fail('not-found', 'no such file or folder');
+        },
+        read(p: string, o?: { as?: 'text' | 'base64' }) {
+          const d = norm(p);
+          log(`\u{1F4C4} files.read(${d})`);
+          const f = keys.find((k) => k.low === d);
+          if (!f) return isDir(d) ? fail('not-a-file', 'the path names a folder') : fail('not-found', 'no such file or folder');
+          const text = all[f.key];
+          if (o?.as !== 'base64') return Promise.resolve(text);
+          let bin = '';
+          for (const b of new TextEncoder().encode(text)) bin += String.fromCharCode(b);
+          return Promise.resolve(btoa(bin));
+        },
+      };
+    })(),
     // No screen reader in a browser: say what it would have read.
     a11y: {
       announce(text, o) {

@@ -383,6 +383,9 @@ namespace Magelight {
     // 1.11.0: Magelight.json gave the mod list a chord this runtime reads (launcher.vrChord on VR, launcher.padChord
     // with the gamepad layer on). Any thread.
     bool ListChordUsable();
+    // QueryCapability("readFolders"): page reads are on in Magelight.json (read first when a plugin asks before
+    // Magelight's kDataLoaded). Any thread.
+    bool ReadFoldersUsable();
     // 1.10.0: the view loads ahead of the world and draws on loading screens (LoadingScreenFrame). false: the view is
     // gone or an inspector. Any thread.
     bool SetViewLoadingScreen(ViewId view, bool on);
