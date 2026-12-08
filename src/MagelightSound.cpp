@@ -1,4 +1,5 @@
 // MagelightSound.cpp — see MagelightSound.h.
+#include "MagelightLog.h"
 #include "MagelightSound.h"
 
 #include <RE/Skyrim.h>
@@ -97,10 +98,10 @@ namespace Magelight::Sound
                 s_cache[key] = id;
             }
             if (!id) {
-                SKSE::log::warn("Magelight[sound]: unknown sound '{}' (view {}) — built-ins: {}; any vanilla UI*/ITM* descriptor by EditorID; or Plugin.esp|0xFormID of a SNDR. Silent from here on.",
+                Log::warn("Magelight[sound]: unknown sound '{}' (view {}) — built-ins: {}; any vanilla UI*/ITM* descriptor by EditorID; or Plugin.esp|0xFormID of a SNDR. Silent from here on.",
                                 raw, view, kBuiltinList);
             } else {
-                SKSE::log::info("Magelight[sound]: '{}' -> {:08X}", raw, id);
+                Log::info("Magelight[sound]: '{}' -> {:08X}", raw, id);
             }
         }
         if (!id) return;

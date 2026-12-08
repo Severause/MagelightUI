@@ -23,6 +23,7 @@
 
 #include "Magelight.h"
 #include "MagelightGameTask.h"
+#include "MagelightLog.h"
 #include "MagelightPapyrus.h"
 #include "MagelightSysInfo.h"
 
@@ -126,7 +127,7 @@ static void OnSKSEMessage(SKSE::MessagingInterface::Message* msg)
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
     InitializeLogging();
-    SKSE::log::info("{} v{} loading (built {} {})", PLUGIN_NAME, PLUGIN_VERSION, __DATE__, __TIME__);
+    Magelight::Log::info("{} v{} loading (built {} {})", PLUGIN_NAME, PLUGIN_VERSION, __DATE__, __TIME__);
 
     // false: CommonLib's own log setup would reopen (truncate) Magelight.log and replace the logger above.
     SKSE::Init(a_skse, false);
@@ -139,7 +140,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
     // before any delay-loaded import fires. If the runtime is missing the
     // plugin stays loaded but inert (logged), rather than taking SKSE down.
     if (!Magelight::PreloadRuntime()) {
-        SKSE::log::error("Magelight: Ultralight runtime unusable (see above) — overlay disabled this session");
+        Magelight::Log::error("Magelight: Ultralight runtime unusable (see above) — overlay disabled this session");
         return true;
     }
 
@@ -148,6 +149,6 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
         messaging->RegisterListener(OnSKSEMessage);
     }
 
-    SKSE::log::info("Magelight: loaded; awaiting kDataLoaded to install the Present hook");
+    Magelight::Log::info("Magelight: loaded; awaiting kDataLoaded to install the Present hook");
     return true;
 }

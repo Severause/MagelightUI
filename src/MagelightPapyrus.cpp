@@ -6,6 +6,7 @@
 #include "Magelight.h"
 #include "MagelightGameTask.h"
 #include "MagelightApi4.h"
+#include "MagelightLog.h"
 #include "MagelightPapyrus.h"
 #include "PathTextCore.h"   // after CommonLib, which must precede windows.h
 
@@ -146,7 +147,7 @@ namespace Magelight::Papyrus {
                 std::lock_guard<std::mutex> lk(s_mx);
                 if (s_logged.size() >= 256 || !s_logged.insert(Lower(key)).second) return;
             }
-            SKSE::log::warn("Magelight[papyrus]: {} (logged once)", msg);
+            Log::warn("Magelight[papyrus]: {} (logged once)", msg);
         }
 
         void RefusePluginMod(const char* native, const std::string& modId)
@@ -208,7 +209,7 @@ namespace Magelight::Papyrus {
                 return 0;
             }
             if (r == Result::Denied) { RefusePluginMod(native, modId); return 0; }
-            SKSE::log::warn("Magelight[papyrus]: {}('{}') refused ({})", native, modId, static_cast<int>(r));
+            Log::warn("Magelight[papyrus]: {}('{}') refused ({})", native, modId, static_cast<int>(r));
             return 0;
         }
 
@@ -245,7 +246,7 @@ namespace Magelight::Papyrus {
                 // unrestricted absolute paths — a DLL can read what it wants
                 // anyway; a script may not.
                 if (!Magelight::PathIsUnderGameRoot(Magelight::PathText::FromUtf8(path))) {
-                    SKSE::log::warn("Magelight[papyrus]: CreateView('{}') — absolute htmlPath outside the game root refused: {}",
+                    Log::warn("Magelight[papyrus]: CreateView('{}') — absolute htmlPath outside the game root refused: {}",
                         slug, path);
                     return 0;
                 }
@@ -259,13 +260,13 @@ namespace Magelight::Papyrus {
                 // Data/Magelight/<modId>/ the same way.
                 const std::filesystem::path rel = Magelight::PathText::FromUtf8(path);
                 if (rel.has_root_name() || rel.has_root_directory()) {
-                    SKSE::log::warn("Magelight[papyrus]: CreateView('{}') — htmlPath is neither drive-lettered nor relative, refused: {}",
+                    Log::warn("Magelight[papyrus]: CreateView('{}') — htmlPath is neither drive-lettered nor relative, refused: {}",
                         slug, path);
                     return 0;
                 }
                 for (const auto& comp : rel) {
                     if (comp == "..") {
-                        SKSE::log::warn("Magelight[papyrus]: CreateView('{}') — relative htmlPath with '..' refused: {}",
+                        Log::warn("Magelight[papyrus]: CreateView('{}') — relative htmlPath with '..' refused: {}",
                             slug, path);
                         return 0;
                     }
@@ -277,7 +278,7 @@ namespace Magelight::Papyrus {
                 const auto inMod = modDir / rel;
                 std::error_code ec;
                 if (!std::filesystem::is_regular_file(inMod, ec)) {
-                    SKSE::log::warn("Magelight[papyrus]: CreateView('{}') — no page at Data/Magelight/{}/{}, refused",
+                    Log::warn("Magelight[papyrus]: CreateView('{}') — no page at Data/Magelight/{}/{}, refused",
                         slug, slug, path);
                     return 0;
                 }
@@ -285,7 +286,7 @@ namespace Magelight::Papyrus {
                 // still sit inside the mod folder before it becomes the page
                 // (and, via PageRootFor, a readable root).
                 if (!Magelight::PathIsUnderDir(inMod, modDir)) {
-                    SKSE::log::warn("Magelight[papyrus]: CreateView('{}') — htmlPath resolved outside Data/Magelight/{}, refused: {}",
+                    Log::warn("Magelight[papyrus]: CreateView('{}') — htmlPath resolved outside Data/Magelight/{}, refused: {}",
                         slug, slug, path);
                     return 0;
                 }
@@ -304,7 +305,7 @@ namespace Magelight::Papyrus {
             vd.layer = ParseLayer(Str(layer));
             ViewId id = 0;
             if (Api4::CreateViewEx(mod, &vd, &id) != Result::Ok) {
-                SKSE::log::warn("Magelight[papyrus]: CreateView('{}'/'{}') — {}", slug, vname, Api4::LastErrorText(mod));
+                Log::warn("Magelight[papyrus]: CreateView('{}'/'{}') — {}", slug, vname, Api4::LastErrorText(mod));
                 return 0;
             }
             return static_cast<std::int32_t>(id);
@@ -575,7 +576,7 @@ namespace Magelight::Papyrus {
             reg("LogMemoryUsage", LogMemoryUsage);
             reg("SetLauncherEntry", SetLauncherEntry);
             reg("ClearLauncherEntry", ClearLauncherEntry);
-            SKSE::log::info("Magelight[papyrus]: {} natives registered on script '{}'", registered, kScript);
+            Log::info("Magelight[papyrus]: {} natives registered on script '{}'", registered, kScript);
             return true;
         }
 
@@ -584,7 +585,7 @@ namespace Magelight::Papyrus {
     void Register()
     {
         if (auto* papyrus = SKSE::GetPapyrusInterface()) papyrus->Register(RegisterFuncs);
-        else SKSE::log::warn("Magelight[papyrus]: no Papyrus interface — script natives unavailable");
+        else Log::warn("Magelight[papyrus]: no Papyrus interface — script natives unavailable");
     }
 
 }  // namespace Magelight::Papyrus

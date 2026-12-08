@@ -6,6 +6,7 @@
 #include "MagelightApi4.h"
 #include "MagelightGameTask.h"
 #include "MagelightLauncher.h"
+#include "MagelightLog.h"
 #include "MagelightSysInfo.h"
 #include "LauncherCore.h"
 #include "PathTextCore.h"
@@ -79,7 +80,7 @@ namespace Magelight::Launcher {
             }
             Sort(out);
             if (out.size() > kMaxEntries) {
-                SKSE::log::warn("Magelight[launcher]: {} views are listed; the list shows the first {}", out.size(), kMaxEntries);
+                Log::warn("Magelight[launcher]: {} views are listed; the list shows the first {}", out.size(), kMaxEntries);
                 out.resize(kMaxEntries);
             }
             return out;
@@ -95,7 +96,7 @@ namespace Magelight::Launcher {
             const fs::path page = Magelight::RuntimeDirPath() / PathText::FromUtf8(kPage);
             if (!fs::is_regular_file(page, ec)) {
                 static bool s_logged = false;
-                if (!s_logged) SKSE::log::error("Magelight[launcher]: {} is missing - the mod list is off", SysInfo::ForLog(page));
+                if (!s_logged) Log::error("Magelight[launcher]: {} is missing - the mod list is off", SysInfo::ForLog(page));
                 s_logged = true;
                 return 0;
             }
@@ -110,7 +111,7 @@ namespace Magelight::Launcher {
             vd.layer = Layer::Popup;
             ViewId id = 0;
             if (Api4::CreateViewEx(host, &vd, &id) != Result::Ok) {
-                SKSE::log::warn("Magelight[launcher]: the list's view was refused - {}", Api4::GetLastErrorMessage(host));
+                Log::warn("Magelight[launcher]: the list's view was refused - {}", Api4::GetLastErrorMessage(host));
                 return 0;
             }
             Api4::SetViewHibernate(id, kHibernateMs);
@@ -149,7 +150,7 @@ namespace Magelight::Launcher {
             const Target t = s_targets[index];
             // What stops a hotkey stops a pick: a menu the game raised over the open list.
             if (Api4::HotkeyOpenBlocked(t.view, /*holdsUIMode=*/true)) {
-                SKSE::log::info("Magelight[launcher]: {} not opened - an engine menu or the console is open", t.label);
+                Log::info("Magelight[launcher]: {} not opened - an engine menu or the console is open", t.label);
                 Close(list);
                 return;
             }
@@ -172,7 +173,7 @@ namespace Magelight::Launcher {
             if (!listed || Api4::RequestUIMode(t.view, flags) != Result::Ok) {
                 // The row cannot be opened: the page gets the list again without it, or the list closes when it
                 // was the last one.
-                SKSE::log::warn("Magelight[launcher]: {} could not be opened - left out of the list", t.label);
+                Log::warn("Magelight[launcher]: {} could not be opened - left out of the list", t.label);
                 std::vector<Entry> entries = Build();
                 std::erase_if(entries, [&](const Entry& e) { return e.view == t.view; });
                 if (entries.empty()) Close(list);
@@ -180,7 +181,7 @@ namespace Magelight::Launcher {
                 return;
             }
             s_targets.clear();   // one view opened a list
-            SKSE::log::info("Magelight[launcher]: opening {}", t.label);
+            Log::info("Magelight[launcher]: opening {}", t.label);
             Api4::ReleaseUIMode(Api4::HostMod());
             Magelight::ShowView(list, false);   // a release alone leaves the page on screen
         }
@@ -191,7 +192,7 @@ namespace Magelight::Launcher {
     {
         s_enabled.store(enabled);
         s_hide = std::move(hide);
-        if (!s_hide.empty()) SKSE::log::info("Magelight[launcher]: {} entr{} hidden (Magelight.json)", s_hide.size(),
+        if (!s_hide.empty()) Log::info("Magelight[launcher]: {} entr{} hidden (Magelight.json)", s_hide.size(),
                                              s_hide.size() == 1 ? "y" : "ies");
     }
 
@@ -216,7 +217,7 @@ namespace Magelight::Launcher {
             }
             if (Open()) return;
             static bool s_logged = false;   // game thread only
-            if (!s_logged) SKSE::log::info("Magelight[launcher]: chord pressed ({}) - the list is off or nothing is listed here", src);
+            if (!s_logged) Log::info("Magelight[launcher]: chord pressed ({}) - the list is off or nothing is listed here", src);
             s_logged = true;
         });
     }
@@ -236,7 +237,7 @@ namespace Magelight::Launcher {
             if (!Magelight::IsMainMenuPage(list)) Magelight::SetViewMainMenu(list, true);
         }
         if (Api4::HotkeyOpenBlocked(list)) {
-            SKSE::log::info("Magelight[launcher]: not opened - an engine menu, the console or text entry is open");
+            Log::info("Magelight[launcher]: not opened - an engine menu, the console or text entry is open");
             return true;
         }
         if (!list) list = EnsureView();
@@ -253,9 +254,9 @@ namespace Magelight::Launcher {
         s_pendingOpen = 0;
         // A later task: a request queued behind the list (another mod's) enters first, as the queue promises it.
         GameTask::Post([view, label = std::move(s_pendingLabel)]() {
-            SKSE::log::info("Magelight[launcher]: opening {} (its mod opens it)", label);
+            Log::info("Magelight[launcher]: opening {} (its mod opens it)", label);
             if (!Magelight::IsViewValid(view) || !Api4::RunLauncherOpen(view))
-                SKSE::log::warn("Magelight[launcher]: {} was not opened - its view or its row is gone", label);
+                Log::warn("Magelight[launcher]: {} was not opened - its view or its row is gone", label);
         });
     }
 

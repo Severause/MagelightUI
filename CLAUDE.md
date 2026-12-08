@@ -354,7 +354,7 @@ a PR that touches `src/`, `api/`, `gpu/`, `build.ps1` or the SDK.
     queued under `s_viewsMutex` with the store or visibility change it reports.
 21. **The vectored exception handler never logs.** `VectoredLogger` runs before CrashLogger for
     every severe exception, a crash included: it records into `s_seenFaults` and signals
-    `s_faultEvent`, nothing else (no `SKSE::log`, no heap, no `GetModuleHandleEx`, no lock of its
+    `s_faultEvent`, nothing else (no `Log::`, no heap, no `GetModuleHandleEx`, no lock of its
     own), and never handles an exception. `DrainFaultReports` on the watchdog thread writes the
     lines. Logging from the handler could hang a crash on Magelight's own log lock.
 22. **Every View is created with `kEnableCompositor` (on).** With Ultralight 2.0's compositor

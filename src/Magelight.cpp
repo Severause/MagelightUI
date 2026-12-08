@@ -1,6 +1,7 @@
 // Magelight UI — spike core. See Magelight.h for the threading model.
 
 #include "Magelight.h"
+#include "MagelightLog.h"
 #include "MagelightPresenter.h"
 #include "MagelightVR.h"
 #include "MagelightApi4.h"
@@ -611,11 +612,11 @@ namespace Magelight {
             for (const auto& c : candidates)
                 if (std::filesystem::exists(c, ec)) { p = c; break; }
             if (p.empty()) {
-                SKSE::log::info("Magelight: no Magelight.json (looked in {} and {}) — defaults in effect",
+                Log::info("Magelight: no Magelight.json (looked in {} and {}) — defaults in effect",
                     SysInfo::ForLog(candidates.front()), SysInfo::ForLog(candidates.back()));
                 return;
             }
-            SKSE::log::info("Magelight: settings file {}", SysInfo::ForLog(p));
+            Log::info("Magelight: settings file {}", SysInfo::ForLog(p));
             std::ifstream f(p);
             nlohmann::json j;
             f >> j;
@@ -624,11 +625,11 @@ namespace Magelight {
                 std::string err;
                 const std::uint32_t code = HotkeyNames::Parse(*it, err);
                 if (!err.empty()) {
-                    SKSE::log::warn("Magelight: toggleKey ignored ({}) - keeping {}", err, s_toggleKey.load());
+                    Log::warn("Magelight: toggleKey ignored ({}) - keeping {}", err, s_toggleKey.load());
                 } else {
                     if (const auto w = HotkeyNames::ScancodeWarning(code); !w.empty())
-                        SKSE::log::warn("Magelight: toggleKey {}", w);
-                    if (code == 0) SKSE::log::info("Magelight: toggleKey off - Escape and each mod's own keys still leave UI mode");
+                        Log::warn("Magelight: toggleKey {}", w);
+                    if (code == 0) Log::info("Magelight: toggleKey off - Escape and each mod's own keys still leave UI mode");
                     s_toggleKey.store(code);
                 }
             }
@@ -648,7 +649,7 @@ namespace Magelight {
                 const std::string c = HotkeyNames::Lower(it->get<std::string>());
                 const int lvl = c == "none" ? kConsoleLogNone : c == "errors" ? kConsoleLogErrors
                               : c == "warnings" ? kConsoleLogWarnings : c == "all" ? kConsoleLogAll : -1;
-                if (lvl < 0) SKSE::log::warn("Magelight: consoleLog '{}' ignored (none, errors, warnings or all)", c);
+                if (lvl < 0) Log::warn("Magelight: consoleLog '{}' ignored (none, errors, warnings or all)", c);
                 else s_consoleLogCfg.store(lvl);
             }
             if (auto it = j.find("fontHinting"); it != j.end() && it->is_string())
@@ -659,42 +660,42 @@ namespace Magelight {
             }
             // Ultralight 2.0 has no requestAnimationFrame timer to set (see the frame-rate line CreateUltralight logs).
             if (j.contains("animationTimerDelay"))
-                SKSE::log::warn("Magelight: animationTimerDelay is ignored: Ultralight 2.0 has no animation timer");
+                Log::warn("Magelight: animationTimerDelay is ignored: Ultralight 2.0 has no animation timer");
             // Any JSON number: some editors write 8.0 for 8, and a skipped key would silently keep 4x.
             if (auto it = j.find("msaa"); it != j.end() && it->is_number()) {
                 const double asked = it->get<double>();
                 s_msaa = asked >= 8 ? 8 : asked >= 4 ? 4 : asked >= 2 ? 2 : 1;
-                if (asked != s_msaa) SKSE::log::warn("Magelight: msaa {} is not 1, 2, 4 or 8 - using {}", asked, s_msaa);
+                if (asked != s_msaa) Log::warn("Magelight: msaa {} is not 1, 2, 4 or 8 - using {}", asked, s_msaa);
             }
             if (auto it = j.find("ulFiberMB"); it != j.end() && it->is_number()) {
                 const double asked = it->get<double>();
                 s_ulFiberMb = asked <= 0.0
                     ? 0 : static_cast<int>(std::clamp(asked, static_cast<double>(kMinFiberMb), 64.0));
                 if (asked > 0.0 && asked < kMinFiberMb)
-                    SKSE::log::warn("Magelight: ulFiberMB {} is below {}, the smallest page stack Magelight runs pages "
+                    Log::warn("Magelight: ulFiberMB {} is below {}, the smallest page stack Magelight runs pages "
                                     "on (below about 6 MB a page's uncaught error can overflow it) - using {}", asked, kMinFiberMb, s_ulFiberMb);
                 else if (asked > 0.0 && asked != s_ulFiberMb)
-                    SKSE::log::warn("Magelight: ulFiberMB {} is outside {}..64 - using {}", asked, kMinFiberMb,
+                    Log::warn("Magelight: ulFiberMB {} is outside {}..64 - using {}", asked, kMinFiberMb,
                                     s_ulFiberMb);
             }
             if (auto it = j.find("pageThread"); it != j.end() && it->is_boolean()) {
                 if (!it->get<bool>()) {
                     s_pageThreadMode.store(PageThread::Mode::Off);
-                    SKSE::log::info("Magelight: pageThread false - pages run in the game's frame");
+                    Log::info("Magelight: pageThread false - pages run in the game's frame");
                 } else if (REL::Module::IsVR()) {
-                    SKSE::log::info("Magelight: pageThread is ignored on Skyrim VR - pages run in the game's frame");
+                    Log::info("Magelight: pageThread is ignored on Skyrim VR - pages run in the game's frame");
                 }
             }
             if (auto it = j.find("loadingScreenPages"); it != j.end() && it->is_boolean() && !it->get<bool>()) {
                 s_loadingScreenPages.store(false);
-                SKSE::log::info("Magelight: loadingScreenPages false - loading screens show no page");
+                Log::info("Magelight: loadingScreenPages false - loading screens show no page");
             }
             if (auto it = j.find("pageGpu"); it != j.end()) {
                 const std::string how = it->is_string() ? HotkeyNames::Lower(it->get<std::string>()) : std::string();
                 if (how == "deferred") s_pageAsyncWanted = false;
                 else if (how == "async") s_pageAsyncAsked = true;
                 else
-                    SKSE::log::warn("Magelight: pageGpu {} is neither \"async\" nor \"deferred\" - using \"async\"", it->dump());
+                    Log::warn("Magelight: pageGpu {} is neither \"async\" nor \"deferred\" - using \"async\"", it->dump());
             }
             if (auto it = j.find("asyncBudgetMs"); it != j.end() && it->is_number())
                 s_asyncBudgetMs = std::clamp(it->get<double>(), 0.0, 1000.0);
@@ -708,15 +709,15 @@ namespace Magelight {
                                : l == "warn" ? spdlog::level::warn : l == "error" ? spdlog::level::err
                                : spdlog::level::info;
                 if (auto lg = spdlog::default_logger()) lg->set_level(lvl);
-                SKSE::log::info("Magelight: log level {}", l);
+                Log::info("Magelight: log level {}", l);
             }
             if (auto it = j.find("hotkeys"); it != j.end() && it->is_object()) {
                 for (auto hk = it->begin(); hk != it->end(); ++hk) {
                     std::string err;
                     const std::uint32_t code = HotkeyNames::Parse(hk.value(), err);
-                    if (!err.empty()) { SKSE::log::warn("Magelight: hotkeys['{}'] ignored — {}", hk.key(), err); continue; }
+                    if (!err.empty()) { Log::warn("Magelight: hotkeys['{}'] ignored — {}", hk.key(), err); continue; }
                     if (const auto w = HotkeyNames::ScancodeWarning(code); !w.empty())
-                        SKSE::log::warn("Magelight: hotkeys['{}'] {}", hk.key(), w);
+                        Log::warn("Magelight: hotkeys['{}'] {}", hk.key(), w);
                     Api4::SetHotkeyOverride(hk.key().c_str(), code);
                 }
             }
@@ -729,15 +730,15 @@ namespace Magelight {
                 } else if (it->is_object()) {
                     if (auto e = it->find("enabled"); e != it->end()) {
                         if (e->is_boolean()) enabled = e->get<bool>();
-                        else SKSE::log::warn("Magelight: launcher.enabled ignored - it must be true or false");
+                        else Log::warn("Magelight: launcher.enabled ignored - it must be true or false");
                     }
                     if (auto h = it->find("hide"); h != it->end() && h->is_array()) {
                         for (const auto& e : *h) {
                             if (e.is_string()) hide.push_back(e.get<std::string>());
-                            else SKSE::log::warn("Magelight: launcher.hide - {} ignored, an entry is \"ModId/viewName\"", e.dump());
+                            else Log::warn("Magelight: launcher.hide - {} ignored, an entry is \"ModId/viewName\"", e.dump());
                         }
                     } else if (h != it->end()) {
-                        SKSE::log::warn("Magelight: launcher.hide ignored - it must be a list of \"ModId/viewName\"");
+                        Log::warn("Magelight: launcher.hide ignored - it must be a list of \"ModId/viewName\"");
                     }
                     // The list without a keyboard: one control held and one pressed. Off unless set.
                     const auto chord = [&](const char* key, bool vr, std::uint32_t& button, std::uint32_t& modifier,
@@ -757,7 +758,7 @@ namespace Magelight {
                         }
                         if (const char* why = !c->is_object() ? "it must be { \"button\", \"modifier\" }"
                                               : vr ? Launcher::VRChordProblem(b, m) : Launcher::ChordProblem(b, m)) {
-                            SKSE::log::warn("Magelight: launcher.{} ignored - {} ({})", key, why,
+                            Log::warn("Magelight: launcher.{} ignored - {} ({})", key, why,
                                             vr ? "grip | a | stick | trigger | touchpad"
                                                : "start | back | leftShoulder | rightShoulder | leftThumb | rightThumb | "
                                                  "south | east | west | north | dpadUp | dpadDown | dpadLeft | dpadRight | "
@@ -780,7 +781,7 @@ namespace Magelight {
                     chord("padChord", false, button, modifier, hand);
                     s_listPadChord.store(enabled ? button | (modifier << 8) : 0);
                 } else {
-                    SKSE::log::warn("Magelight: launcher ignored - it must be false or {{ \"enabled\", \"hide\", "
+                    Log::warn("Magelight: launcher ignored - it must be false or {{ \"enabled\", \"hide\", "
                                     "\"vrChord\", \"padChord\" }}");
                 }
                 Launcher::Configure(enabled, std::move(hide));
@@ -893,7 +894,7 @@ namespace Magelight {
                 s_gamepadTuning = Gamepad::Clamped(t);
             }
             static constexpr const char* kConsoleLogNames[] = { "none", "errors", "warnings", "all" };
-            SKSE::log::info("Magelight: settings loaded (toggleKey={}, demoViews={}, imageProbe={}, devMode={}, consoleLog={}, "
+            Log::info("Magelight: settings loaded (toggleKey={}, demoViews={}, imageProbe={}, devMode={}, consoleLog={}, "
                             "loadStagger={}, loadBudgetMs={}, cursorForce={}, modCursors={}, msaa={}, ulFiberMB={}, "
                             "pageThread={}, pageGpu={}, exceptionTelemetry={}, memoryLogMinutes={}, lowMemoryFloorMB={}, clipCursor={}, "
                             "gamepad={}, videoMemoryGuard={}, rendererThreads={}, throttleHiddenTimers={}, "
@@ -911,13 +912,13 @@ namespace Magelight {
             if (s_gamepadTuning.enabled) {
                 static constexpr const char* kGlyphNames[] = { "xbox", "playstation", "generic" };
                 const Gamepad::Tuning& t = s_gamepadTuning;
-                SKSE::log::info("Magelight: gamepad layer: deadZone {:.2f}, exitDeadZone {:.2f}, cursorSpeed {:.0f}, "
+                Log::info("Magelight: gamepad layer: deadZone {:.2f}, exitDeadZone {:.2f}, cursorSpeed {:.0f}, "
                                 "repeatDelay {:.2f}, repeatInterval {:.2f}, glyphs {}, trace {}",
                     t.deadZone, t.exitDeadZone, t.cursorSpeed, t.repeatDelay, t.repeatInterval,
                     kGlyphNames[static_cast<int>(t.glyphs)], t.trace);
             }
         } catch (...) {
-            SKSE::log::warn("Magelight: Magelight.json unreadable — defaults in effect");
+            Log::warn("Magelight: Magelight.json unreadable — defaults in effect");
         }
     }
 
@@ -998,7 +999,7 @@ namespace Magelight {
 
     static void GpuLogBridge(const char* msg)
     {
-        SKSE::log::error("Magelight: {}", msg ? msg : "?");
+        Log::error("Magelight: {}", msg ? msg : "?");
     }
 
     // ── View registry + JS <-> C++ bridge (per-view) ───────────────────────
@@ -1330,7 +1331,7 @@ namespace Magelight {
         }
         if (v.outboundDropLogged) return;
         v.outboundDropLogged = true;
-        SKSE::log::warn("Magelight: view {} has {} calls waiting for its page (domReady={}) - {} was dropped, as is "
+        Log::warn("Magelight: view {} has {} calls waiting for its page (domReady={}) - {} was dropped, as is "
                         "every call over that while the queue is full (logged once per view)", v.id, v.outbound.size(),
                         v.domReady, call.raw ? std::string("a script") : "'" + call.fn + "'");
     }
@@ -1493,7 +1494,7 @@ namespace Magelight {
         p.widthMeters = 1.0f;
         p.heightOffset = -0.42f;  // below the panel, angled into reach
         VR::SetPlacement(id, p);
-        SKSE::log::info("Magelight: own keyboard view {} created ({}x{} at {},{})", id, kKbW, kKbH, x, y);
+        Log::info("Magelight: own keyboard view {} created ({}x{} at {},{})", id, kKbW, kKbH, x, y);
     }
 
     // Keyboard state (0.31.9). Every change the keyboard page should know of queues one message holding the whole
@@ -1578,7 +1579,7 @@ namespace Magelight {
                 if (n > 0) QueueTypedText(wide, static_cast<std::size_t>(n));
             }
         } catch (...) {
-            SKSE::log::warn("Magelight: unreadable key payload from the keyboard page");
+            Log::warn("Magelight: unreadable key payload from the keyboard page");
         }
     }
 
@@ -1626,7 +1627,7 @@ namespace Magelight {
                 ++n;
             }
         }
-        if (turns) SKSE::log::info("Magelight: page accessibility readers {} ({} views)", want ? "on" : "off", n);
+        if (turns) Log::info("Magelight: page accessibility readers {} ({} views)", want ? "on" : "off", n);
     }
 
     // 1.10.0, render thread (inside the page's script): one message of the page core's reader. Checked here
@@ -1638,7 +1639,7 @@ namespace Magelight {
         if (type.empty() || !nlohmann::json::accept(arg)) {
             static std::atomic<int> s_badLogged{ 0 };
             if (s_badLogged.fetch_add(1) < 8)
-                SKSE::log::warn("Magelight: view {} sent '__a11y' text that is {} - dropped ({} bytes)", id,
+                Log::warn("Magelight: view {} sent '__a11y' text that is {} - dropped ({} bytes)", id,
                                 arg.size() > A11y::kMaxMessageBytes ? "over the size cap" : "no reader message",
                                 arg.size());
             return;
@@ -1652,7 +1653,7 @@ namespace Magelight {
         }
         if (dropped) {
             if ((dropped & (dropped - 1)) == 0)
-                SKSE::log::info("Magelight: view {} sends reader messages faster than {} a second - {} dropped so far",
+                Log::info("Magelight: view {} sends reader messages faster than {} a second - {} dropped so far",
                                 id, static_cast<int>(A11y::kPerSecond), dropped);
             return;
         }
@@ -1712,7 +1713,7 @@ namespace Magelight {
         if (!id || std::strtoull(idStr.c_str(), nullptr, 10) != id) {
             static std::atomic<int> s_forgedLogged{ 0 };
             if (s_forgedLogged.fetch_add(1) < 32) {
-                SKSE::log::warn("Magelight: view {} called '{}' as view '{}' — refused (a page acts only as itself)",
+                Log::warn("Magelight: view {} called '{}' as view '{}' — refused (a page acts only as itself)",
                     id, name, idStr);
             }
             return JSValueMakeUndefined(ctx);
@@ -1771,7 +1772,7 @@ namespace Magelight {
         }
         if (l.fnEx) CallMod(name.c_str(), id, [&] { l.fnEx(id, arg.c_str(), l.user); });
         else if (l.fn) CallMod(name.c_str(), id, [&] { l.fn(arg.c_str()); });
-        else SKSE::log::warn("Magelight: JS called unregistered listener '{}' (view {})", name, id);
+        else Log::warn("Magelight: JS called unregistered listener '{}' (view {})", name, id);
         return JSValueMakeUndefined(ctx);
     }
 
@@ -1819,7 +1820,7 @@ namespace Magelight {
             if (MlView* v = FindViewLocked(id)) n = ++v->themeLog.refusals;
         }
         if (n && n <= kThemeRefusalsLogged)
-            SKSE::log::warn("Magelight: view {} hostTheme refused - {} (refusal {}{})", id, why, n,
+            Log::warn("Magelight: view {} hostTheme refused - {} (refusal {}{})", id, why, n,
                             n == kThemeRefusalsLogged ? "; this view's later refusals are counted, not logged" : "");
     }
 
@@ -1948,8 +1949,8 @@ namespace Magelight {
             ReplyHostTheme(id, status(kbPart, kbRefused), status(cursorPart, cursorRefused), why);
         }
         if (!logIt) return;
-        if (!notes.empty()) SKSE::log::warn("Magelight: view {} hostTheme (page): {}", id, line);
-        else SKSE::log::info("Magelight: view {} hostTheme (page): {}", id, line);
+        if (!notes.empty()) Log::warn("Magelight: view {} hostTheme (page): {}", id, line);
+        else Log::info("Magelight: view {} hostTheme (page): {}", id, line);
     }
 
     // Render thread. full (OnWindowObjectReady, a fresh window object): the
@@ -2023,11 +2024,11 @@ namespace Magelight {
         JsBridge::ErrorInfo err;
         if (!JsBridge::Evaluate(ctx, shims, "magelight:bridge", ignored, err)) {
             // The page is left without window.magelight or some listener shims: name it rather than let it go blank.
-            SKSE::log::error("Magelight: the bridge script ({}) failed on view {}: {}",
+            Log::error("Magelight: the bridge script ({}) failed on view {}: {}",
                 full ? "page core" : "listener shims", v.id, JsBridge::LogText(err));
         }
-        if (full) SKSE::log::info("Magelight: bridge installed on view {} ({} JS listeners)", v.id, count);
-        else SKSE::log::info("Magelight: {} JS listener shim(s) refreshed on view {}", count, v.id);
+        if (full) Log::info("Magelight: bridge installed on view {} ({} JS listeners)", v.id, count);
+        else Log::info("Magelight: {} JS listener shim(s) refreshed on view {}", count, v.id);
     }
 
     // What a view may show as its main frame, and what the bridge is installed on: the banner (LoadHTML,
@@ -2073,7 +2074,7 @@ namespace Magelight {
         const bool repaint = !VR::IsLive() && v->prepaint && v->prepainted && !v->visible && !v->settleRepainted;
         v->settleRepaint = repaint;
         if (s_logged.fetch_add(1) < 64)
-            SKSE::log::info("Magelight: view {} page settled{}", v->id,
+            Log::info("Magelight: view {} page settled{}", v->id,
                             repaint ? " - its prepaint is painted once more while hidden" : "");
     }
     // Settles that found the registry busy, applied by the next PageWorkBegin. Ultralight's thread only (the settle
@@ -2113,7 +2114,7 @@ namespace Magelight {
             caller->Stop();
             static std::atomic<int> s_logged{ 0 };
             if (s_logged.fetch_add(1) < 32)
-                SKSE::log::warn("Magelight: stopped a page navigating to {} - a view shows its own HTML files only", u);
+                Log::warn("Magelight: stopped a page navigating to {} - a view shows its own HTML files only", u);
         }
         // A main-frame window object. In a View that has had one before, one that comes after a load began is the new
         // document's, made as it begins and before its scripts and its reports (EditState::DocLoads), and drops the
@@ -2168,7 +2169,7 @@ namespace Magelight {
                     v->settleRepainted = false;
                 }
             }
-            SKSE::log::info("Magelight: DOM ready (view {})", id);
+            Log::info("Magelight: DOM ready (view {})", id);
             if (cb) CallMod("a DOM-ready callback", id, [&] { cb(id); });
             Emit(HostEvent::ViewDomReady, id);
             bool reloaded = false;
@@ -2217,7 +2218,7 @@ namespace Magelight {
             }
             const std::string detail = std::string(url.utf8().data()) + ": " + description.utf8().data() +
                 " (" + error_domain.utf8().data() + ":" + std::to_string(error_code) + ")";
-            SKSE::log::error("Magelight: view {} FAILED to load - {}{}", id, detail,
+            Log::error("Magelight: view {} FAILED to load - {}{}", id, detail,
                 !kept ? "" : flowing ? " - it keeps its page, which takes calls again" : " - it keeps its page");
             Emit(HostEvent::ViewLoadFailed, id, error_code, 0, detail.c_str());
         }
@@ -2341,7 +2342,7 @@ namespace Magelight {
 
     static void OnRequestPageData(const char* arg)
     {
-        SKSE::log::info("Magelight: requestPageData('{}') — gathering on game thread",
+        Log::info("Magelight: requestPageData('{}') — gathering on game thread",
             arg ? arg : "");
         GameTask::Post([]() {
             std::string name = "?", loc;
@@ -2378,7 +2379,7 @@ namespace Magelight {
     {
         // Render-thread handler answering directly — the synchronous pattern.
         const std::string payload = arg ? arg : "";
-        SKSE::log::info("Magelight: settingChanged: {}", payload);
+        Log::info("Magelight: settingChanged: {}", payload);
         InteropCall(s_playgroundId, "showNotification",
             "C++ received setting payload (" + std::to_string(payload.size()) + " bytes)");
     }
@@ -2475,7 +2476,7 @@ namespace Magelight {
             s_last.store(0);
             if (s_failLogged) return;
             s_failLogged = true;
-            SKSE::log::warn("Magelight: page files unread ({}) - free commit is the room under the commit limit alone", why);
+            Log::warn("Magelight: page files unread ({}) - free commit is the room under the commit limit alone", why);
         };
         using QueryFn = LONG(WINAPI*)(ULONG, PVOID, ULONG, PULONG);
         static const auto query = reinterpret_cast<QueryFn>(
@@ -2577,7 +2578,7 @@ namespace Magelight {
         if (layout.empty()) layout = "none";
         if (layout != s_logged) {
             s_logged = layout;
-            SKSE::log::info("Magelight: page files - {} (they can still grow by {:.2f} GB, counted as free commit)", layout,
+            Log::info("Magelight: page files - {} (they can still grow by {:.2f} GB, counted as free commit)", layout,
                             s_room / kGB);
         }
         s_last.store(s_room);
@@ -2814,7 +2815,7 @@ namespace Magelight {
     static void NoteLowMemoryWait(ViewId id, const char* what)
     {
         if (s_lowMemoryWaited.insert(id).second)
-            SKSE::log::info("Magelight: low memory - view {}'s {} waits until memory recovers", id, what);
+            Log::info("Magelight: low memory - view {}'s {} waits until memory recovers", id, what);
     }
 
     // ── Our own engine menu ─────────────────────────────────────────────
@@ -2878,7 +2879,7 @@ namespace Magelight {
         static std::uint32_t s_loggedSession = ~0u;
         if (s_loggedSession != s_keySession.load()) {
             s_loggedSession = s_keySession.load();
-            SKSE::log::info("Magelight: text from SimpleIME reaches the page's field");
+            Log::info("Magelight: text from SimpleIME reaches the page's field");
         }
         return true;
     }
@@ -2903,7 +2904,7 @@ namespace Magelight {
             // generation drops).
             if (s_focusMenuPause.load() && s_focusMenuFreeze.load()) {
                 menuFlags.set(F::kFreezeFrameBackground);
-                SKSE::log::info("Magelight: world freeze ON (focus menu open)");
+                Log::info("Magelight: world freeze ON (focus menu open)");
             }
             if (auto* sm = RE::BSScaleformManager::GetSingleton()) {
                 sm->LoadMovie(this, uiMovie, "magelightfocus");
@@ -2931,7 +2932,7 @@ namespace Magelight {
                         // On VR it can be the physical Escape, which follows the keyboard; on flat it is the pad's,
                         // which stays the holder's (invariant 30).
                         if (!(VR::IsVRRuntime() ? EscapeCapturedByUiView() : EscapeCapturedByHolder())) {
-                            SKSE::log::info("Magelight: Cancel through the focus menu - leaving UI mode");
+                            Log::info("Magelight: Cancel through the focus menu - leaving UI mode");
                             GameTask::Post([]() { SetUIMode(false); });
                         }
                         return RE::UI_MESSAGE_RESULTS::kHandled;
@@ -2945,7 +2946,7 @@ namespace Magelight {
                     static std::unordered_set<std::string> s_seen;
                     const std::string ev = d->fixedStr.c_str() ? d->fixedStr.c_str() : "";
                     if (s_seen.insert(ev).second)
-                        SKSE::log::info("Magelight: menu user event '{}' swallowed by the focus menu", ev);
+                        Log::info("Magelight: menu user event '{}' swallowed by the focus menu", ev);
                     return RE::UI_MESSAGE_RESULTS::kHandled;
                 }
             } else if (msg.type == RE::UI_MESSAGE_TYPE::kScaleformEvent) {
@@ -2986,14 +2987,14 @@ namespace Magelight {
         std::error_code ec;
         const auto swf = GameRoot() / L"Data" / L"Interface" / L"magelightfocus.swf";
         if (!std::filesystem::exists(swf, ec)) {
-            SKSE::log::warn("Magelight: {} missing — UI mode runs without an engine menu",
+            Log::warn("Magelight: {} missing — UI mode runs without an engine menu",
                 SysInfo::ForLog(swf));
             return;
         }
         if (auto* ui = RE::UI::GetSingleton()) {
             ui->Register(MagelightFocusMenu::MENU_NAME, MagelightFocusMenu::Create);
             s_focusMenuRegistered = true;
-            SKSE::log::info("Magelight: engine menu '{}' registered", MagelightFocusMenu::MENU_NAME);
+            Log::info("Magelight: engine menu '{}' registered", MagelightFocusMenu::MENU_NAME);
         }
     }
 
@@ -3124,7 +3125,7 @@ namespace Magelight {
         if (s_engineEndNext) return true;
         const std::uintptr_t site = REL::RelocationID(75461, 77246).address() + 0x9;
         if (*reinterpret_cast<const std::uint8_t*>(site) != 0xE8) {
-            SKSE::log::warn("Magelight: the engine's end-of-frame call was not found");
+            Log::warn("Magelight: the engine's end-of-frame call was not found");
             return false;
         }
         SKSE::AllocTrampoline(32);
@@ -3136,24 +3137,24 @@ namespace Magelight {
     static void RegisterOverlayMenu(SwapChainKind chain)
     {
         if (!UiCompositeWanted(chain)) {
-            SKSE::log::info("Magelight: composite '{}' - views draw at Present", s_compositeMode);
+            Log::info("Magelight: composite '{}' - views draw at Present", s_compositeMode);
             return;
         }
         std::error_code ec;
         if (!std::filesystem::exists(GameRoot() / L"Data" / L"Interface" / L"magelightfocus.swf", ec)) {
-            SKSE::log::warn("Magelight: magelightfocus.swf missing - views draw at Present");
+            Log::warn("Magelight: magelightfocus.swf missing - views draw at Present");
             return;
         }
         if (auto* ui = RE::UI::GetSingleton()) {
             ui->Register(MagelightOverlayMenu::MENU_NAME, MagelightOverlayMenu::Create);
             s_overlayMenuRegistered = true;
-            SKSE::log::info("Magelight: composite '{}' - views draw in the game's UI pass ('{}'){}", s_compositeMode,
+            Log::info("Magelight: composite '{}' - views draw in the game's UI pass ('{}'){}", s_compositeMode,
                 MagelightOverlayMenu::MENU_NAME,
                 s_compositeMode == "auto" && chain == SwapChainKind::kWrapper && !s_engineMode
                     ? " - the game swapchain is a wrapper, not dxgi's own" : "");
             if (chain == SwapChainKind::kWrapper && !s_engineMode && InstallEngineEndHook()) {
                 s_endOfFrameFallback.store(true);
-                SKSE::log::info("Magelight: while the carrier menu is closed (only click-through views up), the views "
+                Log::info("Magelight: while the carrier menu is closed (only click-through views up), the views "
                                 "draw from the engine's end-of-frame call, not at Present");
             }
         }
@@ -3220,12 +3221,12 @@ namespace Magelight {
         }
         if (s_stops > 20) return;   // capped: the state still tracks, silently
         if (!state) {
-            if (++s_stops > 20) { SKSE::log::info("Magelight: UI pass stop lines capped for this session"); return; }
-            SKSE::log::info("Magelight: UI pass stopped drawing (no PostDisplay for {} composites) - views draw at "
+            if (++s_stops > 20) { Log::info("Magelight: UI pass stop lines capped for this session"); return; }
+            Log::info("Magelight: UI pass stopped drawing (no PostDisplay for {} composites) - views draw at "
                             "Present; world freeze {}", s_compositeFrames.load() - s_lastUiPassFrame.load(),
                             frozen ? "ON" : "off");
         } else {
-            SKSE::log::info("Magelight: UI pass drawing again; world freeze {}", frozen ? "ON" : "off");
+            Log::info("Magelight: UI pass drawing again; world freeze {}", frozen ? "ON" : "off");
         }
     }
 
@@ -3335,7 +3336,7 @@ namespace Magelight {
             hide = judge(s_known.emplace(base, std::move(k)).first->second);
         }
         if (!logName.empty())
-            SKSE::log::info("Magelight: keys {} polls are hidden while a page holds UI mode (Magelight.json "
+            Log::info("Magelight: keys {} polls are hidden while a page holds UI mode (Magelight.json "
                             "\"blockPolledKeys\": false allows them)", WideToUtf8(logName));
         return hide;
     }
@@ -3396,7 +3397,7 @@ namespace Magelight {
     static void InstallPolledKeyFilter()
     {
         if (!s_blockPolledKeys) {
-            SKSE::log::info("Magelight: polled keys pass through while a page holds UI mode (blockPolledKeys false)");
+            Log::info("Magelight: polled keys pass through while a page holds UI mode (blockPolledKeys false)");
             return;
         }
         PVOID self = nullptr;
@@ -3407,7 +3408,7 @@ namespace Magelight {
         void* sync = user32 ? reinterpret_cast<void*>(GetProcAddress(user32, "GetKeyState")) : nullptr;
         const MH_STATUS init = MH_Initialize();
         if (!async || !sync || (init != MH_OK && init != MH_ERROR_ALREADY_INITIALIZED)) {
-            SKSE::log::warn("Magelight: polled-key filter not installed ({}) - a plugin that polls the keyboard sees "
+            Log::warn("Magelight: polled-key filter not installed ({}) - a plugin that polls the keyboard sees "
                             "keys typed into a page", !async || !sync ? "user32 exports not found" : MH_StatusToString(init));
             return;
         }
@@ -3428,11 +3429,11 @@ namespace Magelight {
         if (st != MH_OK) {
             s_getAsyncKeyStateNext = nullptr;   // removed trampolines: MlGet* must fall back to the imports
             s_getKeyStateNext = nullptr;
-            SKSE::log::warn("Magelight: polled-key filter not installed (MinHook: {}) - a plugin that polls the keyboard "
+            Log::warn("Magelight: polled-key filter not installed (MinHook: {}) - a plugin that polls the keyboard "
                             "sees keys typed into a page", MH_StatusToString(st));
             return;
         }
-        SKSE::log::info("Magelight: polled-key filter on - other plugins' GetAsyncKeyState / GetKeyState read keys as up "
+        Log::info("Magelight: polled-key filter on - other plugins' GetAsyncKeyState / GetKeyState read keys as up "
                         "while a page holds UI mode");
     }
 
@@ -3486,7 +3487,7 @@ namespace Magelight {
         const int n = QueueKeyText(vk, key.make, down);
         static std::atomic<int> s_typeLog{ 0 };
         if (phase == KeyPhase::Down && s_typeLog.fetch_add(1) < 12)
-            SKSE::log::info("Magelight: VR typing — scancode 0x{:02X} -> vk 0x{:02X}, {} char(s)", scan, vk, n);
+            Log::info("Magelight: VR typing — scancode 0x{:02X} -> vk 0x{:02X}, {} char(s)", scan, vk, n);
     }
 
     // The engine's keyboard device sends a held key every frame with its held time and never a repeat, so the
@@ -3586,7 +3587,7 @@ namespace Magelight {
         // VR too (1.6.1): the vanilla quill showed at the pages' edges. The pin patches slot 4 of this vtable on VR too.
         REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_CursorMenu[0] };
         s_origCursorAdvanceMovie = reinterpret_cast<CursorAdvanceMovieFn>(vtbl.write_vfunc(0x5, &Hook_CursorAdvanceMovie));
-        SKSE::log::info("Magelight: the game's cursor is hidden in its own menu's update while a page holds the mouse "
+        Log::info("Magelight: the game's cursor is hidden in its own menu's update while a page holds the mouse "
                         "(Cursor Menu AdvanceMovie)");
     }
 
@@ -3642,13 +3643,13 @@ namespace Magelight {
         s_done = true;
         // Not on VR: the headset has its own pointer path and HideVanillaCursor leaves VR alone too.
         if (REL::Module::IsVR() || !s_skipGameCursor) {
-            SKSE::log::info("Magelight: the game's cursor draw is left alone ({})",
+            Log::info("Magelight: the game's cursor draw is left alone ({})",
                             REL::Module::IsVR() ? "VR" : "Magelight.json skipGameCursor false");
             return;
         }
         REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_CursorMenu[0] };
         s_origCursorPostDisplay = reinterpret_cast<CursorPostDisplayFn>(vtbl.write_vfunc(0x6, &Hook_CursorPostDisplay));
-        SKSE::log::info("Magelight: the game's cursor is not drawn while a page holds the mouse (Cursor Menu PostDisplay)");
+        Log::info("Magelight: the game's cursor is not drawn while a page holds the mouse (Cursor Menu PostDisplay)");
     }
 
     // While a page holds UI mode the Cursor Menu is not closed. When another menu opens over a page, the engine closes
@@ -3674,7 +3675,7 @@ namespace Magelight {
             const std::uint64_t now = GetTickCount64();
             if (now - s_cursorPinLoggedMs.load() > 10000) {
                 s_cursorPinLoggedMs.store(now);
-                SKSE::log::info("Magelight: the Cursor Menu kept open while a page holds UI mode (the engine asked to "
+                Log::info("Magelight: the Cursor Menu kept open while a page holds UI mode (the engine asked to "
                                 "close it, as it does when another menu opens over the page)");
             }
             return RE::UI_MESSAGE_RESULTS::kIgnore;
@@ -3688,13 +3689,13 @@ namespace Magelight {
         if (s_done) return;
         s_done = true;
         if (!s_pinGameCursor) {
-            SKSE::log::info("Magelight: the game's Cursor Menu is left to the engine (Magelight.json pinGameCursor false)");
+            Log::info("Magelight: the game's Cursor Menu is left to the engine (Magelight.json pinGameCursor false)");
             return;
         }
         REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_CursorMenu[0] };
         s_origCursorProcessMessage =
             reinterpret_cast<CursorProcessMessageFn>(vtbl.write_vfunc(0x4, &Hook_CursorProcessMessage));
-        SKSE::log::info("Magelight: the game's Cursor Menu stays open while a page holds UI mode (Cursor Menu ProcessMessage)");
+        Log::info("Magelight: the game's Cursor Menu stays open while a page holds UI mode (Cursor Menu ProcessMessage)");
     }
 
     // Menu depth diagnostics. In the UI-pass composite the views draw in MagelightOverlay's PostDisplay, so every
@@ -3727,7 +3728,7 @@ namespace Magelight {
     {
         static std::unordered_set<std::string> seen;
         if (!menu || !name.c_str() || !seen.insert(name.c_str()).second) return;
-        SKSE::log::info("Magelight: menu '{}' depth {} flags 0x{:X} [{}]", name.c_str(),
+        Log::info("Magelight: menu '{}' depth {} flags 0x{:X} [{}]", name.c_str(),
                         static_cast<int>(menu->depthPriority), menu->menuFlags.underlying(),
                         MenuFlagNames(menu->menuFlags));
     }
@@ -3845,7 +3846,7 @@ namespace Magelight {
         static std::string last;
         if (line != last) {
             last = line;
-            SKSE::log::info("{}", line);
+            Log::info("{}", line);
         }
         if (!entry) return;
         const bool uiPass = !s_engineComposite.load() && UiPassActive() && past;
@@ -3858,7 +3859,7 @@ namespace Magelight {
         static std::string lastCursor;
         if (cursorLine == lastCursor) return;
         lastCursor = cursorLine;
-        SKSE::log::info("{}", cursorLine);
+        Log::info("{}", cursorLine);
     }
 
     // Diagnostics for a stray Windows cursor. Game thread, run from a task FrameWork posts about 30 frames after a
@@ -3890,7 +3891,7 @@ namespace Magelight {
         const DWORD windowTid = s_hwnd ? GetWindowThreadProcessId(s_hwnd, nullptr) : 0;
         auto* devices = RE::BSInputDeviceManager::GetSingleton();
         const bool nonExclusive = devices && devices->IsMouseBackground();
-        SKSE::log::info("Magelight: cursor after UI mode {}{}: thread {} (window thread {}), showCursorCount {}, "
+        Log::info("Magelight: cursor after UI mode {}{}: thread {} (window thread {}), showCursorCount {}, "
                         "Windows cursor {}, mouse {}",
             on ? "entry" : "exit", stray ? " (later exit, cursor over the game)" : "", GetCurrentThreadId(), windowTid,
             showCount, showing ? (overGame ? "showing over the game" : "showing, not over the game") : "hidden",
@@ -3942,7 +3943,7 @@ namespace Magelight {
             ClipCursor(s_hadClipBefore ? &s_clipBefore : nullptr);
         }
         static std::atomic<int> s_n{ 0 };
-        if (s_n.fetch_add(1) < 3) SKSE::log::info("Magelight: Windows cursor released ({})", why);
+        if (s_n.fetch_add(1) < 3) Log::info("Magelight: Windows cursor released ({})", why);
     }
 
     // Once a frame (FrameWork, the owner thread): clips while `want` (a page holds UI mode) and the game window is in
@@ -3979,7 +3980,7 @@ namespace Magelight {
         if (first) {
             static std::atomic<int> s_n{ 0 };
             if (s_n.fetch_add(1) < 3)
-                SKSE::log::info("Magelight: Windows cursor kept inside the game window ({},{} {}x{}) while a page "
+                Log::info("Magelight: Windows cursor kept inside the game window ({},{} {}x{}) while a page "
                                 "holds the mouse", client.left, client.top, client.right - client.left,
                                 client.bottom - client.top);
         }
@@ -4007,7 +4008,7 @@ namespace Magelight {
         using F = RE::UI_MENU_FLAGS;
         if (menu && menu->menuFlags.all(F::kFreezeFrameBackground)) {
             menu->menuFlags.reset(F::kFreezeFrameBackground);
-            SKSE::log::info("Magelight: world freeze OFF ({})", why);
+            Log::info("Magelight: world freeze OFF ({})", why);
         }
     }
 
@@ -4026,14 +4027,14 @@ namespace Magelight {
         if (want && paused) {
             if (!has) {
                 menu->menuFlags.set(F::kFreezeFrameBackground);
-                SKSE::log::info("Magelight: world freeze ON (view {}, {})", s_uiModeView.load(), why);
+                Log::info("Magelight: world freeze ON (view {}, {})", s_uiModeView.load(), why);
             }
             return;
         }
         if (has && want) {
             static std::atomic<bool> s_warned{ false };
             if (!s_warned.exchange(true))
-                SKSE::log::warn("Magelight: the game is running under the world freeze (another mod cleared the "
+                Log::warn("Magelight: the game is running under the world freeze (another mod cleared the "
                                 "pause?) - freeze dropped; it returns with the pause");
         }
         DropFreezeWorld(menu.get(), why);
@@ -4145,7 +4146,7 @@ namespace Magelight {
             const auto off = taken & ~cm->GetRuntimeData().enabledControls.underlying();
             if (off) {
                 cm->ToggleControls(static_cast<RE::ControlMap::UEFlag>(off), true, true);
-                SKSE::log::info("Magelight: controls 0x{:X} given back after the free camera's exit (its copy was "
+                Log::info("Magelight: controls 0x{:X} given back after the free camera's exit (its copy was "
                                 "made while a page held them)", off);
             }
         }
@@ -4176,7 +4177,7 @@ namespace Magelight {
             if (auto* queue = RE::UIMessageQueue::GetSingleton())
                 queue->AddMessage(MagelightFocusMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
         if (auto* cm = RE::ControlMap::GetSingleton()) SetGameControlsSuspended(cm, false);
-        SKSE::log::info("Magelight: controls restored ({})", why);
+        Log::info("Magelight: controls restored ({})", why);
     }
 
     // Gamepad layer (1.6.0): the pad controls down now (a bit per Gamepad::Control) and when each was last pressed,
@@ -4226,7 +4227,7 @@ namespace Magelight {
                 GameTask::Post([gen]() { EndControlsHold("hold time limit reached", gen); });
             }).detach();
         } catch (...) {
-            SKSE::log::warn("Magelight: could not start the controls-hold timer; controls restored at once");
+            Log::warn("Magelight: could not start the controls-hold timer; controls restored at once");
             return false;
         }
         s_heldRuntime.store(held.runtime);
@@ -4249,7 +4250,7 @@ namespace Magelight {
             opening.emplace(uiView);
             const OpenCheck open = CheckOpenNow(uiView);
             if (open.isShort && !open.onScreen) {
-                SKSE::log::warn("Magelight: UI mode refused for view {} - not enough free memory to {} its page ({}; it "
+                Log::warn("Magelight: UI mode refused for view {} - not enough free memory to {} its page ({}; it "
                                 "needs {}). Windows' limit is the RAM plus the page file: a larger page file raises it",
                                 uiView, open.loaded ? "show" : "load", MemoryText(open.mem), OpenNeedText(open));
                 Emit(HostEvent::UIModeRefused, uiView, 0, 0, "low memory");
@@ -4277,7 +4278,7 @@ namespace Magelight {
             // No renderer = nothing to show: entering UI mode here would only
             // suspend the game's controls over an empty screen (field
             // 2026-09-03, the missed-kNewGame session). Refuse, loudly.
-            SKSE::log::warn("Magelight: UI mode refused — renderer not initialised yet (world not ready)");
+            Log::warn("Magelight: UI mode refused — renderer not initialised yet (world not ready)");
             Emit(HostEvent::UIModeRefused, uiView, 0, 0, "renderer not ready");
             return;
         }
@@ -4288,14 +4289,14 @@ namespace Magelight {
                 if (const MlView* v = FindViewLocked(uiView)) shows = ViewShows(*v);
             }
             if (!shows) {
-                SKSE::log::info("Magelight: UI mode refused - view {} does not show here (the main menu has not reached "
+                Log::info("Magelight: UI mode refused - view {} does not show here (the main menu has not reached "
                                 "the main thread, or the game is still loading)", uiView);
                 Emit(HostEvent::UIModeRefused, uiView, 0, 0, "view does not show here");
                 return;
             }
         }
         if (on) strncpy_s(s_uiModeLabel, Api4::ViewLabel(uiView).c_str(), _TRUNCATE);
-        SKSE::log::info("Magelight: SetUIMode({}{}) begin - {}", on, (on && pauseGame) ? ", paused" : "",
+        Log::info("Magelight: SetUIMode({}{}) begin - {}", on, (on && pauseGame) ? ", paused" : "",
                         s_uiModeLabel);
         // Before s_focused: the keyboard poll must not run the last session's keys in this one.
         if (on) { s_escLogSession.store(20); s_keySession.fetch_add(1); }
@@ -4360,7 +4361,7 @@ namespace Magelight {
                         on ? RE::UI_MESSAGE_TYPE::kShow : RE::UI_MESSAGE_TYPE::kHide, nullptr);
             }
         }
-        SKSE::log::info("Magelight: {} {} queued", s_focusMenuRegistered ? "focus menu" : "cursor-menu",
+        Log::info("Magelight: {} {} queued", s_focusMenuRegistered ? "focus menu" : "cursor-menu",
                         on ? "show" : "hide");
         if (!on) s_uiModeExitedMs.store(GetTickCount64());
         // We draw our own cursor topmost. Fallback only: Hook_CursorAdvanceMovie hides the game's.
@@ -4392,7 +4393,7 @@ namespace Magelight {
                 s_textEntryRaised = false;
             }
         }
-        SKSE::log::info("Magelight: controls {}", on ? "suspended"
+        Log::info("Magelight: controls {}", on ? "suspended"
                         : holdForRelease ? "held off until the controller buttons are released" : "restored");
         // OpenComposite's own menu laser: its SKSE plugin sets the window
         // property OC_MENU_ACTIVE whenever an engine menu is open (ours
@@ -4402,10 +4403,10 @@ namespace Magelight {
         // wrong. Their laser could not point at our overlays anyway.
         if (on && s_hwnd && VR::SuppressRuntimeLaser()) {
             SetPropW(s_hwnd, L"OC_MENU_ACTIVE", reinterpret_cast<HANDLE>(static_cast<std::intptr_t>(0)));
-            SKSE::log::info("Magelight: cleared OC_MENU_ACTIVE — the runtime's own menu laser stands down");
+            Log::info("Magelight: cleared OC_MENU_ACTIVE — the runtime's own menu laser stands down");
         }
         QueueInput(0, on ? 1 : 0, 0);  // focus/unfocus marker for the render thread
-        SKSE::log::info("Magelight: UI mode {}", on ? "ON (cursor up, game controls suspended)" : "OFF");
+        Log::info("Magelight: UI mode {}", on ? "ON (cursor up, game controls suspended)" : "OFF");
         // Close hook: every exit path lands here on the game thread — the
         // embedding mod's (SA's) close bookkeeping hangs off this.
         if (!on) {
@@ -4449,7 +4450,7 @@ namespace Magelight {
         if (!s_focusMenuHideSeen.exchange(false) || !s_focused.load() || !s_focusMenuRegistered) return;
         auto* ui = RE::UI::GetSingleton();
         if (!ui || ui->IsMenuOpen(MagelightFocusMenu::MENU_NAME)) return;
-        SKSE::log::info("Magelight: the focus menu was closed by the game - leaving UI mode");
+        Log::info("Magelight: the focus menu was closed by the game - leaving UI mode");
         GameTask::Post([]() { SetUIMode(false); });
     }
 
@@ -4570,7 +4571,7 @@ namespace Magelight {
             if (hImc) ImeReadState(hImc, op);
             QueueEditOp(std::move(op));
         } catch (const std::exception& e) {
-            SKSE::log::error("Magelight: IME '{}' dropped: {}", state, e.what());
+            Log::error("Magelight: IME '{}' dropped: {}", state, e.what());
         }
     }
 
@@ -4625,7 +4626,7 @@ namespace Magelight {
     {
         if (!GetModuleHandleW(L"SimpleIME.dll")) return;
         s_simpleImeLoaded.store(true);
-        SKSE::log::info("Magelight: SimpleIME is loaded; the text-entry flag follows a page's text field, its text "
+        Log::info("Magelight: SimpleIME is loaded; the text-entry flag follows a page's text field, its text "
                         "reaches the field, and once its window holds keyboard focus Magelight leaves the focus there "
                         "and keeps its own IME off");
     }
@@ -4636,7 +4637,7 @@ namespace Magelight {
         if (s_left-- <= 0) return;
         char cls[64]{};
         GetClassNameA(holder, cls, sizeof(cls));
-        SKSE::log::info("Magelight: another window in this process holds keyboard focus ({:#x} {}): {}",
+        Log::info("Magelight: another window in this process holds keyboard focus ({:#x} {}): {}",
                         reinterpret_cast<std::uintptr_t>(holder), cls, what);
     }
 
@@ -4665,12 +4666,12 @@ namespace Magelight {
                 if (!ImmGetOpenStatus(hImc)) ImmSetOpenStatus(hImc, TRUE);
                 DWORD conv = 0, sent = 0;
                 ImmGetConversionStatus(hImc, &conv, &sent);
-                SKSE::log::info("Magelight: IME attach ok={} context=yes open={} conversion=0x{:X} ({})",
+                Log::info("Magelight: IME attach ok={} context=yes open={} conversion=0x{:X} ({})",
                     ok != FALSE, ImmGetOpenStatus(hImc) != FALSE, conv,
                     (conv & IME_CMODE_NATIVE) ? "native/hiragana" : "alphanumeric — composition will not start");
                 ImmReleaseContext(s_hwnd, hImc);
             } else {
-                SKSE::log::warn("Magelight: IME attach ok={} but the window has NO context — IME disabled on this thread?", ok != FALSE);
+                Log::warn("Magelight: IME attach ok={} but the window has NO context — IME disabled on this thread?", ok != FALSE);
             }
         } else {
             {
@@ -4682,7 +4683,7 @@ namespace Magelight {
             ImmAssociateContext(s_hwnd, nullptr);
         }
         s_imeAttached.store(on);
-        SKSE::log::info("Magelight: IME context {}", on ? "attached (text field focused)" : "detached");
+        Log::info("Magelight: IME context {}", on ? "attached (text field focused)" : "detached");
     }
 
     // With SimpleIME loaded, the game's text-entry flag is raised for a page text field that takes an IME and lowered
@@ -4700,7 +4701,7 @@ namespace Magelight {
         s_fieldTextEntry.store(on);
         static int s_left = 32;
         if (s_left-- > 0)
-            SKSE::log::info("Magelight: text-entry flag {} for the page's text field (SimpleIME)", on ? "raised" : "lowered");
+            Log::info("Magelight: text-entry flag {} for the page's text field (SimpleIME)", on ? "raised" : "lowered");
     }
 
     // kImeCtlMsg 4 after a short wait, for a field whose flag has just gone up while SimpleIME's window has not held
@@ -4811,7 +4812,7 @@ namespace Magelight {
         const char* what = msg == WM_KEYDOWN ? (processKey ? "WM_KEYDOWN VK_PROCESSKEY" : "WM_KEYDOWN VK_ESCAPE")
                          : msg == WM_KEYUP   ? (processKey ? "WM_KEYUP VK_PROCESSKEY" : "WM_KEYUP VK_ESCAPE")
                                              : "WM_CHAR 0x1B";
-        SKSE::log::info("Magelight: Escape {} scan=0x{:02X}{} - IME composing={} list={} editor composition={} "
+        Log::info("Magelight: Escape {} scan=0x{:02X}{} - IME composing={} list={} editor composition={} "
                         "last IME message {} ms ago; composing for Escape={} ended on this key={} IME's press held={} -> {}",
                         what, (lparam >> 16) & 0xFF, (msg == WM_KEYDOWN && (lparam & (1 << 30))) ? " repeat" : "",
                         s_imeComposing.load(), s_imeCandidatesOpen.load(), s_imeEditorComposing.load(), MsSinceIme(),
@@ -4872,7 +4873,7 @@ namespace Magelight {
             if (msg == WM_KEYDOWN && (wparam == VK_BACK || wparam == VK_DELETE) && !(lparam & (1 << 30))) {
                 static std::atomic<int> s_n{ 0 };
                 if (s_n.fetch_add(1) < 8)
-                    SKSE::log::info("Magelight: WM_KEYDOWN vk=0x{:02X} scan=0x{:02X} queued", wparam, (lparam >> 16) & 0x1FF);
+                    Log::info("Magelight: WM_KEYDOWN vk=0x{:02X} scan=0x{:02X} queued", wparam, (lparam >> 16) & 0x1FF);
             }
             if (msg == WM_KEYDOWN && wparam == VK_ESCAPE && !EscapeCapturedByUiView()) {   // captured: the page gets the key instead (queued above)
                 GameTask::Post([]() { SetUIMode(false); });
@@ -4894,7 +4895,7 @@ namespace Magelight {
             }
             static std::atomic<int> s_ocLog{ 0 };
             if (s_ocLog.fetch_add(1) < 6)
-                SKSE::log::info("Magelight: OpenComposite keyboard char 0x{:04X} (mode {}) delivered to view {}",
+                Log::info("Magelight: OpenComposite keyboard char 0x{:04X} (mode {}) delivered to view {}",
                     static_cast<unsigned>(wch), static_cast<int>(lparam), KeyViewNow());
             return true;   // ours now: don't let Scaleform also eat it
         }
@@ -4914,7 +4915,7 @@ namespace Magelight {
             s_imeEnd.Started();
             s_imeLastMs.store(GetTickCount64());
             static std::atomic<int> s_n{ 0 };   // one per typed word: the first few say the IME composes at all
-            if (s_n.fetch_add(1) < 6) SKSE::log::info("Magelight: IME composition started");
+            if (s_n.fetch_add(1) < 6) Log::info("Magelight: IME composition started");
             {
                 ImcScope c;
                 ImeQueue(EditOp::Notify, "start", c.h);
@@ -4937,10 +4938,10 @@ namespace Magelight {
                     op.ime = std::move(now.ime);
                     op.text = ImeGetString(c.h, GCS_RESULTSTR);
                     static std::atomic<int> s_n{ 0 };
-                    if (s_n.fetch_add(1) < 6) SKSE::log::info("Magelight: IME commit ({} UTF-16 unit(s))", op.text.size());
+                    if (s_n.fetch_add(1) < 6) Log::info("Magelight: IME commit ({} UTF-16 unit(s))", op.text.size());
                     QueueEditOp(std::move(op));
                 } catch (const std::exception& e) {
-                    SKSE::log::error("Magelight: IME commit dropped: {}", e.what());
+                    Log::error("Magelight: IME commit dropped: {}", e.what());
                 }
             }
             // Also when only the caret, the clauses or the target clause moved (the arrows, Shift+arrows).
@@ -5019,7 +5020,7 @@ namespace Magelight {
         }
         if (before == s_hwnd) return;
         SetFocus(s_hwnd);
-        SKSE::log::info("Magelight: keyboard focus was {:#x}, given to the game's window: {}",
+        Log::info("Magelight: keyboard focus was {:#x}, given to the game's window: {}",
                         reinterpret_cast<std::uintptr_t>(before), GetFocus() == s_hwnd ? "took" : "refused");
     }
 
@@ -5123,13 +5124,13 @@ namespace Magelight {
             if (s_messages.Take(GetKeyboardRegistration, SetKeyboardRegistration)) {
                 SyncKeyStateAfterSilence();
                 if (s_left-- > 0)
-                    SKSE::log::info("Magelight: the game holds the keyboard exclusively (raw input flags {:#x}), which "
+                    Log::info("Magelight: the game holds the keyboard exclusively (raw input flags {:#x}), which "
                                     "keeps keys from the window - key messages on while a page has the keyboard",
                                     s_messages.FlagsWere());
             } else if (RAWINPUTDEVICE d{}; !s_messages.Taken() && s_left > 0 &&
                        GetKeyboardRegistration(d) == Input::KeyMessages::Read::Found && Input::KeyMessages::Silent(d)) {
                 --s_left;
-                SKSE::log::warn("Magelight: the game holds the keyboard exclusively (raw input flags {:#x}) and Windows "
+                Log::warn("Magelight: the game holds the keyboard exclusively (raw input flags {:#x}) and Windows "
                                 "refused to turn key messages on ({})", d.dwFlags, s_rawInputError);
             }
         } else if (s_releaseAgain) {
@@ -5151,7 +5152,7 @@ namespace Magelight {
             if (s_releaseAgain || s_quiet) ReleaseKeyState();
             s_asked = s_quiet = 0;
             if (back == Input::KeyMessages::Back::Given && s_left > 0)
-                SKSE::log::info("Magelight: the keyboard is the game's alone again");
+                Log::info("Magelight: the keyboard is the game's alone again");
         }
         s_keyMessagesTaken.store(s_messages.Taken() || s_releaseAgain);
     }
@@ -5436,24 +5437,24 @@ namespace Magelight {
             if (_stricmp(modName, "CrashLogger.dll") == 0) continue;   // before its range was known
             if (!s_explained) {
                 s_explained = true;
-                SKSE::log::info("Magelight VEH: each line below is the first time a severe exception was raised at "
+                Log::info("Magelight VEH: each line below is the first time a severe exception was raised at "
                                 "that address, whoever raised it. Most are handled by the mod that raised them and "
                                 "are not crashes; a crash is in CrashLogger's report. Magelight only records them.");
             }
-            SKSE::log::error("Magelight VEH: exception 0x{:08X}{} at {} (module {} +0x{:X}) on thread {}",
+            Log::error("Magelight VEH: exception 0x{:08X}{} at {} (module {} +0x{:X}) on thread {}",
                              f.code.load(std::memory_order_relaxed), f.overflow ? " (stack overflow)" : "",
                              addr, modName, offset, f.tid);
             // Frame 0 is the faulting address, on the line above, except after a call through null (its caller).
             for (int k = f.callerFirst ? 0 : 1; k < f.frameCount; ++k) {
                 char path[MAX_PATH]; std::uintptr_t off = 0;
                 const char* base = ModuleOffsetOf(f.frames[k], path, off);
-                SKSE::log::error("Magelight VEH:   #{:02} {}+0x{:X}", k, base, off);
+                Log::error("Magelight VEH:   #{:02} {}+0x{:X}", k, base, off);
             }
         }
         static bool s_fullLogged = false;
         if (!s_fullLogged && s_seenFaultsFull.load(std::memory_order_relaxed)) {
             s_fullLogged = true;
-            SKSE::log::error("Magelight VEH: {} distinct fault sites logged; later new ones are not", kMaxSeenFaults);
+            Log::error("Magelight VEH: {} distinct fault sites logged; later new ones are not", kMaxSeenFaults);
         }
     }
 
@@ -5463,7 +5464,7 @@ namespace Magelight {
         if (s_exceptionTelemetry.load() || !s_vehHandle) return;
         RemoveVectoredExceptionHandler(s_vehHandle);
         s_vehHandle = nullptr;
-        SKSE::log::info("Magelight: vectored exception telemetry off (Magelight.json \"exceptionTelemetry\": false)");
+        Log::info("Magelight: vectored exception telemetry off (Magelight.json \"exceptionTelemetry\": false)");
     }
 
     // ── Stall watchdog (0.28.3) ──────────────────────────────────────────
@@ -5559,7 +5560,7 @@ namespace Magelight {
         int   n = -3;
         HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, tid);
         if (!h) {
-            SKSE::log::warn("Magelight stall: cannot open {} thread {} (error {})", label, tid, GetLastError());
+            Log::warn("Magelight stall: cannot open {} thread {} (error {})", label, tid, GetLastError());
             return;
         }
         CONTEXT ctx{};
@@ -5581,15 +5582,15 @@ namespace Magelight {
             n = -1;
         }
         if (n <= 0) {
-            SKSE::log::warn("Magelight stall: no stack for {} thread {} (code {})", label, tid, n);
+            Log::warn("Magelight stall: no stack for {} thread {} (code {})", label, tid, n);
             return;
         }
-        SKSE::log::warn("Magelight stall: {} for {} ms — {} thread {} stack ({} frames):",
+        Log::warn("Magelight stall: {} for {} ms — {} thread {} stack ({} frames):",
                         pageFrame ? "page frame running" : "no frame presented", gapMs, label, tid, n);
         for (int i = 0; i < n; ++i) {
             char path[MAX_PATH]; std::uintptr_t off = 0;
             const char* base = ModuleOffsetOf(frames[i], path, off);
-            SKSE::log::warn("Magelight stall:   #{:02} {}+0x{:X}", i, base, off);
+            Log::warn("Magelight stall:   #{:02} {}+0x{:X}", i, base, off);
         }
     }
 
@@ -5599,7 +5600,7 @@ namespace Magelight {
         const DWORD self = GetCurrentThreadId(), pid = GetCurrentProcessId();
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
         if (snap == INVALID_HANDLE_VALUE) {
-            SKSE::log::warn("Magelight stall: cannot list threads (error {})", GetLastError());
+            Log::warn("Magelight stall: cannot list threads (error {})", GetLastError());
             return;
         }
         THREADENTRY32 te{};
@@ -5613,7 +5614,7 @@ namespace Magelight {
             ++logged;
         }
         CloseHandle(snap);
-        SKSE::log::warn("Magelight stall: {} other thread(s) sampled", logged);
+        Log::warn("Magelight stall: {} other thread(s) sampled", logged);
     }
 
     static void CheckPageThreadStall();   // fwd (the page thread)
@@ -5660,7 +5661,7 @@ namespace Magelight {
             if (away) {
                 away = false;
                 if (bgLastMs - bgPresentMs >= s_stallThresholdMs.load()) {
-                    SKSE::log::info("Magelight stall: none sampled - the game presented no frame for {} ms while its window "
+                    Log::info("Magelight stall: none sampled - the game presented no frame for {} ms while its window "
                                     "was in the background ({} ms away)", bgLastMs - bgPresentMs, bgLastMs - awayStartMs);
                 }
             }
@@ -5671,7 +5672,7 @@ namespace Magelight {
             ++reports;
             const DWORD presentTid = s_lastPresentTid.load();
             const DWORD mainTid    = s_mainThreadId;
-            SKSE::log::warn("Magelight stall: sample {} — uiMode={} view={} (present thread {}, main thread {})",
+            Log::warn("Magelight stall: sample {} — uiMode={} view={} (present thread {}, main thread {})",
                             reports, s_focused.load(), s_uiModeView.load(), presentTid, mainTid);
             if (presentTid) LogThreadStack(presentTid, "present", gap);
             if (mainTid && mainTid != presentTid) LogThreadStack(mainTid, "main", gap);
@@ -5685,9 +5686,9 @@ namespace Magelight {
     {
         s_faultEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         s_vehHandle = AddVectoredExceptionHandler(1, &VectoredLogger);
-        SKSE::log::info("Magelight: vectored exception telemetry armed");
+        Log::info("Magelight: vectored exception telemetry armed");
         std::thread(&StallWatchdogLoop).detach();
-        SKSE::log::info("Magelight: stall watchdog armed (threshold {} ms; Magelight.json \"stallWatchdog\": false disables)",
+        Log::info("Magelight: stall watchdog armed (threshold {} ms; Magelight.json \"stallWatchdog\": false disables)",
                         s_stallThresholdMs.load());
     }
 
@@ -5697,7 +5698,7 @@ namespace Magelight {
         // presents gameplay frames (menus/loading present from a separate
         // render thread). Recorded here so init can target it deterministically.
         s_mainThreadId = GetCurrentThreadId();
-        SKSE::log::info("Magelight: main thread {}", s_mainThreadId);
+        Log::info("Magelight: main thread {}", s_mainThreadId);
 
         s_runtimeDir = GameRoot() / L"Data" / L"SKSE" / L"Plugins" / L"Magelight";
         // NAMESPACED runtime (coexistence with other Ultralight-based UI mods,
@@ -5714,13 +5715,13 @@ namespace Magelight {
         for (const auto* name : dlls) {
             const auto full = s_runtimeDir / name;
             if (!LoadLibraryW(full.c_str())) {
-                SKSE::log::error("Magelight: failed to load {} (GetLastError={})",
+                Log::error("Magelight: failed to load {} (GetLastError={})",
                     PathText::ToUtf8(name), GetLastError());
                 return false;
             }
         }
         if (!std::filesystem::exists(s_runtimeDir / L"resources" / L"icudt67l.dat")) {
-            SKSE::log::error("Magelight: resources/icudt67l.dat missing under {}",
+            Log::error("Magelight: resources/icudt67l.dat missing under {}",
                 SysInfo::ForLog(s_runtimeDir));
             return false;
         }
@@ -5732,9 +5733,9 @@ namespace Magelight {
             const auto ver = reinterpret_cast<VersionFn>(GetProcAddress(ul, "ulVersionString"));
             const auto wk  = reinterpret_cast<VersionFn>(GetProcAddress(ul, "ulWebKitVersionString"));
             const std::string have = ver ? ver() : "";
-            SKSE::log::info("Magelight: Ultralight {} (WebKit {})", have.empty() ? "?" : have, wk ? wk() : "?");
+            Log::info("Magelight: Ultralight {} (WebKit {})", have.empty() ? "?" : have, wk ? wk() : "?");
             if (have != ULTRALIGHT_VERSION) {
-                SKSE::log::error("Magelight: the Ultralight runtime under {} is version '{}', but this Magelight.dll "
+                Log::error("Magelight: the Ultralight runtime under {} is version '{}', but this Magelight.dll "
                     "was built for {} - another mod's copy of the runtime is installed over this one",
                     SysInfo::ForLog(s_runtimeDir), have, ULTRALIGHT_VERSION);
                 return false;
@@ -5745,10 +5746,10 @@ namespace Magelight {
         // Ultralight imports bind to the modules already in the process.
         // Missing/failed = CPU surface fallback, never fatal.
         if (HMODULE gpu = LoadLibraryW((s_runtimeDir / L"MagelightGPU.dll").c_str()); !gpu) {
-            SKSE::log::info("Magelight: no GPU backend (MagelightGPU.dll not found, GetLastError={}) — CPU fallback",
+            Log::info("Magelight: no GPU backend (MagelightGPU.dll not found, GetLastError={}) — CPU fallback",
                 GetLastError());
         } else if (const std::string mismatch = GpuBuildMismatch(QueryGpuInfo(gpu)); !mismatch.empty()) {
-            SKSE::log::error("Magelight: MagelightGPU.dll does not match this Magelight.dll - {}. Pages draw on "
+            Log::error("Magelight: MagelightGPU.dll does not match this Magelight.dll - {}. Pages draw on "
                              "the CPU; another mod's copy of MagelightGPU.dll is installed over this one", mismatch);
         } else {
             s_gpuCreate    = reinterpret_cast<MgGpuCreateFn>(GetProcAddress(gpu, "MgGpu_Create"));
@@ -5771,16 +5772,16 @@ namespace Magelight {
             if (s_gpuCreate && s_gpuDestroy && s_gpuGetDriver && s_gpuHas && s_gpuDraw && s_gpuSrv && s_gpuSamples
                 && s_gpuRegExt && s_gpuSetExtSrv && s_gpuUnregExt && s_gpuStats && s_gpuTakeList && s_gpuCreateAsync
                 && s_gpuAsyncDrain && s_gpuAsyncState && s_gpuAsyncPurge) {
-                SKSE::log::info("Magelight: GPU backend loaded (MagelightGPU.dll, contract {}, Ultralight {})",
+                Log::info("Magelight: GPU backend loaded (MagelightGPU.dll, contract {}, Ultralight {})",
                                 MGGPU_CONTRACT, ULTRALIGHT_VERSION);
             } else {
-                SKSE::log::error("Magelight: MagelightGPU.dll is missing exports — CPU fallback");
+                Log::error("Magelight: MagelightGPU.dll is missing exports — CPU fallback");
                 s_gpuCreate = nullptr;
             }
         }
 
         s_runtimeReady.store(true);
-        SKSE::log::info("Magelight: Ultralight runtime preloaded from {}", SysInfo::ForLog(s_runtimeDir));
+        Log::info("Magelight: Ultralight runtime preloaded from {}", SysInfo::ForLog(s_runtimeDir));
         return true;
     }
 
@@ -5792,11 +5793,11 @@ namespace Magelight {
         {
             const auto text = SysInfo::RedactProfile(message.utf8().data());
             if (level == ultralight::LogLevel::Fatal || level == ultralight::LogLevel::Error)
-                SKSE::log::error("[UL] {}", text);
+                Log::error("[UL] {}", text);
             else if (level == ultralight::LogLevel::Warning)
-                SKSE::log::warn("[UL] {}", text);
+                Log::warn("[UL] {}", text);
             else
-                SKSE::log::info("[UL] {}", text);
+                Log::info("[UL] {}", text);
         }
     };
     static constinit NeverDestroyed<SpdLogger> s_ulLogger;
@@ -5914,7 +5915,7 @@ namespace Magelight {
                 return true;
             static std::atomic<int> s_logged{ 0 };
             if (s_logged.fetch_add(1) < 32) {
-                SKSE::log::warn("Magelight: view {} blocked network request {} {} (protocol '{}') — its mod's network policy is {}",
+                Log::warn("Magelight: view {} blocked network request {} {} (protocol '{}') — its mod's network policy is {}",
                     id, req.httpMethod().utf8().data(), req.url().utf8().data(), proto,
                     level == NetLevel::Loopback ? "loopback (localhost and 127.0.0.1 only)" : "file only");
             }
@@ -6059,7 +6060,7 @@ namespace Magelight {
             if (PathIsUnder(out, s_runtimeDir) || PathIsUnder(out, s_modsRoot) || IsUnderRegisteredPageRoot(out)) return out;
             static std::atomic<int> s_logged{ 0 };
             if (s_logged.fetch_add(1) < 32)
-                SKSE::log::warn("Magelight: file read outside Data\\Magelight or any page root refused — {}", Magelight::SysInfo::ForLog(out));
+                Log::warn("Magelight: file read outside Data\\Magelight or any page root refused — {}", Magelight::SysInfo::ForLog(out));
             return {};
         }
         bool FileExists(const ultralight::String& file_path) override
@@ -6102,14 +6103,14 @@ namespace Magelight {
             if (path.empty()) return nullptr;   // refused by the file gate (already logged)
             std::ifstream f(path, std::ios::binary | std::ios::ate);
             if (!f) {
-                SKSE::log::warn("Magelight: OpenFile failed: {}", Magelight::SysInfo::ForLog(path));
+                Log::warn("Magelight: OpenFile failed: {}", Magelight::SysInfo::ForLog(path));
                 return nullptr;
             }
             const std::streamsize size = f.tellg();
             f.seekg(0, std::ios::beg);
             std::string data(static_cast<size_t>(size), '\0');
             if (size > 0 && !f.read(data.data(), size)) {
-                SKSE::log::warn("Magelight: OpenFile read failed: {}", Magelight::SysInfo::ForLog(path));
+                Log::warn("Magelight: OpenFile read failed: {}", Magelight::SysInfo::ForLog(path));
                 return nullptr;
             }
             // Every page gets its mod's CSP (CspFor). The hosted Web Inspector is left as shipped: it is a
@@ -6215,10 +6216,10 @@ namespace Magelight {
             if (MlView* v = FindViewLocked(id)) logIt = v->consoleRate.Admit(GetTickCount64(), dropped);
         }
         if (dropped)
-            SKSE::log::info("Magelight: [view {} console] {} lines not logged (over {} a second)",
+            Log::info("Magelight: [view {} console] {} lines not logged (over {} a second)",
                 id, dropped, kConsoleLinesPerSec);
         if (logIt)
-            SKSE::log::info("Magelight: [view {} {}/{}] {}", id, what, uncaught ? "ERROR" : "caught",
+            Log::info("Magelight: [view {} {}/{}] {}", id, what, uncaught ? "ERROR" : "caught",
                 CapLogText(JsBridge::LogText(e), kConsoleLineMaxBytes));
         if (!uncaught) return;
         const std::string full = JsBridge::FullText(e);
@@ -6309,14 +6310,14 @@ namespace Magelight {
             }
             const std::string source = msg.source_id().utf8().data();
             if (dropped)
-                SKSE::log::info("Magelight: [view {} console] {} lines not logged (over {} a second)",
+                Log::info("Magelight: [view {} console] {} lines not logged (over {} a second)",
                     id, dropped, kConsoleLinesPerSec);
             if (logIt) {
                 const char* lvl = level == ultralight::kMessageLevel_Error ? "ERROR"
                     : level == ultralight::kMessageLevel_Warning ? "warn"
                     : level == ultralight::kMessageLevel_Info ? "info"
                     : level == ultralight::kMessageLevel_Debug ? "debug" : "log";
-                SKSE::log::info("Magelight: [view {} console/{}] {} ({}:{}:{})", id, lvl,
+                Log::info("Magelight: [view {} console/{}] {} ({}:{}:{})", id, lvl,
                     CapLogText(text, kConsoleLineMaxBytes), CapLogText(source, 512), msg.line_number(),
                     msg.column_number());
             }
@@ -6534,14 +6535,14 @@ float4 ps_straight(VSOut i) : SV_Target {
             : (s_runtimeDir / PathText::FromUtf8(s_cursorFile).make_preferred());
         std::error_code ec;
         if (!std::filesystem::exists(p, ec)) {
-            SKSE::log::info("Magelight: no cursor art at {} — the drawn cursor stays", Magelight::SysInfo::ForLog(p));
+            Log::info("Magelight: no cursor art at {} — the drawn cursor stays", Magelight::SysInfo::ForLog(p));
             return;
         }
         ID3D11Texture2D* tex = nullptr;
         ID3D11ShaderResourceView* srv = nullptr;
         int w = 0, h = 0;
         if (!LoadCursorImage(p, &tex, &srv, w, h)) {
-            SKSE::log::warn("Magelight: cursor art {} failed to load — the drawn cursor stays", Magelight::SysInfo::ForLog(p));
+            Log::warn("Magelight: cursor art {} failed to load — the drawn cursor stays", Magelight::SysInfo::ForLog(p));
             return;
         }
         if (s_cursorSrv) s_cursorSrv->Release();
@@ -6551,7 +6552,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         s_cursorImgW = w;
         s_cursorImgH = h;
         s_cursorCustom = true;
-        SKSE::log::info("Magelight: cursor art {} ({}x{}, hotspot {:.2f},{:.2f}, height {}px@1080p)",
+        Log::info("Magelight: cursor art {} ({}x{}, hotspot {:.2f},{:.2f}, height {}px@1080p)",
             SysInfo::ForLog(p), w, h, s_cursorHotX, s_cursorHotY, s_cursorHeight);
     }
 
@@ -6635,7 +6636,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (SUCCEEDED(co)) CoUninitialize();
         if (!ok) {
             std::vector<std::uint8_t>().swap(img.px);
-            SKSE::log::warn("Magelight: cursor image {} - {}; the host cursor shows instead", Magelight::SysInfo::ForLog(img.file), why);
+            Log::warn("Magelight: cursor image {} - {}; the host cursor shows instead", Magelight::SysInfo::ForLog(img.file), why);
             img.state.store(CursorImage::kFailed);
             return;
         }
@@ -6652,7 +6653,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             auto* hold = new std::shared_ptr<CursorImage>(img);
             if (!TrySubmitThreadpoolCallback(&DecodeCursorImage, hold, nullptr)) {
                 delete hold;
-                SKSE::log::warn("Magelight: cursor image {} - could not queue its decode; the host cursor shows instead",
+                Log::warn("Magelight: cursor image {} - could not queue its decode; the host cursor shows instead",
                                 SysInfo::ForLog(img->file));
                 img->state.store(CursorImage::kFailed);
             }
@@ -6662,12 +6663,12 @@ float4 ps_straight(VSOut i) : SV_Target {
         const bool ok = UploadPixels(img->px, img->w, img->h, &img->tex, &img->srv);
         std::vector<std::uint8_t>().swap(img->px);
         if (!ok) {
-            SKSE::log::warn("Magelight: cursor image {} - texture creation failed; the host cursor shows instead",
+            Log::warn("Magelight: cursor image {} - texture creation failed; the host cursor shows instead",
                             SysInfo::ForLog(img->file));
             img->state.store(CursorImage::kFailed);
             return nullptr;
         }
-        SKSE::log::info("Magelight: cursor image {} ({}x{}, hotspot {:.0f},{:.0f}, {}{})", Magelight::SysInfo::ForLog(img->file), img->w,
+        Log::info("Magelight: cursor image {} ({}x{}, hotspot {:.0f},{:.0f}, {}{})", Magelight::SysInfo::ForLog(img->file), img->w,
                         img->h, img->hotX, img->hotY,
                         img->height > 0 ? std::to_string(static_cast<int>(img->height)) + "px at 1080p" : "own height",
                         img->press ? ", press shrink" : "");
@@ -6720,7 +6721,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (!v || v->destroyPending) return false;
             (modDefault ? v->cursorMod : v->cursorOwn) = set;
         }
-        SKSE::log::info("Magelight: view {} {}cursor: {}", view, modDefault ? "mod default " : "", DescribeCursorSet(set));
+        Log::info("Magelight: view {} {}cursor: {}", view, modDefault ? "mod default " : "", DescribeCursorSet(set));
         return true;
     }
 
@@ -6736,7 +6737,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             v->cursorOwn.image[state] = std::move(image);
             desc = DescribeCursorSet(v->cursorOwn);
         }
-        SKSE::log::info("Magelight: view {} cursor: {}", view, desc);
+        Log::info("Magelight: view {} cursor: {}", view, desc);
         return true;
     }
 
@@ -6759,7 +6760,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             v->cursorTint = tint;
             desc = DescribeCursorTint(v->cursorTint);
         }
-        SKSE::log::info("Magelight: view {} cursor tint: {}", view, desc);
+        Log::info("Magelight: view {} cursor tint: {}", view, desc);
         return true;
     }
 
@@ -6777,7 +6778,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (view == KeyViewNow()) QueueKeyboardThemeLocked();
             desc = v->kbTheme ? HostTheme::KeyboardJson(*v->kbTheme) : "none (the host's look)";
         }
-        SKSE::log::info("Magelight: view {} keyboard theme (API): {}", view, desc);
+        Log::info("Magelight: view {} keyboard theme (API): {}", view, desc);
         return true;
     }
 
@@ -6980,12 +6981,12 @@ float4 ps_straight(VSOut i) : SV_Target {
             ok = UploadCursorArt(CursorArt::Arrow(height, static_cast<float>(i) / (kArtGlowSteps - 1), pal), slot->arrow[i]);
         if (!ok) {
             s_artFailed = true;
-            SKSE::log::error("Magelight: drawn cursor - texture creation failed at {}px; the baked arrow draws instead", height);
+            Log::error("Magelight: drawn cursor - texture creation failed at {}px; the baked arrow draws instead", height);
             return nullptr;
         }
         slot->key = key;
         slot->height = height;
-        SKSE::log::info("Magelight: drawn cursor built at {}px{}", height, key ? " (tinted)" : "");
+        Log::info("Magelight: drawn cursor built at {}px{}", height, key ? " (tinted)" : "");
         return slot;
     }
 
@@ -7016,7 +7017,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (slot->tex) { slot->tex->Release(); slot->tex = nullptr; }
         if (!MakeDotTexture(coreRgb, rimRgb, slot->tex, slot->srv)) {
             s_dotTintFailed = true;
-            SKSE::log::error("Magelight: tinted VR dot - texture creation failed; the default dot draws instead");
+            Log::error("Magelight: tinted VR dot - texture creation failed; the default dot draws instead");
             return s_dotSrv;
         }
         slot->key = key;
@@ -7036,7 +7037,7 @@ float4 ps_straight(VSOut i) : SV_Target {
     {
         char detail[64];
         std::snprintf(detail, sizeof(detail), "HRESULT 0x%08X", static_cast<unsigned>(hr));
-        SKSE::log::error("Magelight: {} failed (0x{:08X})", step, static_cast<unsigned>(hr));
+        Log::error("Magelight: {} failed (0x{:08X})", step, static_cast<unsigned>(hr));
         NoteRenderFailure(step, detail);
         return false;
     }
@@ -7068,19 +7069,19 @@ float4 ps_straight(VSOut i) : SV_Target {
             s_deviceFromEngine.store(true);
             s_untrustedChain.store(true);
             s_lateComposite.store(false);
-            SKSE::log::warn("Magelight: the game swapchain refused its device (0x{:08X}) - using the engine's device",
+            Log::warn("Magelight: the game swapchain refused its device (0x{:08X}) - using the engine's device",
                 static_cast<unsigned>(devHr));
         } else {
             return DeviceStepFailed("the game swapchain refused its device and the engine has none", devHr);
         }
         s_device->GetImmediateContext(&s_context);
-        SKSE::log::info("Magelight: device from the {}{}", s_deviceFromEngine.load() ? "engine" : "swapchain",
+        Log::info("Magelight: device from the {}{}", s_deviceFromEngine.load() ? "engine" : "swapchain",
             SmoothMotionLoaded() ? "; NVIDIA Smooth Motion (NvPresent64.dll) is loaded" : "");
 
         ID3DBlob *vsb = nullptr, *psb = nullptr, *err = nullptr;
         if (FAILED(D3DCompile(kShaderSrc, std::strlen(kShaderSrc), nullptr, nullptr, nullptr,
                 "vs_main", "vs_4_0", 0, 0, &vsb, &err))) {
-            SKSE::log::error("Magelight: VS compile failed: {}",
+            Log::error("Magelight: VS compile failed: {}",
                 err ? static_cast<const char*>(err->GetBufferPointer()) : "?");
             if (err) err->Release();
             NoteRenderFailure("the vertex shader did not compile");
@@ -7088,7 +7089,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         }
         if (FAILED(D3DCompile(kShaderSrc, std::strlen(kShaderSrc), nullptr, nullptr, nullptr,
                 "ps_main", "ps_4_0", 0, 0, &psb, &err))) {
-            SKSE::log::error("Magelight: PS compile failed: {}",
+            Log::error("Magelight: PS compile failed: {}",
                 err ? static_cast<const char*>(err->GetBufferPointer()) : "?");
             if (err) err->Release();
             vsb->Release();
@@ -7111,7 +7112,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 s_device->CreatePixelShader(sb->GetBufferPointer(), sb->GetBufferSize(), nullptr, &s_psStraight);
                 sb->Release();
             } else {
-                SKSE::log::warn("Magelight: ps_straight compile failed: {}",
+                Log::warn("Magelight: ps_straight compile failed: {}",
                     serr ? static_cast<const char*>(serr->GetBufferPointer()) : "?");
             }
             if (serr) serr->Release();
@@ -7172,7 +7173,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             NoteRenderFailure("the cursor texture could not be created");
             return false;
         }
-        if (!CreateDotTexture()) SKSE::log::warn("Magelight: VR pointer dot texture failed — the arrow art stands in");
+        if (!CreateDotTexture()) Log::warn("Magelight: VR pointer dot texture failed — the arrow art stands in");
         TryLoadCustomCursor();  // optional; keeps the drawn cursor on any failure
         s_deviceResourcesReady = true;
         return true;
@@ -7180,8 +7181,8 @@ float4 ps_straight(VSOut i) : SV_Target {
 
     static void FontLog(int level, const char* message)
     {
-        if (level) SKSE::log::warn("Magelight: {}", message);
-        else SKSE::log::info("Magelight: {}", message);
+        if (level) Log::warn("Magelight: {}", message);
+        else Log::info("Magelight: {}", message);
     }
 
     // ViewConfig::enable_compositor for every View: on, the 2.0 default (1.4's was off). With it off, 2.0 paints a
@@ -7216,7 +7217,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         const PageStack::Reserve r = PageStack::ReserveFor(known ? held : 64 * 1024);
         const PageStack::Exports& e = PageStackExports();
         if (!e.OptionsReady()) {
-            SKSE::log::error("Magelight: this Ultralight runtime does not export {} - pages on the game's stack keep "
+            Log::error("Magelight: this Ultralight runtime does not export {} - pages on the game's stack keep "
                              "JavaScriptCore's own stack zones, so with a stack guarantee on it (CrashLogger 1.23 and "
                              "later sets one) the first error a page leaves uncaught ends the overlay",
                              e.missingOptions);
@@ -7224,9 +7225,9 @@ float4 ps_straight(VSOut i) : SV_Target {
         }
         char refused[96];
         if (!PageStack::ApplyReserve(e, r, refused, sizeof refused))
-            SKSE::log::error("Magelight: JavaScriptCore refused the stack option {}", refused);
+            Log::error("Magelight: JavaScriptCore refused the stack option {}", refused);
         s_reserveGuarantee = r.guarantee;
-        SKSE::log::info("Magelight: JavaScript stack zones for pages on the game's stack, past a {} KB stack "
+        Log::info("Magelight: JavaScript stack zones for pages on the game's stack, past a {} KB stack "
                         "guarantee{}: a page error commits the stack no lower than {} KB above its end, scripts stop at "
                         "least {} KB above it (reservedZoneSize {}, softReservedZoneSize {}, maxPerThreadStackUsage {})",
                         r.guarantee / 1024, known ? "" : " (assumed: the guarantee could not be read)", r.hard / 1024,
@@ -7261,13 +7262,13 @@ float4 ps_straight(VSOut i) : SV_Target {
                          : s_fontHinting == "none"       ? ultralight::FontHinting::None
                                                          : ultralight::FontHinting::Normal;
         if (s_fontGammaSet) cfg.font_gamma = s_fontGamma;
-        SKSE::log::info("Magelight: font hinting '{}', gamma {}",
+        Log::info("Magelight: font hinting '{}', gamma {}",
             s_fontHinting, s_fontGammaSet ? fmt::format("{:.2f}", s_fontGamma) : std::string("from the font profile"));
         // The edition caps every View's frame loop (requestAnimationFrame, CSS and Web animations, smooth scrolling,
         // painting) at ULTRALIGHT_EDITION_MAX_FPS (0 = none) whatever rate FrameWork pumps it; input, a resize and a
         // show still paint at once. ViewConfig::max_render_fps can only lower it.
         if constexpr (ULTRALIGHT_EDITION_MAX_FPS > 0)
-            SKSE::log::info("Magelight: pages animate and repaint at most {} times a second (Ultralight edition cap)",
+            Log::info("Magelight: pages animate and repaint at most {} times a second (Ultralight edition cap)",
                 ULTRALIGHT_EDITION_MAX_FPS);
         // The SDK's defaults, pinned so a later SDK changing them is a decision here. The host never calls
         // Renderer::Recycle(Full), and PurgeMemory only on a memory guard's rise (PurgeForGuard): on Free both drop the
@@ -7284,7 +7285,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         // or 4 (tools/bench-test --threads).
         cfg.num_renderer_threads = static_cast<std::uint32_t>(s_rendererThreads.load());
         ultralight::Platform::instance().set_config(cfg);
-        SKSE::log::info("Magelight: memory - profile balanced, idle GC after {:.1f} s without input, recycler every "
+        Log::info("Magelight: memory - profile balanced, idle GC after {:.1f} s without input, recycler every "
                         "{:.2f} s, resource cache {} MB, compositor {}, {} painting threads, hidden pages' timers {}; "
                         "PurgeMemory only when a memory guard rises",
                         cfg.idle_gc_idle_time, cfg.recycle_delay, cfg.memory_cache_size >> 20,
@@ -7308,7 +7309,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         // the swapchain in CreateDeviceResources) and `ctx`. Any failure
         // falls back to the CPU surface path.
         if (s_forceCpu.load()) {
-            SKSE::log::info("Magelight: forceCpu set — GPU driver skipped, CPU rasterizer in use");
+            Log::info("Magelight: forceCpu set — GPU driver skipped, CPU rasterizer in use");
         } else if (s_gpuCreate && s_device && (ctx || s_pageAsync.load())) {
             // pageGpu async: StartPageThread made the driver on the game thread, which replays on it; this thread only
             // takes its recorder.
@@ -7321,26 +7322,26 @@ float4 ps_straight(VSOut i) : SV_Target {
                     s_msaaInEffect = got > 1 ? got : 1;
                     // An offer: Ultralight 2.0 asks for an antialiased target only for content it does not draw
                     // analytically, and the memory lines say whether any did (TickMemoryReport).
-                    if (got <= 1) SKSE::log::info("Magelight: MSAA off");
-                    else if (got == s_msaa) SKSE::log::info("Magelight: MSAA {}x for the page targets Ultralight asks to antialias", got);
-                    else SKSE::log::info("Magelight: MSAA {}x for the page targets Ultralight asks to antialias (Magelight.json asks {}x, which this graphics card cannot do for page targets)", got, s_msaa);
+                    if (got <= 1) Log::info("Magelight: MSAA off");
+                    else if (got == s_msaa) Log::info("Magelight: MSAA {}x for the page targets Ultralight asks to antialias", got);
+                    else Log::info("Magelight: MSAA {}x for the page targets Ultralight asks to antialias (Magelight.json asks {}x, which this graphics card cannot do for page targets)", got, s_msaa);
                     ultralight::Platform::instance().set_gpu_driver(drv);
                     s_gpuActive = true;
                 }
             }
             if (!s_gpuActive) {
-                SKSE::log::error("Magelight: GPU driver creation failed — CPU fallback");
+                Log::error("Magelight: GPU driver creation failed — CPU fallback");
             }
         }
 
         if (!s_pagesOnFiber && !PageThreadOn()) ApplyGameStackReserve();   // pages on the game's own stack only
         s_ulRenderer = ultralight::Renderer::Create();
         if (!s_ulRenderer) {
-            SKSE::log::error("Magelight: the Ultralight renderer could not be created");
+            Log::error("Magelight: the Ultralight renderer could not be created");
             NoteRenderFailure("the Ultralight renderer could not be created");
             return false;
         }
-        SKSE::log::info("Magelight: renderer created ({} path)", s_gpuActive ? "GPU" : "CPU");
+        Log::info("Magelight: renderer created ({} path)", s_gpuActive ? "GPU" : "CPU");
         return true;
     }
 
@@ -7360,8 +7361,8 @@ float4 ps_straight(VSOut i) : SV_Target {
         auto it = s_sessions.find(name);
         if (it != s_sessions.end()) return it->second;
         auto session = s_ulRenderer->CreateSession(true, name.c_str());
-        if (session) SKSE::log::info("Magelight: session '{}' created (persistent, isolated storage)", name);
-        else SKSE::log::error("Magelight: session '{}' could not be created — falling back to default", name);
+        if (session) Log::info("Magelight: session '{}' created (persistent, isolated storage)", name);
+        else Log::error("Magelight: session '{}' could not be created — falling back to default", name);
         s_sessions[name] = session;
         return session;
     }
@@ -7398,7 +7399,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             static_cast<std::uint32_t>(v.w), static_cast<std::uint32_t>(v.h), vc,
             GetOrCreateSession(v.sessionName));
         if (!v.ul) {
-            SKSE::log::error("Magelight: CreateView failed for view {}", v.id);
+            Log::error("Magelight: CreateView failed for view {}", v.id);
             return false;
         }
         // Created at w/h and deviceScale: a SetViewBounds or SetViewScale made while there was no View is applied.
@@ -7424,18 +7425,18 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (!v.htmlPath.empty() && std::filesystem::exists(onDisk)) {
             const std::string url = !v.pageUrl.empty() ? v.pageUrl
                 : absolute ? PathToFileUrl(onDisk) : PathText::ToRelativeFileUrl(v.htmlPath);
-            SKSE::log::info("Magelight: view {} loading from disk ({})", v.id, v.pageUrl.empty() ? v.htmlPath : v.pageUrl);
+            Log::info("Magelight: view {} loading from disk ({})", v.id, v.pageUrl.empty() ? v.htmlPath : v.pageUrl);
             v.ul->LoadURL(url.c_str());
         } else {
-            SKSE::log::warn("Magelight: view {} page '{}' missing — inline banner fallback",
+            Log::warn("Magelight: view {} page '{}' missing — inline banner fallback",
                 v.id, v.htmlPath);
             std::string banner = kBannerHTML;
             InjectCsp(banner, NetLevel::File);
             v.ul->LoadHTML(banner.c_str());
         }
         v.liveScale = v.deviceScale;
-        if (v.rebuilt) SKSE::log::info("Magelight: view {} rebuilt at device scale {:.3f}", v.id, v.deviceScale);
-        else if (waking) SKSE::log::info("Magelight: view {} woke from hibernation", v.id);
+        if (v.rebuilt) Log::info("Magelight: view {} rebuilt at device scale {:.3f}", v.id, v.deviceScale);
+        else if (waking) Log::info("Magelight: view {} woke from hibernation", v.id);
         v.rebuilt = false;
         // The UI-mode target loading late (a wake, or an entry while it waited in the queue): the focus marker ran
         // against a null View, so re-run it for keys to reach the new page. While the keyboard is shared it is the
@@ -7596,7 +7597,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (!queued.empty()) return;
         const int views = s_stagger.batchQueued + s_stagger.batchAtOnce + s_stagger.batchAtCap;
         if (views > 1)
-            SKSE::log::info("Magelight: staggered load - {} views over {} frames in {:.0f} ms ({} at once for a show or "
+            Log::info("Magelight: staggered load - {} views over {} frames in {:.0f} ms ({} at once for a show or "
                             "UI mode, {} together at the {:.0f} ms cap; worst Update {:.1f} ms)",
                 views, s_stagger.batchFrames, msSince(s_stagger.batchStart), s_stagger.batchAtOnce,
                 s_stagger.batchAtCap, kStaggerBatchMaxMs, s_stagger.batchWorstUpdateMs);
@@ -7672,7 +7673,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 ReleaseViewKeepRecordLocked(v, released);
                 if (budget) {
                     if (neverShown) neverShownGone = true;
-                    SKSE::log::info("Magelight: view {} hibernated after {} ms {} (texture released)", v.id, v.hibernateMs,
+                    Log::info("Magelight: view {} hibernated after {} ms {} (texture released)", v.id, v.hibernateMs,
                                     neverShown ? "loaded and never shown" : "hidden");
                     continue;
                 }
@@ -7682,7 +7683,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         }
         released.clear();   // WebKit teardown outside the lock, like a destroy
         if (!forMemory.empty())
-            SKSE::log::info("Magelight: {} - hidden views released: {} (each loads its page again when shown, or once "
+            Log::info("Magelight: {} - hidden views released: {} (each loads its page again when shown, or once "
                             "memory has been back a while when it never hibernates)",
                             s_lowMemory.load() ? "low memory" : "over the video-memory budget", forMemory);
     }
@@ -7706,7 +7707,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 if (!v.ul || v.destroyPending) continue;   // released meanwhile: the next load uses deviceScale
                 if (s_inspectorOf.count(v.id)) {
                     v.deviceScale = v.liveScale;   // hit tests, the IME caret and GetViewInfo keep the View's scale
-                    SKSE::log::warn("Magelight: view {} not rebuilt - it hosts a Web Inspector; it stays at device "
+                    Log::warn("Magelight: view {} not rebuilt - it hosts a Web Inspector; it stays at device "
                                     "scale {:.3f}", v.id, v.liveScale);
                     continue;
                 }
@@ -7721,7 +7722,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                     v.dormant = false;
                     v.loadNow = true;
                 }
-                SKSE::log::info("Magelight: view {} released for a rebuild at device scale {:.3f}{}", v.id,
+                Log::info("Magelight: view {} released for a rebuild at device scale {:.3f}{}", v.id,
                     v.deviceScale, waitForShow ? " (hidden: it loads when shown)" : "");
             }
         }
@@ -7815,7 +7816,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                     for (auto& e : v.evals) orphanEvals.emplace_back(id, std::move(e));
                     v.evals.clear();
                     if (v.consoleRate.suppressed)
-                        SKSE::log::info("Magelight: [view {} console] {} more lines not logged (over {} a second)",
+                        Log::info("Magelight: [view {} console] {} more lines not logged (over {} a second)",
                             id, v.consoleRate.suppressed, kConsoleLinesPerSec);
                     ForgetEditStateLocked(v, true);
                     destroyed.emplace_back(id, std::move(v.ul));   // released after the erase, outside the lock
@@ -7861,13 +7862,13 @@ float4 ps_straight(VSOut i) : SV_Target {
         for (auto& w : work) {
             const std::uint64_t begun = s_mainLoadsBegun;
             if (w.reload) {
-                SKSE::log::info("Magelight: view {} reloading", w.id);
+                Log::info("Magelight: view {} reloading", w.id);
                 w.ul->Reload();
             } else {
-                SKSE::log::info("Magelight: view {} navigating to {}", w.id, w.url);
+                Log::info("Magelight: view {} navigating to {}", w.id, w.url);
                 w.ul->LoadURL(w.url.c_str());
                 if (s_mainLoadsBegun == begun && w.alsoReload) {
-                    SKSE::log::info("Magelight: view {} kept its page on that navigation - reloading it, as asked", w.id);
+                    Log::info("Magelight: view {} kept its page on that navigation - reloading it, as asked", w.id);
                     w.ul->Reload();
                 }
             }
@@ -7875,7 +7876,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 began.push_back(&w);
                 continue;
             }
-            SKSE::log::info("Magelight: view {} kept its page on that {} (no DOM ready follows)", w.id,
+            Log::info("Magelight: view {} kept its page on that {} (no DOM ready follows)", w.id,
                 w.reload ? "reload" : "navigation");
             kept.push_back(&w);
         }
@@ -7914,7 +7915,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (e.fn) e.fn(id, "", "Magelight: view destroyed before its eval ran", e.user);
         for (auto& [id, ul] : destroyed) {
             ul = nullptr;   // the registry entry is already gone; a recycled View* can't alias a live view
-            SKSE::log::info("Magelight: view {} destroyed", id);
+            Log::info("Magelight: view {} destroyed", id);
             Emit(HostEvent::ViewDestroyed, id);
         }
     }
@@ -8300,7 +8301,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             static bool s_warned = false;
             if (!applied && !s_warned) {
                 s_warned = true;
-                SKSE::log::warn("Magelight: the render thread's keyboard state could not be read; keys reach pages "
+                Log::warn("Magelight: the render thread's keyboard state could not be read; keys reach pages "
                                 "with that thread's own modifiers");
             }
             return evt;
@@ -8392,7 +8393,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             s_keyHolder = holder;
             if (from && from != to) focusNotes.push_back({ HostEvent::KeyFocusLost, from, to });
             focusNotes.push_back({ HostEvent::KeyFocusGained, to, from });
-            SKSE::log::info("Magelight: keyboard moved from view {} to view {}{}{}", from, to,
+            Log::info("Magelight: keyboard moved from view {} to view {}{}{}", from, to,
                             to == holder ? " (the UI-mode view)" : "", uiUl ? "" : " (it has no page)");
         };
         if (settleTo) moveKeyboard(settleTo, settleTo);   // the share no longer holds: back to the UI-mode view
@@ -8411,7 +8412,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                     const bool ran = ed->Execute(op.cmd);
                     static std::atomic<int> s_n{ 0 };
                     if (s_n.fetch_add(1) < 8)
-                        SKSE::log::info("Magelight: keyboard edit command {} {} in view {}", EditState::CommandName(op.cmd),
+                        Log::info("Magelight: keyboard edit command {} {} in view {}", EditState::CommandName(op.cmd),
                                         ran ? "ran" : "did nothing", uiId);
                     break;
                 }
@@ -8431,7 +8432,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                     }
                     static std::atomic<int> s_n{ 0 };
                     if (s_n.fetch_add(1) < 4)
-                        SKSE::log::info("Magelight: typed text with no editable field focused in view {} - sent as {} "
+                        Log::info("Magelight: typed text with no editable field focused in view {} - sent as {} "
                                         "key character(s)", uiId, op.text.size());
                     break;
                 }
@@ -8496,7 +8497,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 }
                 s_hostFocusCall = false;
                 s_focusedView = (e.wparam && uiUl) ? uiId : 0;
-                if (uiUl) SKSE::log::info("Magelight: view {} {}", uiId, e.wparam ? "focused" : "unfocused");
+                if (uiUl) Log::info("Magelight: view {} {}", uiId, e.wparam ? "focused" : "unfocused");
                 break;
             }
             case kKeyReleaseMsg:
@@ -8600,7 +8601,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 if (down && (e.wparam == VK_BACK || e.wparam == VK_DELETE) && !(e.lparam & (1 << 30))) {
                     static std::atomic<int> s_n{ 0 };
                     if (s_n.fetch_add(1) < 8)
-                        SKSE::log::info("Magelight: RawKeyDown vk=0x{:02X} scan=0x{:03X} fired at view {}",
+                        Log::info("Magelight: RawKeyDown vk=0x{:02X} scan=0x{:03X} fired at view {}",
                             e.wparam, (e.lparam >> 16) & 0x1FF, k.id);
                 }
                 break;
@@ -8758,12 +8759,12 @@ float4 ps_straight(VSOut i) : SV_Target {
         s_lastIme = vd.ime ? 1 : 0;
         if (seen && s_lines <= 32) {
             if (s_lines++ == 32)
-                SKSE::log::info("Magelight: text focus lines capped for this session (32 logged)");
+                Log::info("Magelight: text focus lines capped for this session (32 logged)");
             else if (vr)
-                SKSE::log::info("Magelight: text focus view {} {} -> keyboard {}", ui, EditState::FieldJson(st, number),
+                Log::info("Magelight: text focus view {} {} -> keyboard {}", ui, EditState::FieldJson(st, number),
                                 kbNow == 1 ? "up" : "down");
             else
-                SKSE::log::info("Magelight: text focus view {} {} -> IME {}", ui, EditState::FieldJson(st, number),
+                Log::info("Magelight: text focus view {} {} -> IME {}", ui, EditState::FieldJson(st, number),
                                 vd.ime ? "on" : "off");
         }
     }
@@ -9068,7 +9069,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (s_using || s_lines >= 10) return;
             s_using = true;
             ++s_lines;
-            SKSE::log::info("Magelight: the back buffer is HDR (format {}) and the game's UI draws into a separate "
+            Log::info("Magelight: the back buffer is HDR (format {}) and the game's UI draws into a separate "
                             "{}x{} target (format {}, e.g. Community Shaders' HDR) - views drawn at Present go into it",
                 static_cast<int>(backFormat), w, h, static_cast<int>(uiFormat));
             return;
@@ -9076,7 +9077,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (++s_missing != 120 || s_lines >= 10) return;
         ++s_lines;
         s_using = false;
-        SKSE::log::warn("Magelight: the back buffer is 10-bit or float (format {}) and the game's framebuffer is not "
+        Log::warn("Magelight: the back buffer is 10-bit or float (format {}) and the game's framebuffer is not "
                         "a separate 8-bit UI target ({}) - views draw into the back buffer; if an HDR mod is on and "
                         "they do not show or look washed out, send this log",
             static_cast<int>(backFormat),
@@ -9108,7 +9109,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         }
         s_probedChain = sc;
         s_probedOwned = owned;
-        SKSE::log::info("Magelight: the swapchain's GetBuffer {} a reference", owned ? "adds" : "does not add");
+        Log::info("Magelight: the swapchain's GetBuffer {} a reference", owned ? "adds" : "does not add");
         return owned;
     }
 
@@ -9116,7 +9117,7 @@ float4 ps_straight(VSOut i) : SV_Target {
     {
         static std::atomic<bool> s_warned{ false };
         if (!s_warned.exchange(true))
-            SKSE::log::warn("Magelight: nothing to draw the overlay on ({}) - pages run but are not shown", why);
+            Log::warn("Magelight: nothing to draw the overlay on ({}) - pages run but are not shown", why);
     }
 
     static void DrawOverlay(IDXGISwapChain* sc, ID3D11ShaderResourceView* srv,
@@ -9343,14 +9344,14 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (!im.texId) {
                 im.texId = s_gpuRegExt(s_gpu, im.srv);
                 if (!im.texId) {
-                    SKSE::log::error("Magelight: image '{}' — driver refused the external texture", im.name);
+                    Log::error("Magelight: image '{}' — driver refused the external texture", im.name);
                     im.removed = true;
                     continue;
                 }
                 im.src = ultralight::ImageSource::CreateFromTexture(
                     im.w, im.h, im.texId, ultralight::Rect{ 0.0f, 0.0f, 1.0f, 1.0f });
                 ultralight::ImageSourceProvider::instance().AddImageSource(im.name.c_str(), im.src);
-                SKSE::log::info("Magelight: image '{}' registered (driver texture {}, {}x{}) -> {}",
+                Log::info("Magelight: image '{}' registered (driver texture {}, {}x{}) -> {}",
                     im.name, im.texId, im.w, im.h, im.url);
             }
             if (im.pendingSrv) {
@@ -9370,7 +9371,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 // element may still resolve to this id, and a missing id leaves
                 // whatever SRV was last bound in place.
                 im.removed = true;
-                SKSE::log::info("Magelight: image '{}' unregistered", im.name);
+                Log::info("Magelight: image '{}' unregistered", im.name);
                 continue;
             }
             if (im.dirty && im.src) {
@@ -9410,12 +9411,12 @@ float4 ps_straight(VSOut i) : SV_Target {
             td.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
             if (FAILED(s_device->CreateTexture2D(&td, nullptr, &s_probeTex)) ||
                 FAILED(s_device->CreateShaderResourceView(s_probeTex, nullptr, &s_probeSrv))) {
-                SKSE::log::error("Magelight: image probe — texture creation failed; probe disabled");
+                Log::error("Magelight: image probe — texture creation failed; probe disabled");
                 s_imageProbe = false;
                 return;
             }
             s_probeImage = RegisterTextureImage("probe", s_probeSrv, kProbeSize, kProbeSize);
-            SKSE::log::info("Magelight: image probe texture queued as image {}", s_probeImage);
+            Log::info("Magelight: image probe texture queued as image {}", s_probeImage);
             if (!s_probeImage) {
                 s_imageProbe = false;
                 return;
@@ -9461,10 +9462,10 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (!deviceReady || !CreateUltralight(s_context)) {
             NoteRenderFailure("render-thread init failed");   // a no-op when a step already said why
             s_renderDead.store(true);
-            SKSE::log::error("Magelight: render-thread init failed — overlay disabled");
+            Log::error("Magelight: render-thread init failed — overlay disabled");
             return;
         }
-        SKSE::log::info("Magelight: render-thread init complete (owning thread {})", s_ulThreadId);
+        Log::info("Magelight: render-thread init complete (owning thread {})", s_ulThreadId);
         s_rendererUp.store(true);
         // VR presenter (docs/VR_PRESENTER.md): same thread, after the device
         // resources exist. Not a VR runtime = dormant, one log line.
@@ -9477,7 +9478,7 @@ float4 ps_straight(VSOut i) : SV_Target {
     {
         CxxThrow::Info info;
         if (!CxxThrow::Read(ep->ExceptionRecord, info)) return;
-        SKSE::log::error("Magelight: {} C++ exception {}{}{}", prefix, info.type[0] ? info.type : "of unknown type",
+        Log::error("Magelight: {} C++ exception {}{}{}", prefix, info.type[0] ? info.type : "of unknown type",
                          info.what[0] ? ": " : "", info.what);
         void* frames[kVehStackFrames];
         bool callerFirst = false;
@@ -9486,7 +9487,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             char path[MAX_PATH];
             std::uintptr_t off = 0;
             const char* base = ModuleOffsetOf(frames[i], path, off);
-            SKSE::log::error("Magelight: {}   #{:02} {}+0x{:X}", prefix, i, base, off);
+            Log::error("Magelight: {}   #{:02} {}+0x{:X}", prefix, i, base, off);
         }
     }
 
@@ -9496,7 +9497,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         static std::atomic<int> s_logged{ 0 };
         const int n = s_logged.fetch_add(1);
         if (n >= kMaxLogged) return;
-        SKSE::log::error("Magelight: {} on view {} threw - that call is lost, the overlay stays on{}", what, view,
+        Log::error("Magelight: {} on view {} threw - that call is lost, the overlay stays on{}", what, view,
                          n == kMaxLogged - 1 ? "; later ones are not logged" : "");
         LogCxxThrow("mod call:", ep);
     }
@@ -9507,7 +9508,7 @@ float4 ps_straight(VSOut i) : SV_Target {
     // frames like a Present hook or a window proc).
     static LONG LogSehAndDisable(const char* where, EXCEPTION_POINTERS* ep)
     {
-        SKSE::log::error(
+        Log::error(
             "Magelight: SEH exception 0x{:08X} at {} in {} — overlay disabled, UI mode will drop (UI mode {}: {})",
             ep->ExceptionRecord->ExceptionCode, ep->ExceptionRecord->ExceptionAddress, where,
             s_focused.load() ? "on" : "off, last", static_cast<const char*>(s_uiModeLabel));
@@ -9565,7 +9566,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         }
         s_inspectorOf[page] = id;
         s_inspectorVisibleFor.store(page);
-        SKSE::log::info("Magelight[dev]: inspector view {} hosted for view {} ({}x{}, lower half)", id, page, bw, h);
+        Log::info("Magelight[dev]: inspector view {} hosted for view {} ({}x{}, lower half)", id, page, bw, h);
         return ul;
     }
 
@@ -9587,7 +9588,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             ShowView(insp, false);
             SwitchUIModeView(page);
             s_inspectorVisibleFor.store(0);
-            SKSE::log::info("Magelight[dev]: inspector {} hidden — focus back to view {}", insp, page);
+            Log::info("Magelight[dev]: inspector {} hidden — focus back to view {}", insp, page);
             return;
         }
         if (auto it = s_inspectorOf.find(target); it != s_inspectorOf.end() && IsViewValid(it->second)) {
@@ -9597,11 +9598,11 @@ float4 ps_straight(VSOut i) : SV_Target {
             return;
         }
         if (!InspectorAvailable()) {
-            SKSE::log::warn("Magelight[dev]: inspector assets missing — expected {}", Magelight::SysInfo::ForLog(s_runtimeDir / "inspector" / "Main.html"));
+            Log::warn("Magelight[dev]: inspector assets missing — expected {}", Magelight::SysInfo::ForLog(s_runtimeDir / "inspector" / "Main.html"));
             return;
         }
         if (s_lowMemory.load()) {
-            SKSE::log::warn("Magelight[dev]: no inspector for view {} - low memory", target);
+            Log::warn("Magelight[dev]: no inspector for view {} - low memory", target);
             return;
         }
         ultralight::RefPtr<ultralight::View> ul;
@@ -9651,7 +9652,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             st.size = sizeof(st);
             if (s_gpuStats(s_gpu, &st) && st.antialiasedCreated > 0) {
                 msaaNoted = true;
-                SKSE::log::info("Magelight: Ultralight asked for an antialiased page target - MSAA {}x in use", s_msaaInEffect);
+                Log::info("Magelight: Ultralight asked for an antialiased page target - MSAA {}x in use", s_msaaInEffect);
             }
         }
 
@@ -9711,7 +9712,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         ms.dwLength = sizeof(ms);
         const bool haveSys = GlobalMemoryStatusEx(&ms) != FALSE;
         constexpr double kGB = 1073741824.0;
-        SKSE::log::info("Magelight: memory ({}) - {}; views {} live, {} hibernated, {} not loaded{}{}{}; read in {:.1f} ms",
+        Log::info("Magelight: memory ({}) - {}; views {} live, {} hibernated, {} not loaded{}{}{}; read in {:.1f} ms",
                         why, MemoryReport::Line(f), live, dormant, notLoaded, msaa,
                         haveSys ? fmt::format("; system RAM {:.1f} of {:.1f} GB free, commit {:.1f} of {:.1f} GB free "
                                               "(Windows' commit reading: {})",
@@ -9728,7 +9729,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         const bool reshaped = !rawLogged && MemoryReport::Missing(f) >= 5;
         if (full || reshaped) {
             if (reshaped) rawLogged = true;
-            SKSE::log::info("Magelight: Ultralight memory report ({})\n{}", why, SysInfo::RedactProfile(report));
+            Log::info("Magelight: Ultralight memory report ({})\n{}", why, SysInfo::RedactProfile(report));
         }
     }
 
@@ -9755,7 +9756,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         }
         const bool recorder = s_pageAsync.load() && s_gpuAsyncPurge(s_gpu);
         if (!renderer && !recorder) return;
-        SKSE::log::info("Magelight: {} - {} idle memory given back in {:.1f} ms", why,
+        Log::info("Magelight: {} - {} idle memory given back in {:.1f} ms", why,
                         renderer && recorder ? "Ultralight's and the async recorder's"
                         : renderer           ? "Ultralight's"
                                              : "the async recorder's (Ultralight's was purged under 5 minutes ago)",
@@ -9789,7 +9790,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         switch (s_commitGuard.Update(mem.freeCommit, now, floorBytes)) {
         case LowMemory::Change::Raised:
             s_lowMemory.store(true);
-            SKSE::log::warn("Magelight: low memory - {} (under the {} MB the largest page needs to load). Until it "
+            Log::warn("Magelight: low memory - {} (under the {} MB the largest page needs to load). Until it "
                             "recovers hidden views are released and nothing loads or prepaints in the background; a "
                             "page that is asked for still opens while its own need fits, and pages already shown stay up",
                             MemoryText(mem), floorBytes / LowMemory::kMiB);
@@ -9797,7 +9798,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             break;
         case LowMemory::Change::Lifted:
             s_lowMemory.store(false);
-            SKSE::log::info("Magelight: memory recovered - {}; background loads go on ({} views waited)",
+            Log::info("Magelight: memory recovered - {}; background loads go on ({} views waited)",
                             MemoryText(mem), s_lowMemoryWaited.size());
             s_lowMemoryWaited.clear();
             break;
@@ -9820,7 +9821,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         switch (s_videoGuard.Update(usage, budget, now)) {
         case LowMemory::Change::Raised:
             s_vramPressure.store(true);
-            SKSE::log::warn("Magelight: over the video-memory budget - the game uses {:.2f} of the {:.2f} GB Windows gives "
+            Log::warn("Magelight: over the video-memory budget - the game uses {:.2f} of the {:.2f} GB Windows gives "
                             "it. Until it is under {:.0f}% again hidden views are released and nothing loads or prepaints "
                             "in the background; pages that are asked for still open", usage / kGB, budget / kGB,
                             LowMemory::kVideoLiftShare * 100.0);
@@ -9828,7 +9829,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             break;
         case LowMemory::Change::Lifted:
             s_vramPressure.store(false);
-            SKSE::log::info("Magelight: video memory back under the budget - {:.2f} of {:.2f} GB", usage / kGB, budget / kGB);
+            Log::info("Magelight: video memory back under the budget - {:.2f} of {:.2f} GB", usage / kGB, budget / kGB);
             break;
         case LowMemory::Change::None:
             break;
@@ -9872,7 +9873,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (ids.empty()) return;
         s_commitGuard.NoteReload(now);
         s_videoGuard.NoteReload(now);
-        SKSE::log::info("Magelight: views released for memory load again, hidden: {}", ids);
+        Log::info("Magelight: views released for memory load again, hidden: {}", ids);
     }
 
     // ── FrameWork in parts ───────────────────────────────────────────────────
@@ -9970,7 +9971,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
             if (SUCCEEDED(s_device->QueryInterface(IID_PPV_ARGS(&dxgi))) && SUCCEEDED(dxgi->GetAdapter(&adapter)))
                 adapter.As(&s_adapter);
-            SKSE::log::info("Magelight: video-memory guard {}", s_adapter ? "reads DXGI's budget once a second"
+            Log::info("Magelight: video-memory guard {}", s_adapter ? "reads DXGI's budget once a second"
                                                                            : "off - DXGI 1.4 is not there to read the budget");
         }
         if (!s_adapter) return;
@@ -10315,7 +10316,7 @@ float4 ps_straight(VSOut i) : SV_Target {
     {
         static std::atomic<int> s_preLog{ 0 };
         if (s_preLog.fetch_add(1) < 32)
-            SKSE::log::info("Magelight: view {} prepainted while hidden{} (this frame's render {:.1f} ms)", preId,
+            Log::info("Magelight: view {} prepainted while hidden{} (this frame's render {:.1f} ms)", preId,
                             preAgain ? " again, its page settled" : "", renderMs);
     }
 
@@ -10337,7 +10338,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         static DWORD lastTid = 0;
         static int tidLogs = 0;
         if (tid != lastTid && tidLogs < 8) {
-            SKSE::log::info("Magelight: present thread now {} (was {})", tid, lastTid);
+            Log::info("Magelight: present thread now {} (was {})", tid, lastTid);
             lastTid = tid;
             ++tidLogs;
         }
@@ -10369,7 +10370,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 auto* ui = RE::UI::GetSingleton();
                 if (pc && ui && pc->GetParentCell() && pc->Is3DLoaded() &&
                     !ui->IsMenuOpen(RE::MainMenu::MENU_NAME) && !ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME)) {
-                    SKSE::log::info("Magelight: world ready (fallback: player in a loaded cell — no kPostLoadGame/kNewGame arrived)");
+                    Log::info("Magelight: world ready (fallback: player in a loaded cell — no kPostLoadGame/kNewGame arrived)");
                     NotifyWorldReady();
                 }
             }
@@ -10386,7 +10387,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 if (s_focused.load() && s_mainMenuOpen.load()) {
                     static std::atomic<bool> s_exitPosted{ false };
                     if (!s_exitPosted.exchange(true)) {
-                        SKSE::log::warn("Magelight: UI mode ended - no page can run at the main menu");
+                        Log::warn("Magelight: UI mode ended - no page can run at the main menu");
                         GameTask::Post([]() { ForceExitUIMode(); s_exitPosted.store(false); });
                     }
                 }
@@ -10413,7 +10414,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             static bool warned = false;
             if (!warned) {
                 warned = true;
-                SKSE::log::warn("Magelight: frame on foreign thread {} (owner {}) — skipping Ultralight work",
+                Log::warn("Magelight: frame on foreign thread {} (owner {}) — skipping Ultralight work",
                     tid, s_mainThreadId);
             }
             return;
@@ -10551,7 +10552,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (s_acc.lastReport.time_since_epoch().count() == 0) s_acc.lastReport = stageEnd;
         if (stageEnd - s_acc.lastReport >= std::chrono::seconds(2) && s_acc.frames > 0) {
             const double n = static_cast<double>(s_acc.frames);
-            SKSE::log::info(
+            Log::info(
                 "Magelight: present cost over {} frames — ul.update {:.2f}ms, ul.render {:.2f}ms, "
                 "composite(+mirror) {:.2f}ms, vr.submit {:.2f}ms, total avg {:.2f}ms, WORST {:.2f}ms "
                 "(uiMode={}, views={})",
@@ -10619,7 +10620,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 if (res != s_lastTarget && s_targetLogs < 10) {
                     s_lastTarget = res;
                     ++s_targetLogs;
-                    SKSE::log::info("Magelight: UI pass draws into a {}x{} target, format {} (back buffer {}x{})",
+                    Log::info("Magelight: UI pass draws into a {}x{} target, format {} (back buffer {}x{})",
                         td.Width, td.Height, static_cast<int>(td.Format), backW, backH);
                 }
             }
@@ -10635,7 +10636,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                            q.x * sx, q.y * sy, q.w * sx, q.h * sy, q.hasCut ? q.cut : nullptr);
         } else if (!target && !s_engineMode && ++s_noTargetFrames >= 30 && !s_uiPassBroken.exchange(true)) {
             // A page drawn at Present (frame generation may drop or smear it) beats an open menu nobody can see.
-            SKSE::log::warn("Magelight: the UI pass has had no render target for 30 frames - views draw at Present");
+            Log::warn("Magelight: the UI pass has had no render target for 30 frames - views draw at Present");
         }
         backup.Restore(s_context);
         ReleaseQuads(quads);
@@ -10716,7 +10717,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             // After every frame, one an exception ended included, and here near the fiber's top: where the lock is
             // first taken is where WebKit counts script depth from.
             if (GuardedHoldVmLock() == 2)
-                SKSE::log::info("Magelight: WebKit's VM is up ({}); the main thread holds its lock whenever it is "
+                Log::info("Magelight: WebKit's VM is up ({}); the main thread holds its lock whenever it is "
                                 "off the page stack", s_vmLock.Vm());
             SwitchToFiber(s_ulFiberReturn);
         }
@@ -10859,7 +10860,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 before.size = sizeof(before);
                 s_gpuAsyncState(s_gpu, &before);
                 if (s_gpuAsyncPurge(s_gpu))
-                    SKSE::log::info("Magelight: nothing shown for {} s - the async recorder's idle memory given back ({:.1f} MB "
+                    Log::info("Magelight: nothing shown for {} s - the async recorder's idle memory given back ({:.1f} MB "
                                     "held by queued frames)", std::chrono::duration_cast<std::chrono::seconds>(kAsyncIdlePurge).count(),
                                     before.memoryInUse / 1048576.0);
             }
@@ -10879,7 +10880,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             } else {
                 static std::atomic<int> s_finishLogs{ 0 };
                 if (s_finishLogs.fetch_add(1) < 4)
-                    SKSE::log::error("Magelight: FinishCommandList failed (0x{:08X}) - this page frame's GPU work is lost",
+                    Log::error("Magelight: FinishCommandList failed (0x{:08X}) - this page frame's GPU work is lost",
                                      static_cast<unsigned>(hr));
             }
         }
@@ -10905,7 +10906,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (acc.last == ClockT::time_point{}) acc.last = tEnd;
         if (tEnd - acc.last >= std::chrono::seconds(2)) {
             const double n = static_cast<double>(acc.frames);
-            SKSE::log::info("Magelight: page thread over {} frames - page work {:.2f}ms, ul.update {:.2f}ms, ul.render "
+            Log::info("Magelight: page thread over {} frames - page work {:.2f}ms, ul.update {:.2f}ms, ul.render "
                             "{:.2f}ms, total avg {:.2f}ms, WORST {:.2f}ms, {:.0f} frames/s",
                             acc.frames, acc.work / n, acc.update / n, acc.render / n,
                             (acc.work + acc.update + acc.render) / n, acc.worst, n * 1000.0 / MsBetween(acc.last, tEnd));
@@ -10925,7 +10926,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         const long long running = SteadyNowMs() - since;
         if (running < 5000) return;
         s_reported = since;
-        SKSE::log::warn("Magelight: the page thread has been in {} for {} s - its pages are frozen; the game goes on",
+        Log::warn("Magelight: the page thread has been in {} for {} s - its pages are frozen; the game goes on",
                         s_pageStage.load(), running / 1000);
         LogThreadStack(s_ulThreadId, "page", running, kMaxStackFrames, true);
     }
@@ -10941,7 +10942,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         const bool views = s_viewsMutex.ReleaseIfHeldByThisThread();
         const bool images = s_imagesMutex.ReleaseIfHeldByThisThread();
         if (views || images)
-            SKSE::log::warn("Magelight: the page thread faulted holding {}{}{}; given back", views ? "the view registry" : "",
+            Log::warn("Magelight: the page thread faulted holding {}{}{}; given back", views ? "the view registry" : "",
                             views && images ? " and " : "", images ? "the image registry" : "");
     }
 
@@ -10974,7 +10975,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         GameTask::Scope scope;
         if (GuardedPageInit()) {
             std::atexit(&LeaveUltralightAtExit);
-            SKSE::log::info("Magelight: render-thread init complete (the page thread {} owns Ultralight)",
+            Log::info("Magelight: render-thread init complete (the page thread {} owns Ultralight)",
                             GetCurrentThreadId());
             s_rendererUp.store(true);
             // One frame per Go from the game thread's Present (StartPageThread made sure the event exists).
@@ -10985,12 +10986,12 @@ float4 ps_straight(VSOut i) : SV_Target {
                 // WebKit counts script depth from: the page VM's lock, held from the first frame with a VM on. For speed
                 // (WebKit's own locks become recursive): nothing depends on it here, unlike on the page fiber.
                 if (!s_renderDead.load() && GuardedHoldVmLock() == 2)
-                    SKSE::log::info("Magelight: WebKit's VM is up ({}); the page thread holds its lock between frames",
+                    Log::info("Magelight: WebKit's VM is up ({}); the page thread holds its lock between frames",
                                     s_vmLock.Vm());
             }
         } else if (s_renderDead.load()) {
             // A fault: Ultralight may be half built, so nothing tries it again.
-            SKSE::log::error("Magelight: render-thread init failed on the page thread — overlay disabled");
+            Log::error("Magelight: render-thread init failed on the page thread — overlay disabled");
         } else {
             // No renderer and no fault: the game thread starts Ultralight in its own frame with a driver of its own.
             ultralight::Platform::instance().set_gpu_driver(nullptr);
@@ -11075,7 +11076,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         // game) is not seen.
         const bool blendRewritten = ImmediateBlendRewritten();
         if (blendRewritten)
-            SKSE::log::info("Magelight: the game's context replaces the blend states it is given (another mod hooks "
+            Log::info("Magelight: the game's context replaces the blend states it is given (another mod hooks "
                             "OMSetBlendState, e.g. Community Shaders' HDR or frame generation)");
         // pageGpu async: the driver is made here, on the game thread that replays on it. The page thread then makes no
         // device or context call, so it needs no deferred context, and of the device refusals below only the
@@ -11084,15 +11085,15 @@ float4 ps_straight(VSOut i) : SV_Target {
         bool async = false;
         if (s_pageAsyncWanted) {
             const auto stepAside = [](const char* why) {   // the default stepping aside is no fault: a warning only when asked
-                if (s_pageAsyncAsked) SKSE::log::warn("Magelight: pageGpu async needs {} - using a deferred context", why);
-                else SKSE::log::info("Magelight: pageGpu async needs {} - using a deferred context", why);
+                if (s_pageAsyncAsked) Log::warn("Magelight: pageGpu async needs {} - using a deferred context", why);
+                else Log::info("Magelight: pageGpu async needs {} - using a deferred context", why);
             };
             if (s_forceCpu.load()) stepAside("the GPU driver (forceCpu is set)");
             else if (blendRewritten) stepAside("a game context that keeps its blend states (dark parts of pages would show black)");
             else if (!s_gpuCreate || !s_gpuCreateAsync || !s_gpuAsyncDrain || !s_gpuAsyncState || !s_context)
                 stepAside("MagelightGPU.dll");
             else if ((s_gpu = s_gpuCreateAsync(s_device, s_context, s_msaa, &GpuLogBridge)) == nullptr)
-                SKSE::log::warn("Magelight: the async GPU driver could not be made - using a deferred context");
+                Log::warn("Magelight: the async GPU driver could not be made - using a deferred context");
             else async = true;
         }
         ID3D11DeviceContext* deferred = nullptr;
@@ -11102,7 +11103,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         // COM identity, which a wrapper may answer for what it wraps.
         const bool engineObject = s_device == EngineDevice();
         if (!replaced.empty())
-            SKSE::log::info("Magelight: not Windows' own graphics DLLs: {}; the device in use {} the engine's own object",
+            Log::info("Magelight: not Windows' own graphics DLLs: {}; the device in use {} the engine's own object",
                             replaced, engineObject ? "is" : "is not");
         const char* refused = async ? PageThread::Decide(s_device->GetCreationFlags(), true, false)
                                     : PageThread::Decide(s_device->GetCreationFlags(), deferredOk, !replaced.empty() && engineObject);
@@ -11128,14 +11129,14 @@ float4 ps_straight(VSOut i) : SV_Target {
                 s_gpu = nullptr;
             }
             s_pageThreadMode.store(PageThread::Mode::Off);
-            SKSE::log::warn("Magelight: the page thread is off - {}; pages run in the game's frame{}", refused,
+            Log::warn("Magelight: the page thread is off - {}; pages run in the game's frame{}", refused,
                             blendRewritten ? ", where the blend hook above can show dark parts of pages black" : "");
             return false;
         }
         s_ulThreadId = GetThreadId(thread);
         CloseHandle(thread);   // the thread runs on; the host never joins it
         if (async) {
-            SKSE::log::info("Magelight: pages run on a thread of their own ({}, {} MB stack); it records their GPU work "
+            Log::info("Magelight: pages run on a thread of their own ({}, {} MB stack); it records their GPU work "
                             "and the game thread replays it (pageGpu async; a frame starts no further operation once "
                             "{:.2f} ms or {:.1f} MB are spent, 0 = no limit)", s_ulThreadId, stackMb, s_asyncBudgetMs,
                             static_cast<double>(s_asyncBudgetBytes) / 1048576.0);
@@ -11143,7 +11144,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         }
         D3D11_FEATURE_DATA_THREADING threading{};
         const bool known = SUCCEEDED(s_device->CheckFeatureSupport(D3D11_FEATURE_THREADING, &threading, sizeof(threading)));
-        SKSE::log::info("Magelight: pages run on a thread of their own ({}, {} MB stack); the graphics driver's command "
+        Log::info("Magelight: pages run on a thread of their own ({}, {} MB stack); the graphics driver's command "
                         "lists are {}", s_ulThreadId, stackMb,
                         !known ? "unknown" : threading.DriverCommandLists ? "native" : "emulated by Direct3D");
         return true;
@@ -11165,7 +11166,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         s_ulThreadId = GetCurrentThreadId();
         s_renderInit = false;
         s_renderDeadReasonState.store(0);
-        SKSE::log::warn("Magelight: the page thread could not start Ultralight; pages run in the game's frame");
+        Log::warn("Magelight: the page thread could not start Ultralight; pages run in the game's frame");
         return true;
     }
 
@@ -11339,7 +11340,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (tEnd - acc.last >= std::chrono::seconds(2)) {
             const double n = static_cast<double>(acc.frames);
             const std::uint64_t pageFrames = s_pageFrames.load();
-            SKSE::log::info("Magelight: present cost over {} frames - prelude {:.2f}ms, execute {:.2f}ms, composite "
+            Log::info("Magelight: present cost over {} frames - prelude {:.2f}ms, execute {:.2f}ms, composite "
                             "{:.2f}ms, total avg {:.2f}ms, WORST {:.2f}ms (uiMode={}, views={}, page thread: {} frames, "
                             "{} presents without a new one{})",
                             acc.frames, acc.prelude / n, acc.execute / n, acc.composite / n,
@@ -11389,7 +11390,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         const unsigned load = s_loadingOpens.load();
         if (run.drawn && load != s_loggedLoad) {
             s_loggedLoad = load;
-            SKSE::log::info("Magelight: the loading screen (thread {}) draws {} loading-screen view(s)", GetCurrentThreadId(),
+            Log::info("Magelight: the loading screen (thread {}) draws {} loading-screen view(s)", GetCurrentThreadId(),
                             run.drawn);
         }
     }
@@ -11401,16 +11402,16 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (s_ulFiberTried) return false;
         s_ulFiberTried = true;
         if (s_ulFiberMb <= 0) {
-            SKSE::log::info("Magelight: pages run on the game's frame stack (ulFiberMB 0)");
+            Log::info("Magelight: pages run on the game's frame stack (ulFiberMB 0)");
             return false;
         }
         if (s_renderInit) {   // WebKit already knows the game's stack as this thread's: it must stay there
-            SKSE::log::warn("Magelight: the renderer started before the page stack - pages run on the game's stack");
+            Log::warn("Magelight: the renderer started before the page stack - pages run on the game's stack");
             return false;
         }
         // Without the VM lock the fiber is a crash in waiting, so the pages take the game's stack (as ulFiberMB 0).
         if (const PageStack::Exports& e = PageStackExports(); !e.LockReady()) {
-            SKSE::log::error("Magelight: this Ultralight runtime does not export {}, which the page stack needs - "
+            Log::error("Magelight: this Ultralight runtime does not export {}, which the page stack needs - "
                              "pages run on the game's stack instead (as with ulFiberMB 0). The SDK changed under "
                              "Magelight: tell its author", e.missingLock);
             return false;
@@ -11418,20 +11419,20 @@ float4 ps_straight(VSOut i) : SV_Target {
         // The game's own floating-point state is saved across the switch with the flag (and by hand around it,
         // for a thread another plugin made a fiber).
         if (!IsThreadAFiber() && !ConvertThreadToFiberEx(nullptr, FIBER_FLAG_FLOAT_SWITCH)) {
-            SKSE::log::warn("Magelight: the main thread could not become a fiber (error {}) - pages run on the "
+            Log::warn("Magelight: the main thread could not become a fiber (error {}) - pages run on the "
                             "game's stack", GetLastError());
             return false;
         }
         s_ulFiber = CreateFiberEx(256 * 1024, static_cast<SIZE_T>(s_ulFiberMb) << 20, FIBER_FLAG_FLOAT_SWITCH,
                                   &UlFiberMain, nullptr);
         if (!s_ulFiber) {
-            SKSE::log::warn("Magelight: the page stack ({} MB) could not be created (error {}) - pages run on the "
+            Log::warn("Magelight: the page stack ({} MB) could not be created (error {}) - pages run on the "
                             "game's stack", s_ulFiberMb, GetLastError());
             return false;
         }
         std::atexit(&LeaveUltralightAtExit);
         s_pagesOnFiber = true;
-        SKSE::log::info("Magelight: pages run on a stack of their own ({} MB, a fiber on the game's main thread)",
+        Log::info("Magelight: pages run on a stack of their own ({} MB, a fiber on the game's main thread)",
                         s_ulFiberMb);
         return true;
     }
@@ -11447,7 +11448,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             ULONG now = 0;
             if (!s_grewWarned && SetThreadStackGuarantee(&now) && now > s_reserveGuarantee) {
                 s_grewWarned = true;
-                SKSE::log::warn("Magelight: the game's main thread now holds back {} KB of its stack (a stack "
+                Log::warn("Magelight: the game's main thread now holds back {} KB of its stack (a stack "
                                 "guarantee), more than the {} KB the pages' JavaScript zones were sized for - an error a "
                                 "page leaves uncaught may end the overlay", now / 1024, s_reserveGuarantee / 1024);
             }
@@ -11461,7 +11462,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         const std::string held = !known ? std::string("stack guarantee unknown")
                                  : guarantee ? std::to_string(guarantee / 1024) + " KB of it held back by a stack guarantee"
                                              : std::string("no stack guarantee");
-        SKSE::log::info("Magelight: the game's frame leaves {} KB of its stack at Present (the lowest this session; {}){}",
+        Log::info("Magelight: the game's frame leaves {} KB of its stack at Present (the lowest this session; {}){}",
                         left, held, onFiber ? "; pages run on their own" : "; pages run in it");
     }
 
@@ -11507,10 +11508,10 @@ float4 ps_straight(VSOut i) : SV_Target {
         static std::atomic<int> s_logged{ 0 };
         if (s_logged.fetch_add(1) < 16) {
             if (SUCCEEDED(hr))
-                SKSE::log::info("Magelight: swapchain resized to {}x{} (buffers {}, format {})", w, h, count,
+                Log::info("Magelight: swapchain resized to {}x{} (buffers {}, format {})", w, h, count,
                     static_cast<int>(fmt));
             else
-                SKSE::log::error("Magelight: ResizeBuffers({}x{}) FAILED 0x{:08X} — a swapchain reference is "
+                Log::error("Magelight: ResizeBuffers({}x{}) FAILED 0x{:08X} — a swapchain reference is "
                     "outstanding somewhere (not ours: we hold none between frames)", w, h,
                     static_cast<unsigned>(hr));
         }
@@ -11561,7 +11562,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (std::find(s_seenSwapChains.begin(), s_seenSwapChains.end(), sc) == s_seenSwapChains.end()
                 && s_seenSwapChains.size() < kMaxSeenSwapChains) {
                 s_seenSwapChains.push_back(sc);
-                SKSE::log::info("Magelight: Present on swapchain {:p} ({}) from {} - {}", static_cast<void*>(sc),
+                Log::info("Magelight: Present on swapchain {:p} ({}) from {} - {}", static_cast<void*>(sc),
                     sc == s_gameSwapChain ? "the game's" : "NOT the game's", ModuleOf(caller), DescribeSwapChain(sc));
             }
         }
@@ -11573,7 +11574,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             const auto other = s_presentsOther.exchange(0);
             const auto game = s_presentsGame.exchange(0);
             if (other > 0)
-                SKSE::log::warn("Magelight: presents in the last 10 s - game swapchain {}, other swapchains {}", game, other);
+                Log::warn("Magelight: presents in the last 10 s - game swapchain {}, other swapchains {}", game, other);
         }
     }
 
@@ -11645,7 +11646,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (FAILED(removed)) {
                 char detail[64];
                 std::snprintf(detail, sizeof(detail), "reason 0x%08X", static_cast<unsigned>(removed));
-                SKSE::log::error("Magelight: the graphics device was removed ({}){}", detail,
+                Log::error("Magelight: the graphics device was removed ({}){}", detail,
                     SmoothMotionLoaded() ? " - NVIDIA Smooth Motion is loaded" : "");
                 NoteRenderFailure("the graphics device was removed", detail);
                 s_renderDead.store(true);
@@ -11692,7 +11693,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 s_lateMisses.store(0);
             } else if (s_lateMisses.fetch_add(1) + 1 >= 30) {
                 s_lateComposite.store(false);
-                SKSE::log::warn("Magelight: late composite did not draw in 30 frames (dxgi's Present not reached, or not on the game's device) - compositing in the vtable hook again");
+                Log::warn("Magelight: late composite did not draw in 30 frames (dxgi's Present not reached, or not on the game's device) - compositing in the vtable hook again");
             }
         }
         t_composited = false;
@@ -11904,14 +11905,14 @@ float4 ps_straight(VSOut i) : SV_Target {
     {
         const std::string& mode = s_presentHookMode;
         if (mode == "vtable") {
-            SKSE::log::info("Magelight: presentHook 'vtable' - compositing in the vtable hook");
+            Log::info("Magelight: presentHook 'vtable' - compositing in the vtable hook");
             return;
         }
         if (s_engineMode) return;   // Present is not ours to draw into
         if (s_untrustedChain.load()) {
             // Its swapchain is not a dxgi D3D11 one (frame generation on Direct3D 12): dxgi's Present never draws
             // on our device, and the throwaway swapchain the search takes is not worth the risk.
-            SKSE::log::info("Magelight: presentHook '{}' - the game swapchain is untrusted, compositing in the vtable hook", mode);
+            Log::info("Magelight: presentHook '{}' - the game swapchain is untrusted, compositing in the vtable hook", mode);
             return;
         }
         const bool earlierHook = ModuleAt(reinterpret_cast<const void*>(s_origPresent)) != ModuleAt(vtbl);
@@ -11920,53 +11921,53 @@ float4 ps_straight(VSOut i) : SV_Target {
         const bool smoothMotion = mode == "auto" && !REL::Module::IsVR() && SmoothMotionLoaded() && !s_smoothMotionUiPass
             && IsSystemModule(GetModuleHandleW(L"d3d11.dll"), L"d3d11.dll");
         if (smoothMotion)
-            SKSE::log::info("Magelight: NVIDIA Smooth Motion is loaded and engine mode is off - drawing late, inside "
+            Log::info("Magelight: NVIDIA Smooth Motion is loaded and engine mode is off - drawing late, inside "
                             "dxgi's own Present (pages flicker while it is on)");
         if (mode != "late" && !smoothMotion && (!earlierHook || REL::Module::IsVR())) {
-            SKSE::log::info("Magelight: presentHook 'auto' - {}, compositing in the vtable hook",
+            Log::info("Magelight: presentHook 'auto' - {}, compositing in the vtable hook",
                 REL::Module::IsVR() ? "VR" : "no earlier Present hook");
             return;
         }
         HMODULE dxgi = ModuleAt(vtbl);
         if (!IsSystemModule(dxgi, L"dxgi.dll")) {
             if (mode != "late" && !smoothMotion) {
-                SKSE::log::info("Magelight: presentHook 'auto' - the game swapchain is a proxy ({}), compositing in "
+                Log::info("Magelight: presentHook 'auto' - the game swapchain is a proxy ({}), compositing in "
                                 "the vtable hook", ModuleOf(vtbl));
                 return;
             }
             // The throwaway device below binds to whatever dxgi.dll is loaded, so behind a dxgi.dll proxy the search
             // can only find the proxy's swapchain again; do not take the device for nothing.
             if (!IsSystemModule(GetModuleHandleW(L"dxgi.dll"), L"dxgi.dll")) {
-                SKSE::log::warn("Magelight: late composite unavailable - the loaded dxgi.dll is not the system one (a "
+                Log::warn("Magelight: late composite unavailable - the loaded dxgi.dll is not the system one (a "
                                 "proxy such as ReShade's), so dxgi's own Present cannot be reached");
                 return;
             }
             // A proxy's swapchain wraps a real dxgi one: detour dxgi's own functions, found through a throwaway
             // dxgi swapchain.
-            SKSE::log::info("Magelight: the game swapchain is a proxy ({}); finding dxgi's own swapchain", ModuleOf(vtbl));
+            Log::info("Magelight: the game swapchain is a proxy ({}); finding dxgi's own swapchain", ModuleOf(vtbl));
             vtbl = DxgiSwapChainVtable();
             vtbl1 = vtbl;
             dxgi = vtbl ? ModuleAt(vtbl) : nullptr;
             if (!vtbl || !IsSystemModule(dxgi, L"dxgi.dll")) {
-                SKSE::log::warn("Magelight: late composite unavailable - no dxgi swapchain vtable found");
+                Log::warn("Magelight: late composite unavailable - no dxgi swapchain vtable found");
                 return;
             }
         }
         void* present = OriginalVtableSlot(dxgi, vtbl, 8);
         void* present1 = (vtbl1 && ModuleAt(vtbl1) == dxgi) ? OriginalVtableSlot(dxgi, vtbl1, 22) : nullptr;
         if (!present || ModuleAt(present) != dxgi) {
-            SKSE::log::warn("Magelight: late composite unavailable - dxgi's own Present not found");
+            Log::warn("Magelight: late composite unavailable - dxgi's own Present not found");
             return;
         }
         const MH_STATUS init = MH_Initialize();
         if (init != MH_OK && init != MH_ERROR_ALREADY_INITIALIZED) {
-            SKSE::log::warn("Magelight: late composite unavailable - MinHook init: {}", MH_StatusToString(init));
+            Log::warn("Magelight: late composite unavailable - MinHook init: {}", MH_StatusToString(init));
             return;
         }
         MH_STATUS st = MH_CreateHook(present, reinterpret_cast<void*>(&LatePresent), reinterpret_cast<void**>(&s_latePresentNext));
         if (st == MH_OK) st = MH_EnableHook(present);
         if (st != MH_OK) {
-            SKSE::log::warn("Magelight: late composite unavailable - hooking dxgi's Present at {} failed: {}",
+            Log::warn("Magelight: late composite unavailable - hooking dxgi's Present at {} failed: {}",
                 ModuleOf(present), MH_StatusToString(st));
             return;
         }
@@ -11976,11 +11977,11 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (st1 == MH_OK)
                 s_latePresent1Hooked.store(true);
             else
-                SKSE::log::warn("Magelight: late composite: dxgi's Present1 at {} not hooked ({}) - Present1 frames composite in the vtable hook",
+                Log::warn("Magelight: late composite: dxgi's Present1 at {} not hooked ({}) - Present1 frames composite in the vtable hook",
                     ModuleOf(present1), MH_StatusToString(st1));
         }
         s_lateComposite.store(true);
-        SKSE::log::info("Magelight: late composite ON ('{}') - drawing inside dxgi's Present at {}, after {}",
+        Log::info("Magelight: late composite ON ('{}') - drawing inside dxgi's Present at {}, after {}",
             mode, ModuleOf(present), ModuleOf(reinterpret_cast<const void*>(s_origPresent)));
     }
 
@@ -11994,12 +11995,12 @@ float4 ps_straight(VSOut i) : SV_Target {
 
         auto* data = RE::BSGraphics::Renderer::GetRendererDataSingleton();
         if (!data) {
-            SKSE::log::error("Magelight: no renderer data — hook not installed");
+            Log::error("Magelight: no renderer data — hook not installed");
             return;
         }
         auto* sc = reinterpret_cast<IDXGISwapChain*>(data->renderWindows[0].swapChain);
         if (!sc) {
-            SKSE::log::error("Magelight: no swapchain — hook not installed");
+            Log::error("Magelight: no swapchain — hook not installed");
             return;
         }
 
@@ -12007,7 +12008,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         constexpr int kPresentSlot = 8;
         DWORD oldProt = 0;
         if (!VirtualProtect(&vtbl[kPresentSlot], sizeof(void*), PAGE_EXECUTE_READWRITE, &oldProt)) {
-            SKSE::log::error("Magelight: VirtualProtect failed — hook not installed");
+            Log::error("Magelight: VirtualProtect failed — hook not installed");
             return;
         }
         s_origPresent = reinterpret_cast<PresentFn>(vtbl[kPresentSlot]);
@@ -12016,14 +12017,14 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (FAILED(devHr) || !s_gameDevice) {
             s_gameDevice = EngineDevice();   // borrowed like the swapchain's: never Released
             s_untrustedChain.store(true);
-            SKSE::log::warn("Magelight: the game swapchain refused its device (0x{:08X}); the engine's is {:p}",
+            Log::warn("Magelight: the game swapchain refused its device (0x{:08X}); the engine's is {:p}",
                 static_cast<unsigned>(devHr), static_cast<void*>(s_gameDevice));
         }
         vtbl[kPresentSlot] = reinterpret_cast<void*>(&HookPresent);
         VirtualProtect(&vtbl[kPresentSlot], sizeof(void*), oldProt, &oldProt);
         // dxgi.dll here is a plain swapchain; anything else (an ENB d3d11.dll, an upscaler or frame-generation
         // proxy) wraps it, and what it presents is not necessarily the buffer we draw into.
-        SKSE::log::info("Magelight: hooked Present was {}{} (vtable in {}{}); game swapchain {}",
+        Log::info("Magelight: hooked Present was {}{} (vtable in {}{}); game swapchain {}",
             ModuleOf(reinterpret_cast<const void*>(s_origPresent)), KnownPresentLayer(reinterpret_cast<const void*>(s_origPresent)),
             ModuleOf(vtbl), KnownPresentLayer(vtbl), DescribeSwapChain(sc));
         void** vtbl1 = nullptr;
@@ -12043,11 +12044,11 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (!slotsAreCode) {
                 s_untrustedChain.store(true);
                 if (slotsReadable)
-                    SKSE::log::warn("Magelight: IDXGISwapChain1 vtable in {} is short (slots 18-22: {:p} {:p} {:p} {:p} {:p}) - "
+                    Log::warn("Magelight: IDXGISwapChain1 vtable in {} is short (slots 18-22: {:p} {:p} {:p} {:p} {:p}) - "
                         "Present1 not hooked, the chain is untrusted", ModuleOf(vtbl1), vtbl1[18], vtbl1[19], vtbl1[20],
                         vtbl1[21], vtbl1[22]);
                 else
-                    SKSE::log::warn("Magelight: IDXGISwapChain1 vtable in {} ends before slot 22 (unreadable memory) - "
+                    Log::warn("Magelight: IDXGISwapChain1 vtable in {} ends before slot 22 (unreadable memory) - "
                         "Present1 not hooked, the chain is untrusted", ModuleOf(vtbl1));
                 vtbl1 = nullptr;
             } else if (VirtualProtect(&vtbl1[kPresent1Slot], sizeof(void*), PAGE_EXECUTE_READWRITE, &oldProt)) {
@@ -12063,10 +12064,10 @@ float4 ps_straight(VSOut i) : SV_Target {
             vtbl[kResizeBuffersSlot] = reinterpret_cast<void*>(&HookResizeBuffers);
             VirtualProtect(&vtbl[kResizeBuffersSlot], sizeof(void*), oldProt, &oldProt);
         } else {
-            SKSE::log::warn("Magelight: ResizeBuffers hook not installed (VirtualProtect failed)");
+            Log::warn("Magelight: ResizeBuffers hook not installed (VirtualProtect failed)");
         }
 
-        SKSE::log::info("Magelight: Present hook installed (swapchain {:p})",
+        Log::info("Magelight: Present hook installed (swapchain {:p})",
             static_cast<void*>(sc));
 
         // Milestone 3: subclass the game window for input. Real WM messages
@@ -12078,7 +12079,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             s_origWndProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(
                 s_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&HookWndProc)));
             if (s_origWndProc) {
-                SKSE::log::info("Magelight: window subclassed for input (hwnd {:p})",
+                Log::info("Magelight: window subclassed for input (hwnd {:p})",
                     static_cast<void*>(s_hwnd));
                 // Read before installing, so the shim never runs with no next proc (see AnsiShimWndProc).
                 s_ansiShimPrev.store(reinterpret_cast<WNDPROC>(GetWindowLongPtrA(s_hwnd, GWLP_WNDPROC)));
@@ -12086,18 +12087,18 @@ float4 ps_straight(VSOut i) : SV_Target {
                     s_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&AnsiShimWndProc)));
                 if (replaced) {
                     s_ansiShimPrev.store(replaced);
-                    SKSE::log::info("Magelight: ANSI shim on top of the input subclass");
+                    Log::info("Magelight: ANSI shim on top of the input subclass");
                 } else {
-                    SKSE::log::warn("Magelight: ANSI shim not installed (GetLastError={}); a plugin that subclasses "
+                    Log::warn("Magelight: ANSI shim not installed (GetLastError={}); a plugin that subclasses "
                         "after Magelight with SetWindowLongPtrA and calls its previous proc directly will crash",
                         GetLastError());
                 }
             } else {
-                SKSE::log::error("Magelight: window subclass failed (GetLastError={}) — no view input",
+                Log::error("Magelight: window subclass failed (GetLastError={}) — no view input",
                     GetLastError());
             }
         } else {
-            SKSE::log::error("Magelight: no output window on swapchain — no view input");
+            Log::error("Magelight: no output window on swapchain — no view input");
         }
 
         // Host settings (toggle key, demo views) — s_runtimeDir is set by
@@ -12118,17 +12119,17 @@ float4 ps_straight(VSOut i) : SV_Target {
         const bool streamlineWraps = streamlineChain || inStreamline(reinterpret_cast<const void*>(s_origPresent))
             || inStreamline(vtableOf(s_gameDevice)) || inStreamline(vtableOf(EngineDevice()));
         if (smoothMotionAuto && !streamlineWraps && GetModuleHandleW(L"sl.interposer.dll"))
-            SKSE::log::info("Magelight: NVIDIA Streamline is loaded but wraps neither the game's swapchain nor its device");
+            Log::info("Magelight: NVIDIA Streamline is loaded but wraps neither the game's swapchain nor its device");
         const bool smoothMotionEngine = smoothMotionAuto
             && PageThread::SmoothMotionTakesEngineMode(!ReplacedGraphicsDlls().empty(),
                                                       streamlineWraps || s_untrustedChain.load());
         s_smoothMotionUiPass = smoothMotionAuto && !smoothMotionEngine;
         s_engineMode = !REL::Module::IsVR() && (s_compositeMode == "engine" || smoothMotionEngine) && InstallEngineEndHook();
         if (s_smoothMotionUiPass)
-            SKSE::log::info("Magelight: NVIDIA Smooth Motion behind a replaced graphics DLL - the UI pass, not engine mode");
+            Log::info("Magelight: NVIDIA Smooth Motion behind a replaced graphics DLL - the UI pass, not engine mode");
         if (s_engineMode) {
             s_engineComposite.store(true);
-            SKSE::log::info("Magelight: engine mode - the engine's device, drawn from its end-of-frame call{}",
+            Log::info("Magelight: engine mode - the engine's device, drawn from its end-of-frame call{}",
                 SmoothMotionLoaded() ? " (NVIDIA Smooth Motion is loaded)" : "");
         }
         InstallLatePresent(vtbl, vtbl1);
@@ -12218,14 +12219,14 @@ float4 ps_straight(VSOut i) : SV_Target {
             s_stallEvents = 0;
             if (s_integrating) {
                 s_integrating = false;
-                SKSE::log::info("Magelight: MenuCursor moving again — engine cursor authoritative");
+                Log::info("Magelight: MenuCursor moving again — engine cursor authoritative");
             }
             s_ownCursorX = mx;
             s_ownCursorY = my;
         } else if (dx != 0 || dy != 0) {
             if (!s_integrating && ++s_stallEvents >= 12) {
                 s_integrating = true;
-                SKSE::log::info("Magelight: MenuCursor stalled under mouse input — integrating raw deltas (scale {:.2f})",
+                Log::info("Magelight: MenuCursor stalled under mouse input — integrating raw deltas (scale {:.2f})",
                     s_deltaScale);
             }
             if (s_integrating) {
@@ -12389,7 +12390,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             ++s_gamepadBatches;
             if (empty) ++s_gamepadEmpty;
             if (in.now - s_gamepadTraceAt >= 1.0) {
-                SKSE::log::info("Magelight: gamepad batches {} (empty {}) connected {} owner {} contexts [{}]",
+                Log::info("Magelight: gamepad batches {} (empty {}) connected {} owner {} contexts [{}]",
                     s_gamepadBatches, s_gamepadEmpty, in.connected, s_gamepadRouter.Owner(), InputContextStackText());
                 s_gamepadBatches = s_gamepadEmpty = 0;
                 s_gamepadTraceAt = in.now;
@@ -12418,7 +12419,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         s_gamepadHidesCursor.store(owner && out.mode == Gamepad::Mode::Navigation && out.gamepadDevice);
         if (!owner) return;
         if (out.close) {   // invariant 7's controls hold keeps B's release from the game
-            SKSE::log::info("Magelight: gamepad cancel - leaving UI mode (view {})", owner);
+            Log::info("Magelight: gamepad cancel - leaving UI mode (view {})", owner);
             GameTask::Post([]() { SetUIMode(false); });
         }
         if (out.pointer.dx != 0.0f || out.pointer.dy != 0.0f) {
@@ -12509,7 +12510,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                                         QueueInput(WM_KEYUP, VK_ESCAPE, Input::SyntheticKeyLParam(VK_ESCAPE, true));
                                     }
                                 } else {
-                                    SKSE::log::info("Magelight: Escape via sink — leaving UI mode");
+                                    Log::info("Magelight: Escape via sink — leaving UI mode");
                                     GameTask::Post([]() { SetUIMode(false); });
                                 }
                                 consumed = true;
@@ -12564,9 +12565,9 @@ float4 ps_straight(VSOut i) : SV_Target {
                                 // keeps the built-in way out.
                                 const auto uiView = static_cast<ViewId>(s_uiModeView.load());
                                 if (VR::ViewBindsButton(uiView, VR::kButtonApplicationMenu)) {
-                                    SKSE::log::info("Magelight: controller B/Y (device {}) — view {} binds it; built-in exit skipped", dev, uiView);
+                                    Log::info("Magelight: controller B/Y (device {}) — view {} binds it; built-in exit skipped", dev, uiView);
                                 } else {
-                                    SKSE::log::info("Magelight: controller B/Y (device {}) — leaving UI mode", dev);
+                                    Log::info("Magelight: controller B/Y (device {}) — leaving UI mode", dev);
                                     GameTask::Post([]() { SetUIMode(false); });
                                 }
                             }
@@ -12609,7 +12610,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                             QueueInput(WM_XBUTTONDOWN, MAKEWPARAM(0, x), pos);
                             static std::atomic<bool> s_logged{ false };
                             if (!s_logged.exchange(true))
-                                SKSE::log::info("Magelight: mouse button {} pressed over a page (sent as {})",
+                                Log::info("Magelight: mouse button {} pressed over a page (sent as {})",
                                     b->GetIDCode() == MK::kButton3 ? 4 : 5, x == XBUTTON1 ? "back" : "forward");
                         } else if (b->IsUp()) {
                             QueueInput(WM_XBUTTONUP, MAKEWPARAM(0, x), pos);
@@ -12704,7 +12705,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                     const auto* b = e->AsButtonEvent();
                     if (b && b->GetDevice() == RE::INPUT_DEVICE::kGamepad) {
                         if (s_gamepadTuning.trace && (b->IsDown() || b->IsUp()))
-                            SKSE::log::info("Magelight: gamepad button {} value {:.2f} user event '{}' contexts [{}]",
+                            Log::info("Magelight: gamepad button {} value {:.2f} user event '{}' contexts [{}]",
                                 b->GetIDCode(), b->Value(), b->QUserEvent().c_str() ? b->QUserEvent().c_str() : "",
                                 InputContextStackText());
                         const auto control = Gamepad::FromSkseKeycode(SKSE::InputMap::GamepadMaskToKeycode(b->GetIDCode()));
@@ -12764,10 +12765,10 @@ float4 ps_straight(VSOut i) : SV_Target {
                 const std::string_view name(e->menuName.c_str());
                 if (name == RE::CursorMenu::MENU_NAME || name == MagelightFocusMenu::MENU_NAME ||
                     name == MagelightOverlayMenu::MENU_NAME)
-                    SKSE::log::info("Magelight: menu '{}' {} after UI mode ended", name, e->opening ? "OPENED" : "CLOSED");
+                    Log::info("Magelight: menu '{}' {} after UI mode ended", name, e->opening ? "OPENED" : "CLOSED");
             }
             if (e && s_focused.load()) {
-                SKSE::log::info("Magelight: menu '{}' {} while UI mode is on",
+                Log::info("Magelight: menu '{}' {} while UI mode is on",
                     e->menuName.c_str() ? e->menuName.c_str() : "?", e->opening ? "OPENED" : "CLOSED");
                 // A reopened Cursor Menu is a new movie, shown: hide it now, not at the next once-a-second pass. The
                 // sink can run off the main thread, so the hide is posted (and FrameWork repeats it a few frames);
@@ -12798,11 +12799,11 @@ float4 ps_straight(VSOut i) : SV_Target {
         auto* q  = RE::UIMessageQueue::GetSingleton();
         if (!ui || !q) return;
         if (!ui->IsMenuOpen(RE::CursorMenu::MENU_NAME)) {
-            SKSE::log::warn("Magelight: CursorMenu is not open while UI mode is on — re-showing it");
+            Log::warn("Magelight: CursorMenu is not open while UI mode is on — re-showing it");
             q->AddMessage(RE::CursorMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kShow, nullptr);
         }
         if (s_focusMenuRegistered && !ui->IsMenuOpen(MagelightFocusMenu::MENU_NAME)) {
-            SKSE::log::warn("Magelight: focus menu is not open while UI mode is on — re-showing it");
+            Log::warn("Magelight: focus menu is not open while UI mode is on — re-showing it");
             q->AddMessage(MagelightFocusMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kShow, nullptr);
         }
         // A second cursor over a page (field reports): the game's sprite shown again after it was hidden (a cursor
@@ -12816,24 +12817,24 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (!CursorHiddenInAdvance() && shows && movie && movie == s_hiddenCursorMovie.load() && s_spriteReshown < 5) {
                 ++s_spriteReshown;
                 if (GameCursorSkipped()) {
-                    SKSE::log::info("Magelight: something showed the game's cursor again while a page holds the mouse "
+                    Log::info("Magelight: something showed the game's cursor again while a page holds the mouse "
                                     "({}); its draw is skipped, so it stays off the page", sprite);
                 } else {
-                    SKSE::log::warn("Magelight: something showed the game's cursor again while a page holds the mouse "
+                    Log::warn("Magelight: something showed the game's cursor again while a page holds the mouse "
                                     "({}); hiding it again", sprite);
                 }
             }
             static bool s_skipLogged = false;
             if (const auto skipped = s_gameCursorSkips.exchange(0); skipped && !s_skipLogged) {
                 s_skipLogged = true;
-                SKSE::log::info("Magelight: the game's cursor draw is being skipped while a page holds the mouse "
+                Log::info("Magelight: the game's cursor draw is being skipped while a page holds the mouse "
                                 "({} draws in the last second)", skipped);
             }
             CURSORINFO ci;
             if (WindowsCursorOverGame(ci) && s_windowsShown < 3) {
                 ++s_windowsShown;
                 const auto* mc = RE::MenuCursor::GetSingleton();
-                SKSE::log::warn("Magelight: Windows' own cursor shows over the game while a page holds the mouse "
+                Log::warn("Magelight: Windows' own cursor shows over the game while a page holds the mouse "
                                 "(showCursorCount {}, {} cursor)", mc ? mc->GetRuntimeData().showCursorCount : INT_MIN,
                                 ci.hCursor == LoadCursor(nullptr, IDC_ARROW) ? "the arrow" : "another");
             }
@@ -12887,7 +12888,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             g.cbSize = sizeof(g);
             const DWORD thread = s_hwnd ? GetWindowThreadProcessId(s_hwnd, nullptr) : 0;
             const bool read = thread && GetGUIThreadInfo(thread, &g);
-            SKSE::log::info("Magelight: keyboard {}: foreground {}; window thread's focus {}, active {}, capture {}{}",
+            Log::info("Magelight: keyboard {}: foreground {}; window thread's focus {}, active {}, capture {}{}",
                             when, KeyWindowForLog(GetForegroundWindow()), KeyWindowForLog(g.hwndFocus),
                             KeyWindowForLog(g.hwndActive), KeyWindowForLog(g.hwndCapture),
                             read ? "" : " (thread state not readable)");
@@ -12919,7 +12920,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             }
             static std::atomic<int> s_left{ 30 };
             if (down && s_left.fetch_sub(1) > 0)
-                SKSE::log::info("Magelight: key scan 0x{:02X} reached DirectInput but not the window - passed on", scan);
+                Log::info("Magelight: key scan 0x{:02X} reached DirectInput but not the window - passed on", scan);
             return true;
         }
 
@@ -12931,7 +12932,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (hr == s_last) return;
             s_last = hr;
             if (s_left-- > 0)
-                SKSE::log::info("Magelight: keyboard device read answers {:#x}", static_cast<std::uint32_t>(hr));
+                Log::info("Magelight: keyboard device read answers {:#x}", static_cast<std::uint32_t>(hr));
         }
 
         // The window thread decides when (HandleKeyMessages), so it is asked until it has.
@@ -13006,7 +13007,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                         const bool heard = s_lostKeys.WindowHeard();
                         s_lostKeys.Poll(s_windowKeyPresses.load(), s_windowKeyRepeats.load(), now, PassLostKey);
                         if (!heard && s_lostKeys.WindowHeard() && s_lostKeys.Passed() > 0)
-                            SKSE::log::info("Magelight: the window hears keys again, after {} passed on",
+                            Log::info("Magelight: the window hears keys again, after {} passed on",
                                             s_lostKeys.Passed());
                     }
                 }
@@ -13030,12 +13031,12 @@ float4 ps_straight(VSOut i) : SV_Target {
             // could corrupt memory if the address-library id resolved wrongly.
             // The sink's unlink still contains keys while a page is focused.
             if (REL::Module::IsVR()) {
-                SKSE::log::info("Magelight: keyboard device poll NOT hooked (VR — the sink is the typing path)");
+                Log::info("Magelight: keyboard device poll NOT hooked (VR — the sink is the typing path)");
                 return;
             }
             REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_BSWin32KeyboardDevice[0] };
             s_origKeyboardPoll = reinterpret_cast<KeyboardPollFn>(vtbl.write_vfunc(0x2, &Hook_KeyboardPoll));
-            SKSE::log::info("Magelight: keyboard device poll hooked (muted while UI mode is on)");
+            Log::info("Magelight: keyboard device poll hooked (muted while UI mode is on)");
         }
     }
 
@@ -13051,7 +13052,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             mgr->AddEventSink(InputSink::GetSingleton());
             mgr->PrependEventSink(GamepadSink::GetSingleton());   // ahead of MenuControls and PlayerControls
             s_registered = true;
-            SKSE::log::info("Magelight: input sink registered (Page Up toggles UI mode)");
+            Log::info("Magelight: input sink registered (Page Up toggles UI mode)");
         }
         if (auto* ui = RE::UI::GetSingleton()) {
             ui->AddEventSink(MenuSink::GetSingleton());
@@ -13075,7 +13076,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (!IsViewValid(target)) {
                 // No dev page on the key: it opens the mod list when a mod listed a view (1.11.0).
                 if (Launcher::Open()) return;
-                SKSE::log::info("Magelight: toggle ignored — no toggle view registered");
+                Log::info("Magelight: toggle ignored — no toggle view registered");
                 return;
             }
             s_uiModeView.store(target);
@@ -13134,13 +13135,13 @@ float4 ps_straight(VSOut i) : SV_Target {
         GameTask::Post([view, pauseGame, noTextEntry, ticket]() {
             if (!TakeUIModeTicket(ticket)) {
                 // Withdrawn by CancelUIModeRequest: no entry, and so no UIModeEntered or UIModeRefused.
-                SKSE::log::info("Magelight: EnterUIMode({}) withdrawn before it ran", view);
+                Log::info("Magelight: EnterUIMode({}) withdrawn before it ran", view);
                 return;
             }
             if (s_focused.load()) {
                 // One surface at a time — callers gate on IsUIModeActive()
                 // (SA's mutual-exclusion contract); refuse rather than steal.
-                SKSE::log::warn("Magelight: EnterUIMode({}) refused — UI mode already active on view {}",
+                Log::warn("Magelight: EnterUIMode({}) refused — UI mode already active on view {}",
                     view, s_uiModeView.load());
                 Emit(HostEvent::UIModeRefused, view, 0, 0, "UI mode already active");
                 return;
@@ -13153,7 +13154,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 else if (v->clickThrough) refusal = "click-through views cannot take UI mode";
             }
             if (refusal) {
-                SKSE::log::warn("Magelight: EnterUIMode({}) — {}", view, refusal);
+                Log::warn("Magelight: EnterUIMode({}) — {}", view, refusal);
                 Emit(HostEvent::UIModeRefused, view, 0, 0, refusal);
                 return;
             }
@@ -13168,7 +13169,7 @@ float4 ps_straight(VSOut i) : SV_Target {
 
     void ExitUIMode(std::uint64_t ticket)
     {
-        SKSE::log::info("Magelight: UI mode release asked (view {}{})", static_cast<std::uint64_t>(s_uiModeView.load()),
+        Log::info("Magelight: UI mode release asked (view {}{})", static_cast<std::uint64_t>(s_uiModeView.load()),
                         ticket ? ", the holder's own release" : "");
         // Deliberately does NOT hide the view (Magelight.h contract — SA's
         // Free Look keeps the view rendered while the game owns input;
@@ -13176,7 +13177,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         GameTask::Post([ticket]() {
             if (!TakeUIModeTicket(ticket)) {
                 // Reclaimed by its own mod's next request (kUIModeFlagReclaim): UI mode stays, no UIModeExited.
-                SKSE::log::info("Magelight: ExitUIMode withdrawn before it ran (the holder asked again)");
+                Log::info("Magelight: ExitUIMode withdrawn before it ran (the holder asked again)");
                 return;
             }
             SetUIMode(false, /*hideView=*/false);
@@ -13243,7 +13244,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         SetViewLayer(id, 3);
         RegisterJSListener(id, "gateDismiss", &GateDismiss);
         s_gateView.store(id);
-        SKSE::log::warn("Magelight: version gate shown — {}", json);
+        Log::warn("Magelight: version gate shown — {}", json);
     }
 
     void SetUIModePause(bool pause)
@@ -13267,7 +13268,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             auto* ui = RE::UI::GetSingleton();
             if (!ui) return;
             auto menu = ui->GetMenu(MagelightFocusMenu::MENU_NAME);
-            if (!menu) { SKSE::log::info("Magelight: UI mode pause -> {} (focus menu not open; next show carries it)", pause); return; }
+            if (!menu) { Log::info("Magelight: UI mode pause -> {} (focus menu not open; next show carries it)", pause); return; }
             using F = RE::UI_MENU_FLAGS;
             const bool has = menu->menuFlags.all(F::kPausesGame);
             if (pause && !has) {
@@ -13278,7 +13279,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 menu->menuFlags.reset(F::kPausesGame);
                 if (ui->numPausesGame > 0) --ui->numPausesGame;
             }
-            SKSE::log::info("Magelight: UI mode pause -> {} in place (numPausesGame={})", pause, ui->numPausesGame);
+            Log::info("Magelight: UI mode pause -> {} in place (numPausesGame={})", pause, ui->numPausesGame);
             if (pause) ApplyFreezeWorld("pause on");
         });
     }
@@ -13327,7 +13328,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 }
             }
             if (refusal) {
-                SKSE::log::warn("Magelight: SwitchUIModeView({}) — {}{}", view, refusal,
+                Log::warn("Magelight: SwitchUIModeView({}) — {}{}", view, refusal,
                                 refusedForMemory ? fmt::format(" ({}; its page needs {})", MemoryText(open.mem),
                                                                OpenNeedText(open))
                                                  : std::string());
@@ -13335,7 +13336,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 // A reclaim's switch withdrew the holder's own release, which hid its view: UI mode is never left
                 // holding the controls over a hidden view, so that release runs after all.
                 if (refusedForMemory && !holderOnScreen) {
-                    SKSE::log::info("Magelight: UI mode ended - view {} is hidden and the switch was refused", old);
+                    Log::info("Magelight: UI mode ended - view {} is hidden and the switch was refused", old);
                     SetUIMode(false, /*hideView=*/false);
                 }
                 return;
@@ -13349,7 +13350,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             InteropCall(view, "__uimode", "1");
             if (s_a11yOn.load()) InteropCall(view, "__a11y", A11y::kPage);
             strncpy_s(s_uiModeLabel, Api4::ViewLabel(view).c_str(), _TRUNCATE);
-            SKSE::log::info("Magelight: UI mode switched from view {} to {}", old, s_uiModeLabel);
+            Log::info("Magelight: UI mode switched from view {} to {}", old, s_uiModeLabel);
             Emit(HostEvent::UIModeSwitched, view);
         });
     }
@@ -13369,7 +13370,7 @@ float4 ps_straight(VSOut i) : SV_Target {
     void NotifyWorldReady()
     {
         if (!s_worldReady.exchange(true)) {
-            SKSE::log::info("Magelight: world ready — Ultralight and the pages start on the next in-game frame, if not already");
+            Log::info("Magelight: world ready — Ultralight and the pages start on the next in-game frame, if not already");
         }
     }
 
@@ -13405,10 +13406,10 @@ float4 ps_straight(VSOut i) : SV_Target {
             SortViewsLocked();
         }
         if (fullscreen)
-            SKSE::log::info("Magelight: view {} registered ('{}' fullscreen{})",
+            Log::info("Magelight: view {} registered ('{}' fullscreen{})",
                 id, htmlPath ? htmlPath : "", clickThrough ? ", click-through" : "");
         else
-            SKSE::log::info("Magelight: view {} registered ('{}' {}x{} at {},{}{})",
+            Log::info("Magelight: view {} registered ('{}' {}x{} at {},{}{})",
                 id, htmlPath ? htmlPath : "", w, h, x, y, clickThrough ? ", click-through" : "");
         return id;
     }
@@ -13442,7 +13443,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         // each side) unless the compositor is on (kEnableCompositor). With it on the floor stays until a scale below
         // 1 has run in game; a smaller page takes a CSS transform instead.
         if (scale < 1.0f)
-            SKSE::log::info("Magelight: view {} device scale {:.3f} raised to 1.000 (below 1 is not supported)", view, scale);
+            Log::info("Magelight: view {} device scale {:.3f} raised to 1.000 (below 1 is not supported)", view, scale);
         scale = std::clamp(scale, 1.0f, 3.0f);
         std::lock_guard<PageThread::OwnedMutex> lk(s_viewsMutex);
         MlView* v = FindViewLocked(view);
@@ -13451,20 +13452,20 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (!v->ul) {
             // Not loaded yet (CreateViewEx passes ViewDesc::uiScale here), or hibernated: the next load creates its
             // View at this scale. A line of its own, so a live change is never read into one.
-            SKSE::log::info("Magelight: view {} device scale {:.3f} (applies at its next load)", view, scale);
+            Log::info("Magelight: view {} device scale {:.3f} (applies at its next load)", view, scale);
             return;
         }
         // Applied by ApplyPendingResizes on the render thread, the only thread that may call Ultralight
         // (invariant 1); this is the API caller's thread. It makes no call when the View already has this scale.
         v->scaleDirty  = true;
         v->boundsDirty = true;
-        SKSE::log::info("Magelight: view {} device scale {:.3f}", view, scale);
+        Log::info("Magelight: view {} device scale {:.3f}", view, scale);
     }
 
     bool RebuildViewAtScale(ViewId view, float scale)
     {
         if (scale < 1.0f)
-            SKSE::log::info("Magelight: view {} rebuild scale {:.3f} raised to 1.000 (below 1 is not supported)", view, scale);
+            Log::info("Magelight: view {} rebuild scale {:.3f} raised to 1.000 (below 1 is not supported)", view, scale);
         scale = std::clamp(scale, 1.0f, 3.0f);
         std::lock_guard<PageThread::OwnedMutex> lk(s_viewsMutex);
         MlView* v = FindViewLocked(view);
@@ -13474,19 +13475,19 @@ float4 ps_straight(VSOut i) : SV_Target {
             // Not loaded yet, or dormant: the next load creates its View at this scale. A page that loaded before
             // reloads then, so ViewReloaded follows its DOM ready as for any rebuild.
             if (v->dormant) { v->reloadedFlag = true; v->rebuilt = true; }
-            SKSE::log::info("Magelight: view {} device scale {:.3f} (applies at its next load)", view, scale);
+            Log::info("Magelight: view {} device scale {:.3f} (applies at its next load)", view, scale);
             return true;
         }
         if (std::fabs(v->liveScale - scale) < 0.0005f) {
             // Already the View's scale: withdraw a pending rebuild or SetViewScale aimed elsewhere.
             v->rebuildPending = false;
             v->scaleDirty = false;
-            SKSE::log::info("Magelight: view {} already at device scale {:.3f} - no rebuild", view, scale);
+            Log::info("Magelight: view {} already at device scale {:.3f} - no rebuild", view, scale);
             return true;
         }
         v->scaleDirty = false;   // no live scale change on this View: ApplyPendingRebuilds replaces it
         v->rebuildPending = true;
-        SKSE::log::info("Magelight: view {} rebuild at device scale {:.3f} requested", view, scale);
+        Log::info("Magelight: view {} rebuild at device scale {:.3f} requested", view, scale);
         return true;
     }
 
@@ -13521,7 +13522,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             std::lock_guard<std::mutex> lk(s_mx);
             log = s_logged.size() < 64 && s_logged.insert(name).second;
         }
-        if (log) SKSE::log::warn("Magelight: listener name '{}' refused (view {}) — 'magelight' and names starting "
+        if (log) Log::warn("Magelight: listener name '{}' refused (view {}) — 'magelight' and names starting "
                                  "with '__' belong to the host's page script (logged once per name)", name, view);
         return true;
     }
@@ -13680,7 +13681,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (!v || v->freezeWorld == freeze) return;
             v->freezeWorld = freeze;
         }
-        SKSE::log::info("Magelight: view {} world freeze {}", view, freeze ? "requested" : "withdrawn");
+        Log::info("Magelight: view {} world freeze {}", view, freeze ? "requested" : "withdrawn");
         if (s_focused.load() && static_cast<ViewId>(s_uiModeView.load()) == view)
             GameTask::Post([]() { ApplyFreezeWorld("view preference"); });
     }
@@ -13697,7 +13698,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             v->mainMenu = on;
             NoteMainMenuPagesLocked();
         }
-        SKSE::log::info("Magelight: view {} main-menu page {}{}", view, on ? "on" : "off",
+        Log::info("Magelight: view {} main-menu page {}{}", view, on ? "on" : "off",
                         MainMenuPagesAvailable() ? "" : " (needs the page thread: it stays off this session)");
         return true;
     }
@@ -13711,7 +13712,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             v->loadingScreen = on;
             NoteMainMenuPagesLocked();
         }
-        SKSE::log::info("Magelight: view {} loading-screen page {}{}", view, on ? "on" : "off",
+        Log::info("Magelight: view {} loading-screen page {}{}", view, on ? "on" : "off",
                         LoadingScreenPagesAvailable() ? ""
                                                       : " (needs the page thread and loadingScreenPages: it stays off this session)");
         return true;
@@ -13728,7 +13729,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (v->focusShare == flags) return true;
             v->focusShare = flags;
         }
-        SKSE::log::info("Magelight: view {} focus sharing: {}{}", view, (flags & FocusShare::kGive) ? "gives" : "",
+        Log::info("Magelight: view {} focus sharing: {}{}", view, (flags & FocusShare::kGive) ? "gives" : "",
                         (flags & FocusShare::kTake) ? ((flags & FocusShare::kGive) ? " and takes" : "takes")
                                                     : (flags ? "" : "off"));
         return true;
@@ -13749,7 +13750,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             v->hitTest = mode;
             v->hitEmpty = false;   // no answer yet in this mode: the cursor stays on the view until the mouse asks
         }
-        SKSE::log::info("Magelight: view {} hit test: {}", view,
+        Log::info("Magelight: view {} hit test: {}", view,
                         mode == HitTest::kContent ? "content (the pointer passes where the page has no element)" : "rect");
         return true;
     }
@@ -13790,7 +13791,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             v->prepaint = on;
             if (!on) v->settleRepaint = false;
         }
-        SKSE::log::info("Magelight: view {} prepaint {}", view,
+        Log::info("Magelight: view {} prepaint {}", view,
                         on ? "on - painted while hidden after it loads, and once more when its page settles" : "off");
         return true;
     }
@@ -13804,7 +13805,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (v->fullHiddenTimers == full) return true;
             v->fullHiddenTimers = full;
         }
-        SKSE::log::info("Magelight: view {} hidden timers {}", view, full ? "at full rate" : "throttled while hidden");
+        Log::info("Magelight: view {} hidden timers {}", view, full ? "at full rate" : "throttled while hidden");
         return true;
     }
 
@@ -13818,7 +13819,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             v->gamepadMode = config.startInCursor && config.allowCursor ? Gamepad::Mode::Cursor : Gamepad::Mode::Navigation;
             v->gamepadDirty = true;
         }
-        SKSE::log::info("Magelight: view {} gamepad {}{}", view,
+        Log::info("Magelight: view {} gamepad {}{}", view,
                         !config.enabled ? "off" : config.style == Gamepad::Style::Navigation ? "on (navigation)" : "on (keys)",
                         config.enabled && config.allowCursor ? ", cursor allowed" : "");
         return true;
@@ -13872,10 +13873,10 @@ float4 ps_straight(VSOut i) : SV_Target {
             started = v->ul || v->dormant;   // a page already loaded (a hibernated one wakes on show anyway)
         }
         if (started)
-            SKSE::log::info("Magelight: view {} load-on-show {} - its page already loaded, nothing changes", view,
+            Log::info("Magelight: view {} load-on-show {} - its page already loaded, nothing changes", view,
                             onShow ? "set" : "cleared");
         else
-            SKSE::log::info("Magelight: view {} load-on-show {}", view,
+            Log::info("Magelight: view {} load-on-show {}", view,
                             onShow ? "set - first load waits for a show" : "cleared");
         return true;
     }
@@ -14027,7 +14028,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         const std::string n = name ? name : "";
         if (!SafeImageName(n) || !srv || !width || !height) return 0;
         if (!s_gpuRegExt) {
-            SKSE::log::warn("Magelight: RegisterTextureImage('{}') — GPU backend lacks external-texture support", n);
+            Log::warn("Magelight: RegisterTextureImage('{}') — GPU backend lacks external-texture support", n);
             return 0;
         }
         // The .imgsrc the page references in place of an image URL: two
@@ -14039,7 +14040,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         {
             std::ofstream f(file, std::ios::binary | std::ios::trunc);
             if (!f) {
-                SKSE::log::error("Magelight: RegisterTextureImage('{}') — cannot write {}", n, Magelight::SysInfo::ForLog(file));
+                Log::error("Magelight: RegisterTextureImage('{}') — cannot write {}", n, Magelight::SysInfo::ForLog(file));
                 return 0;
             }
             f << "IMGSRC-V1\n" << n;
@@ -14057,7 +14058,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             std::lock_guard<PageThread::OwnedMutex> lk(s_imagesMutex);
             s_images.push_back(std::move(im));
         }
-        SKSE::log::info("Magelight: image '{}' queued as image {} ({}x{})", n, id, width, height);
+        Log::info("Magelight: image '{}' queued as image {} ({}x{})", n, id, width, height);
         return id;
     }
 

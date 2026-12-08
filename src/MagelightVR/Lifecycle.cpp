@@ -2,6 +2,7 @@
 // SubmitFrame, ReleaseView, Shutdown, and the placement API with the requests it
 // queues (docs/VR_PRESENTER.md). Shared state and its rules: State.h.
 
+#include "MagelightLog.h"
 #include "State.h"
 
 namespace Magelight::VR {
@@ -51,13 +52,13 @@ namespace Magelight::VR {
         if (!s_overlay) return;
         const auto err = s_overlay->CreateOverlay("severause.magelight.probe", "Magelight probe", &s_probe);
         if (err != vr::VROverlayError_None) {
-            SKSE::log::error("Magelight VR: probe CreateOverlay failed ({}) — view overlays would fail the same way",
+            Log::error("Magelight VR: probe CreateOverlay failed ({}) — view overlays would fail the same way",
                 static_cast<int>(err));
             s_probe = vr::k_ulOverlayHandleInvalid;
             return;
         }
         s_overlay->SetOverlayWidthInMeters(s_probe, 0.5f);
-        SKSE::log::info("Magelight VR: probe overlay created (handle {}) — hidden by design", s_probe);
+        Log::info("Magelight VR: probe overlay created (handle {}) — hidden by design", s_probe);
     }
 
     void Init(ID3D11Device* device, ID3D11DeviceContext* context)
@@ -68,11 +69,11 @@ namespace Magelight::VR {
         s_context = context;
         if (!s_isVR) { SetState(State::Dormant); return; }
         if (!s_settings.enabled) {
-            SKSE::log::info("Magelight VR: disabled by Magelight.json — presenter dormant");
+            Log::info("Magelight VR: disabled by Magelight.json — presenter dormant");
             SetState(State::Dormant);
             return;
         }
-        SKSE::log::info("Magelight VR: Skyrim VR runtime detected (init on thread {}; submitViews={}, mirror={}, alpha={})",
+        Log::info("Magelight VR: Skyrim VR runtime detected (init on thread {}; submitViews={}, mirror={}, alpha={})",
             s_thread, s_settings.submitViews, s_settings.mirror, s_settings.straightAlpha ? "straight" : "premultiplied");
         if (!BindInterfaces()) { SetState(State::Failed); return; }
         SetState(State::Live);
@@ -82,7 +83,7 @@ namespace Magelight::VR {
             int devices = 0;
             for (vr::TrackedDeviceIndex_t i = 0; i < vr::k_unMaxTrackedDeviceCount; ++i)
                 if (s_system->IsTrackedDeviceConnected(i)) ++devices;
-            SKSE::log::info("Magelight VR: {} tracked devices connected; hmd present={}", devices,
+            Log::info("Magelight VR: {} tracked devices connected; hmd present={}", devices,
                 s_system->IsTrackedDeviceConnected(vr::k_unTrackedDeviceIndex_Hmd));
         }
     }
@@ -101,7 +102,7 @@ namespace Magelight::VR {
         // exit from Failed is the rebind below, and VR::Init runs once per
         // process. Checked first, a restart recovers us either way.
         if (s_getInitToken && s_getInitToken() != s_initToken && GetState() != State::Live) {
-            SKSE::log::warn("Magelight VR: OpenVR init token changed while not live — rebinding");
+            Log::warn("Magelight VR: OpenVR init token changed while not live — rebinding");
             {
                 std::lock_guard<std::mutex> lk(s_placementMutex);
                 for (auto& [id, r] : s_overlays) { ReleaseRecLocked(r); r.handle = vr::k_ulOverlayHandleInvalid; }
@@ -126,7 +127,7 @@ namespace Magelight::VR {
             static bool warned = false;
             if (!warned) {
                 warned = true;
-                SKSE::log::warn("Magelight VR: SubmitFrame on thread {} (init thread {}) — skipping VR work on this thread",
+                Log::warn("Magelight VR: SubmitFrame on thread {} (init thread {}) — skipping VR work on this thread",
                     GetCurrentThreadId(), s_thread);
             }
             return;
@@ -135,7 +136,7 @@ namespace Magelight::VR {
 
         // Runtime restart: every handle is dead. Rebind, next frame recreates.
         if (s_getInitToken && s_getInitToken() != s_initToken) {
-            SKSE::log::warn("Magelight VR: OpenVR init token changed — rebinding");
+            Log::warn("Magelight VR: OpenVR init token changed — rebinding");
             // Release before nulling the handle: ReleaseRecLocked guards every
             // runtime teardown call on `handle != invalid`, and an overlay left
             // in the runtime under its stable key makes the next CreateOverlay
@@ -302,7 +303,7 @@ namespace Magelight::VR {
             if (err != vr::VROverlayError_None) {
                 static int s_logged = 0;
                 if (s_logged++ < 4)
-                    SKSE::log::error("Magelight VR: SetOverlayTexture view {} failed ({}) — PermissionDenied means the "
+                    Log::error("Magelight VR: SetOverlayTexture view {} failed ({}) — PermissionDenied means the "
                                      "proxied interface, see design §7", pv.id, static_cast<int>(err));
                 continue;
             }
@@ -312,12 +313,12 @@ namespace Magelight::VR {
                 // forces a resubmit, so latching a FAILED show would never
                 // retry it and leave the view invisible for good.
                 r.shown = (serr == vr::VROverlayError_None);
-                SKSE::log::info("Magelight VR: overlay shown for view {} ({}x{}, {})", pv.id, pv.w, pv.h, static_cast<int>(serr));
+                Log::info("Magelight VR: overlay shown for view {} ({}x{}, {})", pv.id, pv.w, pv.h, static_cast<int>(serr));
             }
         }
         ++s_vrFrames;   // FRAMES, not view-frames — the denominator must be comparable
         if (s_vrFrames - s_vrReported >= 600) {
-            SKSE::log::info("Magelight VR: submit rate — {} of the last {} presented frames "
+            Log::info("Magelight VR: submit rate — {} of the last {} presented frames "
                             "needed a texture upload ({}%)",
                             s_vrSubmits, s_vrFrames,
                             s_vrFrames ? (s_vrSubmits * 100 / s_vrFrames) : 0);
@@ -343,7 +344,7 @@ namespace Magelight::VR {
                 // the placement is per opening, not per session.
                 r.placed = false;
                 r.following = false;
-                SKSE::log::info("Magelight VR: overlay hidden for view {}", id);
+                Log::info("Magelight VR: overlay hidden for view {}", id);
             }
         }
 
@@ -374,7 +375,7 @@ namespace Magelight::VR {
         }
         ReleaseRecLocked(it->second);
         s_overlays.erase(it);
-        SKSE::log::info("Magelight VR: overlay released for view {}", view);
+        Log::info("Magelight VR: overlay released for view {}", view);
     }
 
     void Shutdown()
@@ -385,7 +386,7 @@ namespace Magelight::VR {
         ReleaseBeams();
         if (s_overlay && s_probe != vr::k_ulOverlayHandleInvalid) {
             const auto err = s_overlay->DestroyOverlay(s_probe);
-            SKSE::log::info("Magelight VR: probe overlay destroyed ({})", static_cast<int>(err));
+            Log::info("Magelight VR: probe overlay destroyed ({})", static_cast<int>(err));
             s_probe = vr::k_ulOverlayHandleInvalid;
         }
         s_system = nullptr; s_compositor = nullptr; s_overlay = nullptr;
