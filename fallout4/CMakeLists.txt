@@ -49,11 +49,13 @@ add_library(MagelightF4 SHARED
     src/Plugin.cpp
     src/Game.cpp
     src/NoVR.cpp
+    src/Papyrus.cpp
     ${HOST_DIR}/Magelight.cpp
     ${HOST_DIR}/MagelightApiExport.cpp
     ${HOST_DIR}/MagelightApi4.cpp
     ${HOST_DIR}/MagelightManifest.cpp
     ${HOST_DIR}/MagelightLauncher.cpp
+    ${HOST_DIR}/MagelightPapyrus.cpp
     ${HOST_DIR}/MagelightSound.cpp
     ${HOST_DIR}/MagelightDevWatch.cpp
     ${HOST_DIR}/MagelightFonts.cpp

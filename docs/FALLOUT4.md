@@ -72,10 +72,24 @@ cursor and no input. Its movie is `Interface/magelightfocus.swf`, an empty Actio
 and nothing pauses. The pattern is F4SE's own custom menu (`CustomMenu.cpp`): a `GameMenuBase` registered with
 `UI::RegisterMenu` that loads its movie through `BSScaleformManager::LoadMovie`.
 
+## Papyrus
+
+The natives are the Skyrim tier's: `src/MagelightPapyrus.cpp` holds them in types that name no engine, one template
+(`src/MagelightPapyrusNatives.h`) binds them to an engine's, and each game registers them (`fallout4/src/Papyrus.cpp`,
+`src/skyrim/Papyrus.cpp`). Two things differ for a script author, and `fallout4/papyrus/Magelight.psc` is the script
+to compile against:
+
+- **The script is `Native`.** Fallout 4's compiler wants that flag on a script that declares native functions.
+- **Events are F4SE external events, not ModEvents.** `RegisterForExternalEvent("Magelight_ViewDomReady", "OnMlDomReady")`
+  with `Function OnMlDomReady(string eventName, string strArg, float numArg)`. The event names and arguments are
+  Skyrim's (`docs/PAPYRUS.md`), without the sender.
+
+The call into a script builds its arguments in the running game's `std::function` layout, which changed with
+1.10.980 (`RE::msvc::function`, `function_ngae`).
+
 ## Not built on Fallout 4
 
 - **The UI-pass composite:** views draw at Present, never in the game's UI pass (no carrier menu).
-- **Papyrus.** Manifest mods and the C++ API (`api/MagelightUI_API.h`) work; scripts have no natives yet.
 - **The gamepad layer** (`window.magelight.gamepad`): a pad is kept from the game while a page is open, and does
   nothing in the page.
 - **Sounds:** every name is unknown here and plays nothing.

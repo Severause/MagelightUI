@@ -3,6 +3,7 @@
 #include "Magelight.h"
 #include "MagelightGameTask.h"
 #include "MagelightLog.h"
+#include "MagelightPapyrus.h"
 #include "MagelightSysInfo.h"
 
 #include <cstdint>
@@ -81,6 +82,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(const F4SE::LoadIn
     Magelight::Log::info("{} v{} loading (built {} {})", PLUGIN_NAME, PLUGIN_VERSION, __DATE__, __TIME__);
 
     F4SE::Init(a_f4se);
+    Magelight::Papyrus::Register();   // before the runtime check: scripts must always find their natives
 
     Magelight::InstallCrashTelemetry();
     Magelight::SysInfo::LogPlatform(std::format("Fallout 4 {}, F4SE {}", a_f4se->RuntimeVersion().string(),
