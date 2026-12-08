@@ -1,0 +1,63 @@
+#pragma once
+
+// The game under the host, in types that name no engine. Each game's plugin links one implementation:
+// src/skyrim/Game.cpp or fallout4/src/Game.cpp.
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+
+struct ID3D11Device;
+struct ID3D11RenderTargetView;
+struct IDXGISwapChain;
+
+namespace Magelight::Game
+{
+    inline constexpr const char* kFocusMenuName = "MagelightFocus";
+    inline constexpr const char* kOverlayMenuName = "MagelightOverlay";
+
+    enum class Menu : std::uint8_t { Focus, Overlay, Cursor, Main, Loading, Hud, Console };
+
+    [[nodiscard]] bool IsVR();
+    // the script extender's folder under My Games: the log, Magelight.json and the cache
+    [[nodiscard]] std::optional<std::filesystem::path> UserDirectory();
+
+    // false: the script extender has no task interface yet
+    [[nodiscard]] bool TasksReady();
+    void AddTask(std::function<void()> task);
+
+    [[nodiscard]] bool UiReady();          // the menu registry exists
+    [[nodiscard]] bool MenuQueueReady();   // its message queue exists
+    [[nodiscard]] bool IsMenuOpen(Menu menu);
+    void QueueMenu(Menu menu, bool show);
+    void ShowHudMessage(const char* text);
+    [[nodiscard]] bool IsPaused();
+    [[nodiscard]] std::uint32_t PauseCount();   // menus open that pause the game
+
+    [[nodiscard]] bool ControlsReady();
+    void AllowTextInput(bool allow);
+    [[nodiscard]] std::uint32_t TextEntryCount();   // the game's own text fields and every AllowTextInput(true)
+
+    [[nodiscard]] bool RendererReady();
+    // engine-owned, never Released
+    [[nodiscard]] IDXGISwapChain* SwapChain();
+    [[nodiscard]] ID3D11Device* Device();
+    [[nodiscard]] ID3D11RenderTargetView* FramebufferView();
+    [[nodiscard]] std::optional<std::uint32_t> UiAdapter();
+
+    // the engine's menu cursor, in back-buffer pixels
+    struct CursorPos { float x = 0, y = 0; };
+    [[nodiscard]] bool GetCursor(CursorPos& pos);
+    void SetCursor(const CursorPos& pos);
+    [[nodiscard]] std::optional<int> CursorShowCount();
+    [[nodiscard]] bool MouseIsNonExclusive();
+
+    [[nodiscard]] bool PlayerInLoadedWorld();
+    struct PlayerSummary {
+        std::string name = "?", location;
+        int gold = 0, level = 0, health = 0, healthMax = 0;
+    };
+    [[nodiscard]] PlayerSummary Player();
+}

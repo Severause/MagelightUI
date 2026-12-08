@@ -23,6 +23,7 @@
 #include <SKSE/SKSE.h>
 
 #include "Magelight.h"
+#include "Game.h"
 #include "MagelightLog.h"
 #include "MagelightSysInfo.h"
 #include "MagelightApi4.h"
@@ -1494,17 +1495,13 @@ namespace Magelight::Api4 {
         // count's.
         bool EngineBlocksHotkey(ViewId view, bool holdsUIMode = false)
         {
-            if (auto* ui = RE::UI::GetSingleton()) {
+            if (Game::UiReady()) {
                 // The main menu pauses the game and a main-menu page opens over it, but over nothing else: a second
                 // pause is another menu on top of it, or the load.
-                if (ui->GameIsPaused() && !(Magelight::ViewOpensAtMainMenu(view) && ui->numPausesGame <= 1)) return true;
-                if (ui->IsMenuOpen(RE::Console::MENU_NAME)) return true;
+                if (Game::IsPaused() && !(Magelight::ViewOpensAtMainMenu(view) && Game::PauseCount() <= 1)) return true;
+                if (Game::IsMenuOpen(Game::Menu::Console)) return true;
             }
-            if (!holdsUIMode) {
-                if (auto* cm = RE::ControlMap::GetSingleton()) {
-                    if (cm->GetRuntimeData().textEntryCount > 0) return true;
-                }
-            }
+            if (!holdsUIMode && Game::TextEntryCount() > 0) return true;
             return false;
         }
     }
@@ -1824,7 +1821,7 @@ namespace Magelight::Api4 {
             Log::warn("Magelight[v4]: PostGameTask refused - null function");
             return Result::InvalidArgument;
         }
-        if (!SKSE::GetTaskInterface()) return Result::NotReady;
+        if (!Game::TasksReady()) return Result::NotReady;
         Magelight::GameTask::Post([fn, user]() {
             if (const DWORD code = RunGuardedTask(fn, user); code != 0)
                 Log::error("Magelight[v4]: a PostGameTask function in {} faulted (0x{:08X}) - logged and skipped",

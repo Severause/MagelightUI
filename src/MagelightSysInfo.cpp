@@ -1,6 +1,7 @@
 // What a support thread asks first: which game, which Windows (or Wine), which GPU and driver. Logged once so a
 // Magelight.log answers it on its own.
 
+#include "Game.h"
 #include "MagelightLog.h"
 #include "MagelightSysInfo.h"
 
@@ -200,7 +201,7 @@ namespace Magelight::SysInfo {
             } else {
                 // The adapter index the game created its device on (its own DXGI enumeration, same order).
                 std::uint32_t gameAdapter = UINT32_MAX;
-                if (const auto* data = RE::BSGraphics::Renderer::GetRendererDataSingleton()) gameAdapter = data->uiAdapter;
+                if (const auto index = Game::UiAdapter()) gameAdapter = *index;
                 Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
                 for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, adapter.ReleaseAndGetAddressOf())); ++i) {
                     DXGI_ADAPTER_DESC1 d{};
