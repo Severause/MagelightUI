@@ -144,6 +144,14 @@
                             if (down) s_downInGame.insert(key);
                             else if (up) s_downInGame.erase(key);
                             if (down && device == RE::INPUT_DEVICE::kKeyboard) {
+                                // how this runtime names the numpad and the keys beside it: never a letter or a digit row key
+                                static int s_padKeysLeft = 20;
+                                if (s_padKeysLeft > 0 && ((id >= VK_PRIOR && id <= VK_DELETE) || (id >= VK_NUMPAD0 && id <= VK_DIVIDE) ||
+                                                          id == VK_CLEAR || id == VK_NUMLOCK) && Game::TextEntryCount() == 0) {
+                                    --s_padKeysLeft;
+                                    Log::info("Magelight: key via {}: id {:#x} -> hotkey code {} (NumLock {})", kReceiverNames[receiver], id,
+                                        DikOfVk(id), (MlGetKeyState(VK_NUMLOCK) & 1) ? "on" : "off");
+                                }
                                 if (const std::uint32_t dik = DikOfVk(id)) {
                                     if (dik == s_toggleKey.load()) ToggleVisible();
                                     else Api4::DispatchHotkey(dik);
