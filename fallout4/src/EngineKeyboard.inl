@@ -32,7 +32,9 @@
             }
         }
 
-        void QueueMouseButton(std::uint32_t id, bool down, bool up)
+        constexpr std::uint32_t kWheelUpId = 0x800, kWheelDownId = 0x900;
+
+        void QueueMouseButton(std::uint32_t id, float value, bool down, bool up)
         {
             const LPARAM pos = PackCursorPos();
             switch (id) {
@@ -53,11 +55,10 @@
                 if (down) QueueInput(WM_XBUTTONDOWN, MAKEWPARAM(0, id == 3 ? XBUTTON1 : XBUTTON2), pos);
                 else if (up) QueueInput(WM_XBUTTONUP, MAKEWPARAM(0, id == 3 ? XBUTTON1 : XBUTTON2), pos);
                 break;
-            case 8:
-                if (down) QueueInput(WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), pos);
-                break;
-            case 9:
-                if (down) QueueInput(WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<WORD>(-WHEEL_DELTA)), pos);
+            case kWheelUpId:
+            case kWheelDownId:
+                // value is the notch's delta, signed; a 0 event follows each
+                if (down) QueueInput(WM_MOUSEWHEEL, MAKEWPARAM(0, static_cast<WORD>(static_cast<short>(value))), pos);
                 break;
             default:
                 break;
@@ -152,7 +153,7 @@
                         if (down) s_downInPage.insert(key);
                         else if (up) s_downInPage.erase(key);
                         if (device == RE::INPUT_DEVICE::kMouse) {
-                            QueueMouseButton(id, down, up);
+                            QueueMouseButton(id, b->value, down, up);
                         } else if (device == RE::INPUT_DEVICE::kKeyboard && (down || up)) {
                             const std::uint32_t dik = DikOfVk(id);
                             if (dik && dik < 0x100) s_lostKeys.Note(static_cast<std::uint8_t>(dik), down, now);

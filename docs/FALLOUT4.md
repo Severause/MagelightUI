@@ -39,7 +39,7 @@ verbatim.
 | The frame | The swapchain's `Present`, hooked in its vtable as on Skyrim | The shared host |
 | Each frame's input | `PerformInputProcessing`, slot 0 of `PlayerControls`, `MenuControls` and `UI` (each a `BSInputEventReceiver`) | CommonLibF4RD |
 | Keyboard button ids | Virtual-key codes (`BS_BUTTON_CODE`), turned into the DirectInput codes hotkeys are bound in | CommonLibF4RD |
-| Mouse button ids | 0 left, 1 right, 2 middle, 3 and 4 the side buttons, 8 and 9 the wheel | F4SE's `InputMap` |
+| Mouse button ids | 0 left, 1 right, 2 middle, 3 and 4 the side buttons; the wheel is 0x800 up and 0x900 down, its value the notch's delta (120, -120), with a value 0 event after each | The log, 1.10.163 (the side buttons: F4SE's `InputMap`) |
 | Menu open and close | `UI` as a `BSTEventSource<MenuOpenCloseEvent>` | CommonLibF4RD |
 | The pause count | `UI::menuMode`, which F4SE names `numPauseGame` | F4SE's `GameMenus.h` |
 | Game tasks, load messages | F4SE's task and messaging interfaces: `kGameLoaded` installs the hooks, `kPostLoadGame` and `kNewGame` mark the world ready | F4SE's `PluginAPI.h` |
