@@ -9,9 +9,14 @@
         constexpr const char* kReceiverNames[kReceivers] = { "PlayerControls", "MenuControls", "UI", "PlayerCamera" };
         InputProcessingFn s_origInputProcessing[kReceivers]{};
 
-        // The batch being handed round, as the game gets it; s_gameListCut: it is not the engine's own list.
-        std::vector<const RE::InputEvent*> s_gameList;
-        bool s_gameListCut = false;
+        // An event's timeCode is its serial: each is read once, whichever lists it turns up in.
+        // s_cutSerials: the recent ones the game is not handed, by any receiver
+        std::uint32_t s_lastSerial = 0;
+        bool s_anySerial = false;
+        std::set<std::uint32_t> s_cutSerials;
+        constexpr std::size_t kCutSerialsKept = 4096;
+
+        bool SerialIsNew(std::uint32_t serial) { return !s_anySerial || static_cast<std::int32_t>(serial - s_lastSerial) > 0; }
         // (device << 32 | id) of the keys and buttons down, by who saw the press: a release goes where its press went
         std::unordered_set<std::uint64_t> s_downInGame;
         std::unordered_set<std::uint64_t> s_downInPage;
@@ -79,7 +84,7 @@
                 b.timeCode);
         }
 
-        // Once per batch of events, by whichever receiver gets it first, and with no events about once a frame for
+        // Once per list holding an event not yet read, by whichever receiver gets it first, and with no events about once a frame for
         // what runs on time alone (the gamepad's repeats, the keys the window did not hear). Main thread.
         void ObserveBatch(int receiver, const RE::InputEvent* head)
         {
@@ -103,14 +108,11 @@
                 }
             }
             s_wasFocused = focused;
-            if (head) {
-                s_gameList.clear();
-                s_gameListCut = false;
-            }
             // The gamepad layer (GamepadCore.h): every pad event passes its router, whether or not a view holds the pad.
             const bool pad = BeginGamepadBatch(head == nullptr);
             if (pad) s_mouseLeftInBatch = false;
             for (const auto* e = head; e; e = e->next) {
+                if (!SerialIsNew(e->timeCode)) continue;
                 bool toGame = true;
                 if (const auto* b = e->As<RE::ButtonEvent>()) {
                     const auto device = *b->device;
@@ -185,9 +187,12 @@
                     toGame = type != RE::INPUT_EVENT_TYPE::kMouseMove && type != RE::INPUT_EVENT_TYPE::kCursorMove &&
                              type != RE::INPUT_EVENT_TYPE::kChar && type != RE::INPUT_EVENT_TYPE::kThumbstick;
                 }
-                if (toGame) s_gameList.push_back(e);
-                else s_gameListCut = true;
+                if (!toGame) s_cutSerials.insert(e->timeCode);
             }
+            for (const auto* e = head; e; e = e->next) {
+                if (SerialIsNew(e->timeCode)) { s_lastSerial = e->timeCode; s_anySerial = true; }
+            }
+            while (s_cutSerials.size() > kCutSerialsKept) s_cutSerials.erase(s_cutSerials.begin());
             if (pad) EndGamepadBatch();
             if (focused) {
                 static std::uint64_t s_asked = 0;
@@ -198,34 +203,60 @@
             }
         }
 
+        // The engine's own list without the events the game is not handed, relinked for the call and put back after.
+        void CallWithGameEvents(InputProcessingFn orig, RE::BSInputEventReceiver* self, const RE::InputEvent* head)
+        {
+            bool cut = false;
+            for (const auto* e = head; e && !cut; e = e->next) cut = s_cutSerials.contains(e->timeCode);
+            if (!cut) {
+                orig(self, head);
+                return;
+            }
+            struct Link { RE::InputEvent* event; RE::InputEvent* next; };
+            std::vector<Link> saved;
+            RE::InputEvent* first = nullptr;
+            RE::InputEvent* last = nullptr;
+            for (auto* m = const_cast<RE::InputEvent*>(head); m; m = m->next) {
+                if (s_cutSerials.contains(m->timeCode)) continue;
+                saved.push_back({ m, m->next });
+                if (last) last->next = m;
+                else first = m;
+                last = m;
+            }
+            if (last) last->next = nullptr;
+            orig(self, first);
+            for (const auto& link : saved) link.event->next = link.next;
+        }
+
         void ProcessInput(int receiver, RE::BSInputEventReceiver* self, const RE::InputEvent* head)
         {
             const auto orig = s_origInputProcessing[receiver];
-            // A receiver called from inside another's processing gets the list that one was given: already cut.
+            // A receiver called from inside another's processing: nothing is read for the host there.
             static int s_depth = 0;
             if (s_depth > 0) {
-                if (orig) orig(self, head);
+                static bool s_nested[kReceivers]{};
+                if (!s_nested[receiver]) {
+                    s_nested[receiver] = true;
+                    Log::info("Magelight: input receiver {} is called inside another's processing (thread {})",
+                        kReceiverNames[receiver], GetCurrentThreadId());
+                }
+                if (orig) CallWithGameEvents(orig, self, head);
                 return;
             }
             struct Depth { Depth() { ++s_depth; } ~Depth() { --s_depth; } } depth;
             GameTask::Scope pumpScope;
-            // A batch of events is one poll's, named by the time code its events carry: the first receiver handed it
-            // reads it for the host, and the others get what that reading left for the game. With no events the
-            // timed work runs from PlayerControls, or from any receiver once that one has not been called for a while.
-            static std::uint32_t s_batchTime = 0;
-            static bool s_anyBatch = false;
+            // The first receiver handed an event reads it for the host. With no new event the timed work runs from
+            // PlayerControls, or from any receiver once that one has not been called for a while.
             static std::uint64_t s_batchNo = 0;
             static std::chrono::steady_clock::time_point s_idleAt{}, s_playerAt{};
             const auto at = std::chrono::steady_clock::now();
             if (receiver == 0) s_playerAt = at;
-            if (head) {
-                if (!s_anyBatch || head->timeCode != s_batchTime) {
-                    s_anyBatch = true;
-                    s_batchTime = head->timeCode;
-                    ++s_batchNo;
-                    ObserveBatch(receiver, head);
-                }
-            } else if ((receiver == 0 || at - s_playerAt > std::chrono::milliseconds(100)) &&
+            bool anyNew = false;
+            for (const auto* e = head; e && !anyNew; e = e->next) anyNew = SerialIsNew(e->timeCode);
+            if (anyNew) {
+                ++s_batchNo;
+                ObserveBatch(receiver, head);
+            } else if (!head && (receiver == 0 || at - s_playerAt > std::chrono::milliseconds(100)) &&
                        at - s_idleAt > std::chrono::milliseconds(3)) {
                 s_idleAt = at;
                 ObserveBatch(receiver, nullptr);
@@ -238,27 +269,7 @@
                         GetCurrentThreadId());
                 }
             }
-            if (!orig) return;
-            if (!head || !s_gameListCut) {
-                orig(self, head);
-                return;
-            }
-            // The engine's own list, relinked to the events the game still gets, and put back after the call.
-            struct Link { RE::InputEvent* event; RE::InputEvent* next; };
-            std::vector<Link> saved;
-            saved.reserve(s_gameList.size());
-            RE::InputEvent* first = nullptr;
-            RE::InputEvent* last = nullptr;
-            for (const auto* e : s_gameList) {
-                auto* m = const_cast<RE::InputEvent*>(e);
-                saved.push_back({ m, m->next });
-                if (last) last->next = m;
-                else first = m;
-                last = m;
-            }
-            if (last) last->next = nullptr;
-            orig(self, first);
-            for (const auto& link : saved) link.event->next = link.next;
+            if (orig) CallWithGameEvents(orig, self, head);
         }
 
         void Hook_PlayerInput(RE::BSInputEventReceiver* self, const RE::InputEvent* head) { ProcessInput(0, self, head); }

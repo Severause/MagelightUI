@@ -49,7 +49,9 @@ verbatim.
 ## Input
 
 Fallout 4's device manager has no event source to add a sink to, so the four receivers are hooked instead
-(`fallout4/src/EngineKeyboard.inl`). Whichever is handed a frame's events first reads them for the host:
+(`fallout4/src/EngineKeyboard.inl`). An event's `timeCode` is its serial, counted per event, and the receivers are
+not always handed the same list, so each event is read for the host once, by whichever receiver is handed it first,
+and every receiver's list is handed on without the events the game is not to get:
 
 - **No page open:** a key press is tried as the host's toggle key and as a view's hotkey, and every event goes on to
   the game.
