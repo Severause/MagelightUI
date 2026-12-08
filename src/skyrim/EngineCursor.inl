@@ -253,3 +253,7 @@
         return fmt::format("{}, depth {}, {} (_alpha {:.0f}, _visible {}), movie '{}'", open ? "open" : "closed", depth,
                            state, alpha, visible, url ? url : "?");
     }
+    static std::string DescribeCursorSpriteNow(bool* shows, const void** movie)
+    {
+        return DescribeCursorSprite(RE::UI::GetSingleton(), shows, movie);
+    }

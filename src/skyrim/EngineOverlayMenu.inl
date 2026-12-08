@@ -50,3 +50,10 @@
         RE::BSFixedString                              vrMenuName{ MENU_NAME };               // 38
     };
     static_assert(sizeof(MagelightOverlayMenu) == 0x40, "MagelightOverlayMenu must match the VR IMenu size (0x40)");
+    static bool EngineRegisterOverlayMenu()
+    {
+        auto* ui = RE::UI::GetSingleton();
+        if (!ui) return false;
+        ui->Register(MagelightOverlayMenu::MENU_NAME, MagelightOverlayMenu::Create);
+        return true;
+    }

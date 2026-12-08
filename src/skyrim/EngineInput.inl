@@ -342,3 +342,17 @@
             return RE::BSEventNotifyControl::kContinue;
         }
     };
+    // sinks run in registration order; GamepadSink goes ahead of MenuControls and PlayerControls
+    static bool EngineRegisterInputSinks()
+    {
+        auto* mgr = RE::BSInputDeviceManager::GetSingleton();
+        if (!mgr) return false;
+        mgr->AddEventSink(InputSink::GetSingleton());
+        mgr->PrependEventSink(GamepadSink::GetSingleton());
+        return true;
+    }
+
+    static void EngineRegisterMenuSink()
+    {
+        if (auto* ui = RE::UI::GetSingleton()) ui->AddEventSink(MenuSink::GetSingleton());
+    }

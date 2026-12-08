@@ -2851,10 +2851,9 @@ namespace Magelight {
                 SysInfo::ForLog(swf));
             return;
         }
-        if (auto* ui = RE::UI::GetSingleton()) {
-            ui->Register(MagelightFocusMenu::MENU_NAME, MagelightFocusMenu::Create);
+        if (EngineRegisterFocusMenu()) {
             s_focusMenuRegistered = true;
-            Log::info("Magelight: engine menu '{}' registered", MagelightFocusMenu::MENU_NAME);
+            Log::info("Magelight: engine menu '{}' registered", Game::kFocusMenuName);
         }
     }
 
@@ -2925,11 +2924,10 @@ namespace Magelight {
             Log::warn("Magelight: magelightfocus.swf missing - views draw at Present");
             return;
         }
-        if (auto* ui = RE::UI::GetSingleton()) {
-            ui->Register(MagelightOverlayMenu::MENU_NAME, MagelightOverlayMenu::Create);
+        if (EngineRegisterOverlayMenu()) {
             s_overlayMenuRegistered = true;
             Log::info("Magelight: composite '{}' - views draw in the game's UI pass ('{}'){}", s_compositeMode,
-                MagelightOverlayMenu::MENU_NAME,
+                Game::kOverlayMenuName,
                 s_compositeMode == "auto" && chain == SwapChainKind::kWrapper && !s_engineMode
                     ? " - the game swapchain is a wrapper, not dxgi's own" : "");
             if (chain == SwapChainKind::kWrapper && !s_engineMode && InstallEngineEndHook()) {
@@ -2982,21 +2980,18 @@ namespace Magelight {
     static void NoteUiPassState(bool defer, bool interactiveVisible)
     {
         if (!s_overlayMenuRegistered || !s_uiPassSeen.load() || s_uiPassBroken.load()) return;
-        auto* ui = RE::UI::GetSingleton();
-        if (!ui) return;
+        if (!Game::UiReady()) return;
         static bool s_logged = true;   // last logged state: drawing in the UI pass
         static int  s_streak = 0, s_stops = 0;
-        const bool carrierUp = interactiveVisible && ui->IsMenuOpen(MagelightOverlayMenu::MENU_NAME);
+        const bool carrierUp = interactiveVisible && Game::IsMenuOpen(Game::Menu::Overlay);
         const bool state = defer || !carrierUp;   // only a silent carrier counts as stopped
         if (state == s_logged) { s_streak = 0; return; }
         if (++s_streak < 10) return;
         s_streak = 0;
         s_logged = state;
         bool frozen = false;
-        if (s_focusMenuRegistered) {
-            if (const auto m = ui->GetMenu(MagelightFocusMenu::MENU_NAME))
-                frozen = m->menuFlags.all(RE::UI_MENU_FLAGS::kFreezeFrameBackground);
-        }
+        if (s_focusMenuRegistered)
+            frozen = Game::MenuHasFlag(Game::Menu::Focus, Game::MenuFlag::FreezeFrameBackground);
         if (s_stops > 20) return;   // capped: the state still tracks, silently
         if (!state) {
             if (++s_stops > 20) { Log::info("Magelight: UI pass stop lines capped for this session"); return; }
@@ -3468,11 +3463,10 @@ namespace Magelight {
     }
 
     // Game thread.
-    static void DropFreezeWorld(RE::IMenu* menu, const char* why)
+    static void DropFreezeWorld(const char* why)
     {
-        using F = RE::UI_MENU_FLAGS;
-        if (menu && menu->menuFlags.all(F::kFreezeFrameBackground)) {
-            menu->menuFlags.reset(F::kFreezeFrameBackground);
+        if (Game::MenuHasFlag(Game::Menu::Focus, Game::MenuFlag::FreezeFrameBackground)) {
+            Game::SetMenuFlag(Game::Menu::Focus, Game::MenuFlag::FreezeFrameBackground, false);
             Log::info("Magelight: world freeze OFF ({})", why);
         }
     }
@@ -3482,16 +3476,13 @@ namespace Magelight {
     {
         const bool want = UiViewWantsFreeze() && !s_mainMenuOpen.load();   // no world to freeze at the main menu
         s_focusMenuFreeze.store(want);   // a focus menu shown later (the watchdog's re-show) starts with it
-        auto* ui = RE::UI::GetSingleton();
-        if (!ui || !s_focusMenuRegistered) return;
-        const auto menu = ui->GetMenu(MagelightFocusMenu::MENU_NAME);
-        if (!menu) return;
-        using F = RE::UI_MENU_FLAGS;
-        const bool paused = menu->menuFlags.all(F::kPausesGame) && ui->GameIsPaused();
-        const bool has = menu->menuFlags.all(F::kFreezeFrameBackground);
+        if (!Game::UiReady() || !s_focusMenuRegistered) return;
+        if (!Game::MenuExists(Game::Menu::Focus)) return;
+        const bool paused = Game::MenuHasFlag(Game::Menu::Focus, Game::MenuFlag::PausesGame) && Game::IsPaused();
+        const bool has = Game::MenuHasFlag(Game::Menu::Focus, Game::MenuFlag::FreezeFrameBackground);
         if (want && paused) {
             if (!has) {
-                menu->menuFlags.set(F::kFreezeFrameBackground);
+                Game::SetMenuFlag(Game::Menu::Focus, Game::MenuFlag::FreezeFrameBackground, true);
                 Log::info("Magelight: world freeze ON (view {}, {})", s_uiModeView.load(), why);
             }
             return;
@@ -3502,7 +3493,7 @@ namespace Magelight {
                 Log::warn("Magelight: the game is running under the world freeze (another mod cleared the "
                                 "pause?) - freeze dropped; it returns with the pause");
         }
-        DropFreezeWorld(menu.get(), why);
+        DropFreezeWorld(why);
     }
 
     // VR: UI mode closes on a controller button's PRESS (a chord, the B/Y Cancel), and the game acts on that
@@ -11663,17 +11654,11 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (Game::IsVR() || !s_gamepadTuning.enabled) return false;
         Gamepad::BatchIn in;
         in.now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        auto* mgr = RE::BSInputDeviceManager::GetSingleton();
-        in.connected = mgr && mgr->IsGamepadConnected() && mgr->IsGamepadEnabled();
+        in.connected = Game::GamepadConnected();
         // A pad that went away took its releases with it: a bit left set would keep the next press of that button
         // from being stamped, and the exit it closes would arm no controls hold.
         if (in.connected != s_gamepadConnected.load()) s_gamepadHeld.store(0);
-        if (in.connected) {
-            if (auto* pad = skyrim_cast<RE::BSWin32GamepadDevice*>(mgr->GetGamepad())) {
-                const auto& g = pad->GetRuntimeData().currentState.gamepad;
-                in.pad = { g.buttons, g.leftTrigger, g.rightTrigger, g.thumbLX, g.thumbLY, g.thumbRX, g.thumbRY };
-            }
-        }
+        if (in.connected) Game::ReadGamepad(in.pad);
         s_gamepadHostDirty = false;
         if (in.connected && s_focused.load() && !s_renderDead.load() && ForegroundIsGame() && !MenuInputAboveFocusMenu()) {
             const auto uiView = static_cast<ViewId>(s_uiModeView.load());
@@ -11792,8 +11777,7 @@ float4 ps_straight(VSOut i) : SV_Target {
     static void CursorMenuWatchdog()
     {
         if (!s_focused.load()) return;
-        auto* ui = RE::UI::GetSingleton();
-        if (!ui || !Game::MenuQueueReady()) return;
+        if (!Game::UiReady() || !Game::MenuQueueReady()) return;
         if (!Game::IsMenuOpen(Game::Menu::Cursor)) {
             Log::warn("Magelight: CursorMenu is not open while UI mode is on — re-showing it");
             Game::QueueMenu(Game::Menu::Cursor, true);
@@ -11809,7 +11793,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             static int s_windowsShown = 0;
             bool shows = false;
             const void* movie = nullptr;
-            const std::string sprite = DescribeCursorSprite(ui, &shows, &movie);
+            const std::string sprite = DescribeCursorSpriteNow(&shows, &movie);
             if (!CursorHiddenInAdvance() && shows && movie && movie == s_hiddenCursorMovie.load() && s_spriteReshown < 5) {
                 ++s_spriteReshown;
                 if (GameCursorSkipped()) {
@@ -11950,15 +11934,11 @@ float4 ps_straight(VSOut i) : SV_Target {
         // only shields the sinks that come AFTER ours.
         static bool s_registered = false;
         if (s_registered) return;
-        if (auto* mgr = RE::BSInputDeviceManager::GetSingleton()) {
-            mgr->AddEventSink(InputSink::GetSingleton());
-            mgr->PrependEventSink(GamepadSink::GetSingleton());   // ahead of MenuControls and PlayerControls
+        if (EngineRegisterInputSinks()) {
             s_registered = true;
             Log::info("Magelight: input sink registered (Page Up toggles UI mode)");
         }
-        if (auto* ui = RE::UI::GetSingleton()) {
-            ui->AddEventSink(MenuSink::GetSingleton());
-        }
+        EngineRegisterMenuSink();
     }
 
     void ToggleVisible()
@@ -12167,21 +12147,18 @@ float4 ps_straight(VSOut i) : SV_Target {
         // engine's own open/close bookkeeping. Queued AFTER a view switch on the
         // same request, so the pause lands on the view that ends up holding.
         GameTask::Post([pause]() {
-            auto* ui = RE::UI::GetSingleton();
-            if (!ui) return;
-            auto menu = ui->GetMenu(MagelightFocusMenu::MENU_NAME);
-            if (!menu) { Log::info("Magelight: UI mode pause -> {} (focus menu not open; next show carries it)", pause); return; }
-            using F = RE::UI_MENU_FLAGS;
-            const bool has = menu->menuFlags.all(F::kPausesGame);
+            if (!Game::UiReady()) return;
+            if (!Game::MenuExists(Game::Menu::Focus)) { Log::info("Magelight: UI mode pause -> {} (focus menu not open; next show carries it)", pause); return; }
+            const bool has = Game::MenuHasFlag(Game::Menu::Focus, Game::MenuFlag::PausesGame);
             if (pause && !has) {
-                menu->menuFlags.set(F::kPausesGame);
-                ++ui->numPausesGame;
+                Game::SetMenuFlag(Game::Menu::Focus, Game::MenuFlag::PausesGame, true);
+                Game::AddPauseCount(1);
             } else if (!pause && has) {
-                DropFreezeWorld(menu.get(), "pause off");   // never a freeze over a running game
-                menu->menuFlags.reset(F::kPausesGame);
-                if (ui->numPausesGame > 0) --ui->numPausesGame;
+                DropFreezeWorld("pause off");   // never a freeze over a running game
+                Game::SetMenuFlag(Game::Menu::Focus, Game::MenuFlag::PausesGame, false);
+                if (Game::PauseCount() > 0) Game::AddPauseCount(-1);
             }
-            Log::info("Magelight: UI mode pause -> {} in place (numPausesGame={})", pause, ui->numPausesGame);
+            Log::info("Magelight: UI mode pause -> {} in place (numPausesGame={})", pause, Game::PauseCount());
             if (pause) ApplyFreezeWorld("pause on");
         });
     }

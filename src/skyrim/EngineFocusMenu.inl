@@ -123,3 +123,10 @@
         RE::BSFixedString                              vrMenuName{ MENU_NAME };               // 38
     };
     static_assert(sizeof(MagelightFocusMenu) == 0x40, "MagelightFocusMenu must match the VR IMenu size (0x40)");
+    static bool EngineRegisterFocusMenu()
+    {
+        auto* ui = RE::UI::GetSingleton();
+        if (!ui) return false;
+        ui->Register(MagelightFocusMenu::MENU_NAME, MagelightFocusMenu::Create);
+        return true;
+    }

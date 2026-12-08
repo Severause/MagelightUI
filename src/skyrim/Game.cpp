@@ -1,6 +1,7 @@
 // Skyrim SE/AE/VR under the host (Game.h), through CommonLibSSE-NG.
 
 #include "Game.h"
+#include "GamepadCore.h"
 
 namespace Magelight::Game
 {
@@ -57,6 +58,41 @@ namespace Magelight::Game
     {
         auto* ui = RE::UI::GetSingleton();
         return ui ? ui->numPausesGame : 0;
+    }
+
+    void AddPauseCount(int delta)
+    {
+        if (auto* ui = RE::UI::GetSingleton()) ui->numPausesGame += delta;
+    }
+
+    namespace
+    {
+        RE::UI_MENU_FLAGS FlagOf(MenuFlag flag)
+        {
+            return flag == MenuFlag::PausesGame ? RE::UI_MENU_FLAGS::kPausesGame : RE::UI_MENU_FLAGS::kFreezeFrameBackground;
+        }
+
+        RE::GPtr<RE::IMenu> Find(Menu menu)
+        {
+            auto* ui = RE::UI::GetSingleton();
+            return ui ? ui->GetMenu(NameOf(menu)) : nullptr;
+        }
+    }
+
+    bool MenuExists(Menu menu) { return Find(menu) != nullptr; }
+
+    bool MenuHasFlag(Menu menu, MenuFlag flag)
+    {
+        const auto m = Find(menu);
+        return m && m->menuFlags.all(FlagOf(flag));
+    }
+
+    void SetMenuFlag(Menu menu, MenuFlag flag, bool on)
+    {
+        if (const auto m = Find(menu)) {
+            if (on) m->menuFlags.set(FlagOf(flag));
+            else m->menuFlags.reset(FlagOf(flag));
+        }
     }
 
     bool ControlsReady() { return RE::ControlMap::GetSingleton() != nullptr; }
@@ -173,6 +209,22 @@ namespace Magelight::Game
     void PlaySound(std::uint32_t formId)
     {
         if (auto* am = RE::BSAudioManager::GetSingleton()) am->Play(formId);
+    }
+
+    bool GamepadConnected()
+    {
+        auto* mgr = RE::BSInputDeviceManager::GetSingleton();
+        return mgr && mgr->IsGamepadConnected() && mgr->IsGamepadEnabled();
+    }
+
+    void ReadGamepad(Gamepad::PadSnapshot& pad)
+    {
+        auto* mgr = RE::BSInputDeviceManager::GetSingleton();
+        if (!mgr) return;
+        if (auto* device = skyrim_cast<RE::BSWin32GamepadDevice*>(mgr->GetGamepad())) {
+            const auto& g = device->GetRuntimeData().currentState.gamepad;
+            pad = { g.buttons, g.leftTrigger, g.rightTrigger, g.thumbLX, g.thumbLY, g.thumbRX, g.thumbRY };
+        }
     }
 
     bool PlayerInLoadedWorld()

@@ -13,6 +13,8 @@ struct ID3D11Device;
 struct ID3D11RenderTargetView;
 struct IDXGISwapChain;
 
+namespace Magelight::Gamepad { struct PadSnapshot; }
+
 namespace Magelight::Game
 {
     inline constexpr const char* kFocusMenuName = "MagelightFocus";
@@ -35,6 +37,12 @@ namespace Magelight::Game
     void ShowHudMessage(const char* text);
     [[nodiscard]] bool IsPaused();
     [[nodiscard]] std::uint32_t PauseCount();   // menus open that pause the game
+    void AddPauseCount(int delta);              // with SetMenuFlag(PausesGame) on a live menu, which the engine counted at its open
+    // a menu that is built, open or not. Game thread.
+    enum class MenuFlag : std::uint8_t { PausesGame, FreezeFrameBackground };
+    [[nodiscard]] bool MenuExists(Menu menu);
+    [[nodiscard]] bool MenuHasFlag(Menu menu, MenuFlag flag);
+    void SetMenuFlag(Menu menu, MenuFlag flag, bool on);
 
     [[nodiscard]] bool ControlsReady();
     void AllowTextInput(bool allow);
@@ -67,6 +75,9 @@ namespace Magelight::Game
     [[nodiscard]] const char* BuiltinSoundNames();                                    // the short names, for the log
     [[nodiscard]] std::uint32_t FindSound(const std::string& plugin, std::uint32_t localFormId);
     void PlaySound(std::uint32_t formId);
+
+    [[nodiscard]] bool GamepadConnected();              // connected and enabled
+    void ReadGamepad(Gamepad::PadSnapshot& pad);        // left alone when the device cannot be read
 
     [[nodiscard]] bool PlayerInLoadedWorld();
     struct PlayerSummary {
