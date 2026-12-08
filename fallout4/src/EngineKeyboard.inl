@@ -1,12 +1,12 @@
 // Fallout 4's side of the host: input. The engine hands each poll's events to its receivers (PlayerControls in the
-// frame they were polled, MenuControls and UI at the start of the next); all three are hooked. A page's hotkeys are
+// frame they were polled, MenuControls and UI at the start of the next, and PlayerCamera); all four are hooked. A page's hotkeys are
 // read there, and while a page holds UI mode the mouse goes to the page and the game is handed no key, button, stick
 // or pointer event but the releases of what was already down. Typing rides the window's key messages, as on Skyrim.
 // Included by src/Magelight.cpp, inside namespace Magelight's unnamed namespace.
 
         using InputProcessingFn = void (*)(RE::BSInputEventReceiver*, const RE::InputEvent*);
-        constexpr int kReceivers = 3;
-        constexpr const char* kReceiverNames[kReceivers] = { "PlayerControls", "MenuControls", "UI" };
+        constexpr int kReceivers = 4;
+        constexpr const char* kReceiverNames[kReceivers] = { "PlayerControls", "MenuControls", "UI", "PlayerCamera" };
         InputProcessingFn s_origInputProcessing[kReceivers]{};
 
         // The batch being handed round, as the game gets it; s_gameListCut: it is not the engine's own list.
@@ -264,6 +264,7 @@
         void Hook_PlayerInput(RE::BSInputEventReceiver* self, const RE::InputEvent* head) { ProcessInput(0, self, head); }
         void Hook_MenuInput(RE::BSInputEventReceiver* self, const RE::InputEvent* head) { ProcessInput(1, self, head); }
         void Hook_UiInput(RE::BSInputEventReceiver* self, const RE::InputEvent* head) { ProcessInput(2, self, head); }
+        void Hook_CameraInput(RE::BSInputEventReceiver* self, const RE::InputEvent* head) { ProcessInput(3, self, head); }
 
         void InstallKeyboardMute()
         {
@@ -273,9 +274,12 @@
             REL::Relocation<std::uintptr_t> player{ RE::VTABLE::PlayerControls[0] };
             REL::Relocation<std::uintptr_t> menus{ RE::VTABLE::MenuControls[0] };
             REL::Relocation<std::uintptr_t> ui{ RE::VTABLE::UI[0] };
+            // PlayerCamera's second base: the third-person zoom reads the wheel here
+            REL::Relocation<std::uintptr_t> camera{ RE::VTABLE::PlayerCamera[1] };
             s_origInputProcessing[0] = reinterpret_cast<InputProcessingFn>(player.write_vfunc(0, &Hook_PlayerInput));
             s_origInputProcessing[1] = reinterpret_cast<InputProcessingFn>(menus.write_vfunc(0, &Hook_MenuInput));
             s_origInputProcessing[2] = reinterpret_cast<InputProcessingFn>(ui.write_vfunc(0, &Hook_UiInput));
-            Log::info("Magelight: input receivers hooked (PlayerControls, MenuControls, UI): the game gets no input while "
+            s_origInputProcessing[3] = reinterpret_cast<InputProcessingFn>(camera.write_vfunc(0, &Hook_CameraInput));
+            Log::info("Magelight: input receivers hooked (PlayerControls, MenuControls, UI, PlayerCamera): the game gets no input while "
                             "a page holds UI mode");
         }

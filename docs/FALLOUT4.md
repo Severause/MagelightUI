@@ -37,7 +37,7 @@ verbatim.
 |---|---|---|
 | The swapchain, device and adapter | `BSGraphics::RendererData`: `renderWindow[0].swapChain`, `device`, `adapter` | CommonLibF4RD |
 | The frame | The swapchain's `Present`, hooked in its vtable as on Skyrim | The shared host |
-| Each frame's input | `PerformInputProcessing`, slot 0 of `PlayerControls`, `MenuControls` and `UI` (each a `BSInputEventReceiver`) | CommonLibF4RD |
+| Each frame's input | `PerformInputProcessing`, slot 0 of `PlayerControls`, `MenuControls`, `UI` and `PlayerCamera` (each a `BSInputEventReceiver`; the camera's is its second base and takes the third-person zoom) | CommonLibF4RD |
 | Keyboard button ids | Virtual-key codes (`BS_BUTTON_CODE`), turned into the DirectInput codes hotkeys are bound in | CommonLibF4RD |
 | Mouse button ids | 0 left, 1 right, 2 middle, 3 and 4 the side buttons; the wheel is 0x800 up and 0x900 down, its value the notch's delta (120, -120), with a value 0 event after each | The log, 1.10.163 (the side buttons: F4SE's `InputMap`) |
 | Menu open and close | `UI` as a `BSTEventSource<MenuOpenCloseEvent>` | CommonLibF4RD |
@@ -48,7 +48,7 @@ verbatim.
 
 ## Input
 
-Fallout 4's device manager has no event source to add a sink to, so the three receivers are hooked instead
+Fallout 4's device manager has no event source to add a sink to, so the four receivers are hooked instead
 (`fallout4/src/EngineKeyboard.inl`). Whichever is handed a frame's events first reads them for the host:
 
 - **No page open:** a key press is tried as the host's toggle key and as a view's hotkey, and every event goes on to
