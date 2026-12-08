@@ -1,0 +1,106 @@
+# Magelight on Fallout 4
+
+The code is `fallout4/`: an F4SE plugin, `Magelight.dll`, for Fallout 4 1.10.163, 1.10.984 and 1.11.x through
+CommonLibF4RD. It is the Skyrim host. The same `src/` files are compiled into both plugins, and each game supplies its
+side of the game layer.
+
+**Status, 2026-12-08: it builds and stages. It has not been run in a game.** Everything under "Engine points" was read
+in CommonLibF4RD's and F4SE's headers, not seen working. The first run's `Magelight.log` settles most of it; "The first
+test" says what to look for.
+
+Players need F4SE and CommonLibF4RD's Runtime Database, `Data/F4SE/Plugins/f4rd-runtime.bin`.
+
+## How the two games share one host
+
+| Part | Where | On Fallout 4 |
+|---|---|---|
+| The host: views, pages, the page thread, the GPU driver, UI mode, the v4 API, manifests, the mod list | `src/*.cpp`, `gpu/` | The same files, compiled by `fallout4/CMakeLists.txt` |
+| What the host asks of a game, in types that name no engine | `src/Game.h` | `fallout4/src/Game.cpp` (Skyrim: `src/skyrim/Game.cpp`, `Controls.cpp`) |
+| The engine's own classes the host derives from or hooks: menus, sinks, the keyboard device, the Cursor Menu | `Engine*.inl`, included by `src/Magelight.cpp` | `fallout4/src/Engine*.inl` (Skyrim: `src/skyrim/Engine*.inl`) |
+| The engine library | `Engine.h` | `fallout4/src/Engine.h` |
+| The plugin entry | `src/main.cpp` | `fallout4/src/Plugin.cpp` |
+| The VR presenter | `src/MagelightVR/` | `fallout4/src/NoVR.cpp`, which answers as a flat game |
+| The version | the root `CMakeLists.txt` | Read from it: manifests' `minHost` is checked against it |
+
+Each plugin's include path picks its own `Engine.h` and `Engine*.inl`, and it links its own `Game.cpp`, so the shared
+files hold no `#ifdef` and no game test. The `.inl` sections are part of the host's translation unit and may use its
+statics: they are where the engine's types meet the host's state. Skyrim's were moved out of `src/Magelight.cpp`
+verbatim.
+
+## Engine points
+
+| What | How it is reached | Known from |
+|---|---|---|
+| The swapchain, device and adapter | `BSGraphics::RendererData`: `renderWindow[0].swapChain`, `device`, `adapter` | CommonLibF4RD |
+| The frame | The swapchain's `Present`, hooked in its vtable as on Skyrim | The shared host |
+| Each frame's input | `PerformInputProcessing`, slot 0 of `PlayerControls`, `MenuControls` and `UI` (each a `BSInputEventReceiver`) | CommonLibF4RD |
+| Keyboard button ids | Virtual-key codes (`BS_BUTTON_CODE`), turned into the DirectInput codes hotkeys are bound in | CommonLibF4RD |
+| Mouse button ids | 0 left, 1 right, 2 middle, 3 and 4 the side buttons, 8 and 9 the wheel | F4SE's `InputMap` |
+| Menu open and close | `UI` as a `BSTEventSource<MenuOpenCloseEvent>` | CommonLibF4RD |
+| The pause count | `UI::menuMode`, which F4SE names `numPauseGame` | F4SE's `GameMenus.h` |
+| Game tasks, load messages | F4SE's task and messaging interfaces: `kGameLoaded` installs the hooks, `kPostLoadGame` and `kNewGame` mark the world ready | F4SE's `PluginAPI.h` |
+| Menu names | `HUDMenu`, `Console`, `CursorMenu` | F4SE, MCM |
+| Menu names | `MainMenu`, `LoadingMenu` | **Memory only.** The log names every menu it sees |
+
+## Input
+
+Fallout 4's device manager has no event source to add a sink to, so the three receivers are hooked instead
+(`fallout4/src/EngineKeyboard.inl`). Whichever is handed a frame's events first reads them for the host:
+
+- **No page open:** a key press is tried as the host's toggle key and as a view's hotkey, and every event goes on to
+  the game.
+- **A page holds UI mode:** mouse buttons, the wheel and moves go to the page. The game is handed no key, button,
+  stick or pointer event, with one exception: the release of a key or button that was down before the page opened.
+  A release goes where its press went, so a key pressed into a page and released after it closed never reaches the
+  game either.
+- **Typing** rides the window's key messages, as on Skyrim. The host already turns them on when a game holds the
+  keyboard through raw input, and passes on keys the window never hears (`Input::LostKeys`).
+- **Escape** seen in the engine's events closes UI mode too, so a page can always be left.
+- **The pointer** is the game layer's own, moved by the mouse events and drawn by the host. The game's Cursor Menu is
+  not opened.
+
+## Not built on Fallout 4
+
+- **Engine menus:** UI mode opens no menu of its own, so nothing pauses the game (`hotkeyPause`, `SetUIModePause`),
+  the world freeze is off, and views draw at Present, never in the game's UI pass.
+- **Papyrus.** Manifest mods and the C++ API (`api/MagelightUI_API.h`) work; scripts have no natives yet.
+- **The gamepad layer** (`window.magelight.gamepad`): a pad is kept from the game while a page is open, and does
+  nothing in the page.
+- **Sounds:** every name is unknown here and plays nothing.
+- **The game's text-entry flag** is not raised.
+- **VR.**
+- **A Windows build:** there is no `build.ps1 -Fallout4` and no CI job. See "Building".
+
+## Building
+
+On Linux, with clang-cl, lld-link and llvm-rc on `PATH`, a bootstrapped vcpkg and an xwin splat:
+
+```
+export VCPKG_ROOT=<vcpkg> MAGELIGHT_XWIN=<the splat's folder, holding crt/ and sdk/>
+cd fallout4
+cmake --preset linux-clang-cl -B <build dir>
+cmake --build <build dir>
+python3 ../tools/stage.py <build dir> --game fallout4 --examples
+```
+
+`<build dir>/stage` is laid out as `Data`. The same preset at the repository root builds the Skyrim host
+(`cmake/cross/` holds the toolchain file, the triplet and a DirectXTK port without its shaders).
+
+## The first test
+
+Install `<build dir>/stage` as a mod, with F4SE and `f4rd-runtime.bin`. The log is
+`My Games/Fallout4/F4SE/Magelight.log`. With `--examples`: F6 shows a badge, F7 opens a panel, Home a drawer, Page Up
+the mod list, Escape closes.
+
+| In the log | Means |
+|---|---|
+| `Magelight v... loading`, then `Fallout 4 <version>, F4SE <version>` | The plugin loads on this runtime |
+| No log at all | F4SE refused the plugin, or `f4rd-runtime.bin` is missing: see `f4se.log` |
+| `input receivers hooked`, then `input receiver <name> is called` for each | Which receivers the engine really calls, and on which thread |
+| `input via <receiver>: device .. value .. held ..` | How this runtime reports presses and releases (the first 40; a key's id is never logged) |
+| `menu '<name>' seen` | The real menu names, `MainMenu` and `LoadingMenu` among them or not |
+| `main thread <id>` and `present thread now <id>` | Pages run only on frames the plugin's load thread presents. If gameplay presents from another thread, nothing draws, and `frame on foreign thread` or no render-init line says so |
+| `world ready`, then the renderer's start lines | Ultralight started on the game's device |
+| `the game holds the keyboard exclusively ... key messages on` | Fallout 4 keeps keys from the window, and the host turned them on for the page |
+| `key scan ... reached DirectInput but not the window - passed on` | The window still hears no keys; they are passed on from the engine's events |
+| `Escape via the input receivers - leaving UI mode` | Escape closed the page from the engine's events |

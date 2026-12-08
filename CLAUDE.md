@@ -25,6 +25,10 @@ src/MagelightDevWatch.cpp   devMode hot reload (folder watchers -> ReloadView)
 src/MagelightFonts.cpp      the font loader: wraps the SDK's Windows loader (compiled in) with a last resort that always loads (src/fonts: DejaVu Sans, an RCDATA resource)
 src/MagelightVR.h           the VR presenter's interface to the host (docs/VR_PRESENTER.md)
 src/MagelightVR/            the VR presenter: Runtime, Overlays, Laser, Input, Bindings, Lifecycle; State.h = the state they share and its rules
+src/Game.h                  the game under the host, in types that name no engine; each plugin links one implementation
+src/skyrim/                 Skyrim's side of it: Engine.h (CommonLibSSE-NG), Game.cpp, Controls.cpp, and the Engine*.inl sections src/Magelight.cpp includes (the engine menus, the Cursor Menu hooks, the sinks, the keyboard poll)
+fallout4/                   the Fallout 4 host (F4SE, CommonLibF4RD): the same src/ files with its own Game.cpp, Engine*.inl, Plugin.cpp and NoVR.cpp (docs/FALLOUT4.md)
+cmake/cross/                cross-building on Linux with clang-cl against an xwin splat (CMakePresets.json: linux-clang-cl); tools/stage.py stages the result
 src/GamepadCore.h           the gamepad layer's rules (1.6.0): who holds the pad, dead zones, repeat, held buttons, the keys style, the page packet; engine-free
 src/PathTextCore.h          paths as text: every std::string path is UTF-8 (FromUtf8 / ToUtf8, ToFileUrl, what the file system is asked for); never path(std::string) or path::string()
 src/GamepadScript.h         the page core's gamepad helper, window.magelight.gamepad (focus scopes, prompts)
