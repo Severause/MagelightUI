@@ -9,10 +9,12 @@
         constexpr const char* kReceiverNames[kReceivers] = { "PlayerControls", "MenuControls", "UI" };
         InputProcessingFn s_origInputProcessing[kReceivers]{};
 
-        // the events of the batch being handed round that the game still gets while a page holds UI mode
-        std::vector<const RE::InputEvent*> s_passToGame;
-        // (device << 32 | id) of the keys and buttons down outside UI mode: their releases are the game's
+        // The batch being handed round, as the game gets it; s_gameListCut: it is not the engine's own list.
+        std::vector<const RE::InputEvent*> s_gameList;
+        bool s_gameListCut = false;
+        // (device << 32 | id) of the keys and buttons down, by who saw the press: a release goes where its press went
         std::unordered_set<std::uint64_t> s_downInGame;
+        std::unordered_set<std::uint64_t> s_downInPage;
         bool s_wasFocused = false;
 
         // The DirectInput code of a virtual key, the numbering hotkeys are bound in. 0: none.
@@ -62,15 +64,16 @@
             }
         }
 
-        void LogInputEvent(int receiver, const RE::InputEvent& e)
+        // The first events of a session, for a log that shows how this runtime reports input. Never which key.
+        void LogInputEvent(int receiver, const RE::ButtonEvent& b)
         {
-            static int s_left = 60;
+            static int s_left = 40;
             if (s_left <= 0) return;
             --s_left;
-            const auto* b = e.As<RE::ButtonEvent>();
-            Log::info("Magelight: input via {}: type {} device {} id {} value {:.2f} held {:.2f} timeCode {}",
-                kReceiverNames[receiver], static_cast<int>(*e.eventType), static_cast<int>(*e.device),
-                b ? b->idCode : -1, b ? b->value : 0.0f, b ? b->heldDownSecs : 0.0f, e.timeCode);
+            const bool keyboard = *b.device == RE::INPUT_DEVICE::kKeyboard;
+            Log::info("Magelight: input via {}: device {} id {} value {:.2f} held {:.2f} timeCode {}",
+                kReceiverNames[receiver], static_cast<int>(*b.device), keyboard ? -1 : b.idCode, b.value, b.heldDownSecs,
+                b.timeCode);
         }
 
         // Once per batch, whichever receiver gets it first. Main thread.
@@ -87,53 +90,66 @@
                 }
             }
             s_wasFocused = focused;
-            s_passToGame.clear();
+            s_gameList.clear();
+            s_gameListCut = false;
             for (const auto* e = head; e; e = e->next) {
+                bool toGame = true;
                 if (const auto* b = e->As<RE::ButtonEvent>()) {
                     const auto device = *b->device;
                     const auto id = static_cast<std::uint32_t>(b->idCode);
                     const bool down = b->value != 0.0f && b->heldDownSecs == 0.0f;
                     const bool up = b->value == 0.0f;
                     const std::uint64_t key = (static_cast<std::uint64_t>(device) << 32) | id;
-                    if (down || up) LogInputEvent(receiver, *e);
+                    if (down || up) LogInputEvent(receiver, *b);
                     if (!focused) {
-                        if (down) s_downInGame.insert(key);
-                        else if (up) s_downInGame.erase(key);
-                        if (down && device == RE::INPUT_DEVICE::kKeyboard) {
-                            if (const std::uint32_t dik = DikOfVk(id)) {
-                                if (dik == s_toggleKey.load()) ToggleVisible();
-                                else Api4::DispatchHotkey(dik);
+                        if (s_downInPage.contains(key) && !down) {
+                            // pressed into a page that has closed since: the game never saw the press
+                            if (up) s_downInPage.erase(key);
+                            toGame = false;
+                        } else {
+                            s_downInPage.erase(key);
+                            if (down) s_downInGame.insert(key);
+                            else if (up) s_downInGame.erase(key);
+                            if (down && device == RE::INPUT_DEVICE::kKeyboard) {
+                                if (const std::uint32_t dik = DikOfVk(id)) {
+                                    if (dik == s_toggleKey.load()) ToggleVisible();
+                                    else Api4::DispatchHotkey(dik);
+                                }
                             }
                         }
-                        continue;
-                    }
-                    if (up && s_downInGame.erase(key)) s_passToGame.push_back(e);
-                    if (device == RE::INPUT_DEVICE::kMouse) {
-                        QueueMouseButton(id, down, up);
-                    } else if (device == RE::INPUT_DEVICE::kKeyboard && (down || up)) {
-                        const std::uint32_t dik = DikOfVk(id);
-                        if (dik && dik < 0x100) s_lostKeys.Note(static_cast<std::uint8_t>(dik), down, now);
-                        // Escape closes from here too, whether or not the window hears keys: the same exit, once.
-                        if (down && id == VK_ESCAPE && !EscapeCapturedByUiView()) {
-                            Log::info("Magelight: Escape via the input receivers - leaving UI mode");
-                            GameTask::Post([]() { SetUIMode(false); });
+                    } else {
+                        toGame = up && s_downInGame.erase(key) != 0;
+                        if (down) s_downInPage.insert(key);
+                        else if (up) s_downInPage.erase(key);
+                        if (device == RE::INPUT_DEVICE::kMouse) {
+                            QueueMouseButton(id, down, up);
+                        } else if (device == RE::INPUT_DEVICE::kKeyboard && (down || up)) {
+                            const std::uint32_t dik = DikOfVk(id);
+                            if (dik && dik < 0x100) s_lostKeys.Note(static_cast<std::uint8_t>(dik), down, now);
+                            // Escape closes from here too, whether or not the window hears keys: the same exit, once.
+                            if (down && id == VK_ESCAPE && !EscapeCapturedByUiView()) {
+                                Log::info("Magelight: Escape via the input receivers - leaving UI mode");
+                                GameTask::Post([]() { SetUIMode(false); });
+                            }
                         }
                     }
-                } else if (const auto* mm = e->As<RE::MouseMoveEvent>()) {
-                    if (!focused || (!mm->mouseInputX && !mm->mouseInputY)) continue;
-                    const int bw = s_backbufferW.load(), bh = s_backbufferH.load();
-                    if (Game::CursorPos c; Game::GetCursor(c) && bw > 0 && bh > 0) {
-                        c.x = std::clamp(c.x + static_cast<float>(mm->mouseInputX), 0.0f, static_cast<float>(bw - 1));
-                        c.y = std::clamp(c.y + static_cast<float>(mm->mouseInputY), 0.0f, static_cast<float>(bh - 1));
-                        Game::SetCursor(c);
-                    }
-                    QueueInput(WM_MOUSEMOVE, 0, PackCursorPos(mm->mouseInputX, mm->mouseInputY));
                 } else if (focused) {
                     const auto type = *e->eventType;
-                    if (type != RE::INPUT_EVENT_TYPE::kCursorMove && type != RE::INPUT_EVENT_TYPE::kChar &&
-                        type != RE::INPUT_EVENT_TYPE::kThumbstick)
-                        s_passToGame.push_back(e);   // a device connecting, say
+                    if (const auto* mm = e->As<RE::MouseMoveEvent>(); mm && (mm->mouseInputX || mm->mouseInputY)) {
+                        const int bw = s_backbufferW.load(), bh = s_backbufferH.load();
+                        if (Game::CursorPos c; Game::GetCursor(c) && bw > 0 && bh > 0) {
+                            c.x = std::clamp(c.x + static_cast<float>(mm->mouseInputX), 0.0f, static_cast<float>(bw - 1));
+                            c.y = std::clamp(c.y + static_cast<float>(mm->mouseInputY), 0.0f, static_cast<float>(bh - 1));
+                            Game::SetCursor(c);
+                        }
+                        QueueInput(WM_MOUSEMOVE, 0, PackCursorPos(mm->mouseInputX, mm->mouseInputY));
+                    }
+                    // what is left for the game is not input: a device connecting, say
+                    toGame = type != RE::INPUT_EVENT_TYPE::kMouseMove && type != RE::INPUT_EVENT_TYPE::kCursorMove &&
+                             type != RE::INPUT_EVENT_TYPE::kChar && type != RE::INPUT_EVENT_TYPE::kThumbstick;
                 }
+                if (toGame) s_gameList.push_back(e);
+                else s_gameListCut = true;
             }
             if (focused) {
                 static std::uint64_t s_asked = 0;
@@ -146,6 +162,14 @@
 
         void ProcessInput(int receiver, RE::BSInputEventReceiver* self, const RE::InputEvent* head)
         {
+            const auto orig = s_origInputProcessing[receiver];
+            // A receiver called from inside another's processing gets the list that one was given: already cut.
+            static int s_depth = 0;
+            if (s_depth > 0) {
+                if (orig) orig(self, head);
+                return;
+            }
+            struct Depth { Depth() { ++s_depth; } ~Depth() { --s_depth; } } depth;
             GameTask::Scope pumpScope;
             // The receivers are handed the same list one after the other: the first to see it reads it for the host.
             // A later receiver more than 2 ms on starts a batch too: the first one is not called every frame.
@@ -173,18 +197,18 @@
                         GetCurrentThreadId());
                 }
             }
-            const auto orig = s_origInputProcessing[receiver];
             if (!orig) return;
-            if (!(s_focused.load() && !s_renderDead.load())) {
+            if (!s_gameListCut) {
                 orig(self, head);
                 return;
             }
-            // The game's own list, relinked to the events it still gets, and put back after the call.
+            // The engine's own list, relinked to the events the game still gets, and put back after the call.
             struct Link { RE::InputEvent* event; RE::InputEvent* next; };
             std::vector<Link> saved;
+            saved.reserve(s_gameList.size());
             RE::InputEvent* first = nullptr;
             RE::InputEvent* last = nullptr;
-            for (const auto* e : s_passToGame) {
+            for (const auto* e : s_gameList) {
                 auto* m = const_cast<RE::InputEvent*>(e);
                 saved.push_back({ m, m->next });
                 if (last) last->next = m;
