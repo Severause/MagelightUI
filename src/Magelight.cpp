@@ -5039,7 +5039,7 @@ namespace Magelight {
         s_mainThreadId = GetCurrentThreadId();
         Log::info("Magelight: main thread {}", s_mainThreadId);
 
-        s_runtimeDir = GameRoot() / L"Data" / L"SKSE" / L"Plugins" / L"Magelight";
+        s_runtimeDir = GameRoot() / L"Data" / Game::ExtenderFolder() / L"Plugins" / L"Magelight";
         // NAMESPACED runtime (coexistence with other Ultralight-based UI mods,
         // field-found 2026-08-31): another such host can ship the same four
         // Ultralight module names, and Windows binds imports by BASE NAME —
@@ -11778,7 +11778,7 @@ float4 ps_straight(VSOut i) : SV_Target {
     {
         if (!s_focused.load()) return;
         if (!Game::UiReady() || !Game::MenuQueueReady()) return;
-        if (!Game::IsMenuOpen(Game::Menu::Cursor)) {
+        if (Game::HasCursorMenu() && !Game::IsMenuOpen(Game::Menu::Cursor)) {
             Log::warn("Magelight: CursorMenu is not open while UI mode is on — re-showing it");
             Game::QueueMenu(Game::Menu::Cursor, true);
         }

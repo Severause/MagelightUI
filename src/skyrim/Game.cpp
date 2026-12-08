@@ -24,6 +24,8 @@ namespace Magelight::Game
 
     bool IsVR() { return REL::Module::IsVR(); }
 
+    const wchar_t* ExtenderFolder() { return L"SKSE"; }
+
     std::optional<std::filesystem::path> UserDirectory() { return SKSE::log::log_directory(); }
 
     bool TasksReady() { return SKSE::GetTaskInterface() != nullptr; }
@@ -134,6 +136,8 @@ namespace Magelight::Game
         if (const auto* data = RE::BSGraphics::Renderer::GetRendererDataSingleton()) return data->uiAdapter;
         return std::nullopt;
     }
+
+    bool HasCursorMenu() { return true; }
 
     bool GetCursor(CursorPos& pos)
     {

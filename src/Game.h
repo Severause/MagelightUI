@@ -23,6 +23,7 @@ namespace Magelight::Game
     enum class Menu : std::uint8_t { Focus, Overlay, Cursor, Main, Loading, Hud, Console };
 
     [[nodiscard]] bool IsVR();
+    [[nodiscard]] const wchar_t* ExtenderFolder();   // the script extender's folder under Data: SKSE, F4SE
     // the script extender's folder under My Games: the log, Magelight.json and the cache
     [[nodiscard]] std::optional<std::filesystem::path> UserDirectory();
 
@@ -63,7 +64,9 @@ namespace Magelight::Game
     [[nodiscard]] ID3D11RenderTargetView* FramebufferView();
     [[nodiscard]] std::optional<std::uint32_t> UiAdapter();
 
-    // the engine's menu cursor, in back-buffer pixels
+    // false: the game layer keeps the pointer itself, and Menu::Cursor is never opened
+    [[nodiscard]] bool HasCursorMenu();
+    // the pointer, in back-buffer pixels: the engine's menu cursor where there is one
     struct CursorPos { float x = 0, y = 0; };
     [[nodiscard]] bool GetCursor(CursorPos& pos);
     void SetCursor(const CursorPos& pos);

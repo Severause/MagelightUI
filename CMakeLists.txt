@@ -93,6 +93,7 @@ add_library(${PROJECT_NAME} SHARED
     src/MagelightVR/Lifecycle.cpp
     src/MagelightFonts.cpp       # the font loader whose last resort always loads
     src/MagelightSysInfo.cpp     # game, Windows, CPU and GPU lines at the top of the log
+    src/MagelightLog.cpp
     src/skyrim/Game.cpp          # the game under the host (src/Game.h)
     src/skyrim/Controls.cpp
     src/MagelightFonts.rc        # the bundled fallback font (src/fonts/DejaVuSans.ttf)
