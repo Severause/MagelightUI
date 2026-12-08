@@ -90,10 +90,17 @@ to compile against:
 The call into a script builds its arguments in the running game's `std::function` layout, which changed with
 1.10.980 (`RE::msvc::function`, `function_ngae`).
 
+## Sounds
+
+A sound plays by its sound descriptor's EditorID (`UIUtils::PlayMenuSound`, F4SE's `PlayUISound`); CommonLibF4RD has no
+call that plays a form. So `magelight.sound('UIPipBoyOKPress')` works for any SNDR EditorID, and `Plugin.esp|0xFormID`
+resolves to that record's EditorID. The short names map to `Fallout4.esm`'s `UIMenuOK`, `UIMenuCancel`,
+`UIMenuPrevNext`, `UIMenuFocus` and `UIMenuInactive`, the same EditorIDs Skyrim has. Fallout 4 has no blade open and
+close pair: `open` is `UIMenuPopUpGeneric` and `close` is `UIMenuCancel`.
+
 ## Not built on Fallout 4
 
 - **The UI-pass composite:** views draw at Present, never in the game's UI pass (no carrier menu).
-- **Sounds:** every name is unknown here and plays nothing.
 - **The game's text-entry flag** is not raised.
 - **VR.**
 - **A Windows build:** there is no `build.ps1 -Fallout4` and no CI job. See "Building".

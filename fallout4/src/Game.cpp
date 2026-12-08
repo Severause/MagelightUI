@@ -4,6 +4,8 @@
 #include "GamepadCore.h"
 
 #include <mutex>
+#include <string>
+#include <vector>
 
 #include <windows.h>
 #include <xinput.h>
@@ -168,11 +170,61 @@ namespace Magelight::Game
 
     bool MouseIsNonExclusive() { return false; }
 
-    // sounds: not built on this game yet
-    std::uint32_t FindBuiltinSound(const std::string&) { return 0; }
-    const char* BuiltinSoundNames() { return "none on Fallout 4 yet"; }
-    std::uint32_t FindSound(const std::string&, std::uint32_t) { return 0; }
-    void PlaySound(std::uint32_t) {}
+    // Sounds play by a sound descriptor's EditorID here (UIUtils::PlayMenuSound), so a sound's id is its place in
+    // the names asked for so far.
+    namespace
+    {
+        struct Builtin { const char* name; const char* editorId; };
+        // Fallout4.esm SNDR records, read from the ESM 2026-12-08. It has no blade open and close pair.
+        constexpr Builtin kBuiltins[] = {
+            { "ok", "UIMenuOK" },             { "click", "UIMenuOK" },
+            { "cancel", "UIMenuCancel" },     { "prevnext", "UIMenuPrevNext" },
+            { "focus", "UIMenuFocus" },       { "hover", "UIMenuFocus" },
+            { "open", "UIMenuPopUpGeneric" }, { "close", "UIMenuCancel" },
+            { "inactive", "UIMenuInactive" },
+        };
+
+        std::mutex s_soundsMutex;
+        std::vector<std::string> s_sounds;
+
+        std::uint32_t SoundId(const char* editorId)
+        {
+            if (!editorId || !*editorId) return 0;
+            std::lock_guard<std::mutex> lk(s_soundsMutex);
+            for (std::size_t i = 0; i < s_sounds.size(); ++i)
+                if (_stricmp(s_sounds[i].c_str(), editorId) == 0) return static_cast<std::uint32_t>(i + 1);
+            s_sounds.emplace_back(editorId);
+            return static_cast<std::uint32_t>(s_sounds.size());
+        }
+    }
+
+    std::uint32_t FindBuiltinSound(const std::string& lowercaseName)
+    {
+        for (const auto& b : kBuiltins) if (lowercaseName == b.name) return SoundId(b.editorId);
+        // any sound descriptor by its EditorID
+        const auto* sound = RE::TESForm::GetFormByEditorID<RE::BGSSoundDescriptorForm>(lowercaseName);
+        return sound ? SoundId(sound->GetFormEditorID()) : 0;
+    }
+
+    const char* BuiltinSoundNames() { return "ok click cancel prevnext focus hover open close inactive"; }
+
+    std::uint32_t FindSound(const std::string& plugin, std::uint32_t localFormId)
+    {
+        auto* data = RE::TESDataHandler::GetSingleton();
+        const auto* sound = data ? data->LookupForm<RE::BGSSoundDescriptorForm>(localFormId, plugin) : nullptr;
+        return sound ? SoundId(sound->GetFormEditorID()) : 0;
+    }
+
+    void PlaySound(std::uint32_t id)
+    {
+        std::string name;
+        {
+            std::lock_guard<std::mutex> lk(s_soundsMutex);
+            if (id == 0 || id > s_sounds.size()) return;
+            name = s_sounds[id - 1];
+        }
+        RE::UIUtils::PlayMenuSound(name.c_str());
+    }
 
     bool GamepadConnected()
     {

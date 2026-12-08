@@ -73,11 +73,11 @@ namespace Magelight::Game
     [[nodiscard]] std::optional<int> CursorShowCount();
     [[nodiscard]] bool MouseIsNonExclusive();
 
-    // UI sounds. A form id of 0 is no sound. Game thread.
+    // UI sounds. A sound's id is the game layer's to choose (a form id on Skyrim); 0 is no sound. Game thread.
     [[nodiscard]] std::uint32_t FindBuiltinSound(const std::string& lowercaseName);   // the game's own, by short name or EditorID
     [[nodiscard]] const char* BuiltinSoundNames();                                    // the short names, for the log
     [[nodiscard]] std::uint32_t FindSound(const std::string& plugin, std::uint32_t localFormId);
-    void PlaySound(std::uint32_t formId);
+    void PlaySound(std::uint32_t id);
 
     [[nodiscard]] bool GamepadConnected();              // connected and enabled
     void ReadGamepad(Gamepad::PadSnapshot& pad);        // left alone when the device cannot be read
