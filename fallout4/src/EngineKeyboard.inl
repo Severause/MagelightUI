@@ -145,10 +145,10 @@
                             else if (up) s_downInGame.erase(key);
                             if (down && device == RE::INPUT_DEVICE::kKeyboard) {
                                 // how this runtime names the numpad and the keys beside it: never a letter or a digit row key
-                                static int s_padKeysLeft = 20;
-                                if (s_padKeysLeft > 0 && ((id >= VK_PRIOR && id <= VK_DELETE) || (id >= VK_NUMPAD0 && id <= VK_DIVIDE) ||
-                                                          id == VK_CLEAR || id == VK_NUMLOCK) && Game::TextEntryCount() == 0) {
-                                    --s_padKeysLeft;
+                                static std::uint8_t s_padKeyLogged[256] = {};
+                                if (((id >= VK_PRIOR && id <= VK_DELETE) || (id >= VK_NUMPAD0 && id <= VK_DIVIDE) ||
+                                     id == VK_CLEAR || id == VK_NUMLOCK) && s_padKeyLogged[id] < 3 && Game::TextEntryCount() == 0) {
+                                    ++s_padKeyLogged[id];
                                     Log::info("Magelight: key via {}: id {:#x} -> hotkey code {} (NumLock {})", kReceiverNames[receiver], id,
                                         DikOfVk(id), (MlGetKeyState(VK_NUMLOCK) & 1) ? "on" : "off");
                                 }
