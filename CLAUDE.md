@@ -503,8 +503,10 @@ a PR that touches `src/`, `api/`, `gpu/`, `build.ps1` or the SDK.
     Ultralight ahead of the world (`PageThread::StartsAtMainMenu`; the page thread still owns it). The engine's own thread
     presents the first seconds of the main menu: those frames stay skipped, and a request before the main thread takes
     over is refused (`MainMenuAskOpens`, `s_mainPresenting`). A page thread refused after such a request ends UI mode
-    (FrameWork), since nothing would draw. The carrier stays closed there (`SyncOverlayMenu`), so frames draw at Present
-    (`ChooseCompositeTarget`), or in the UI pass in engine mode. A view that is not one neither loads nor shows until the
+    and hides the carrier (FrameWork), since nothing would draw. Main-menu pages follow the same composite target as
+    in-game pages (`ChooseCompositeTarget`, `SyncOverlayMenu`): the UI-pass carrier (or end-of-frame fallback behind a
+    wrapper while closed) when UI-pass compositing is active, engine mode from the end-of-frame hook, else Present. A
+    view that is not one neither loads nor shows until the
     first in-game frame (`s_viewsReleased`, `ViewShows`) and is not drawn or hit-tested over a return to the main menu.
     With the mode Off `ViewShows` is always true: nothing here changes VR or `"pageThread": false`. No world freeze at
     the main menu.
