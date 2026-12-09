@@ -474,7 +474,8 @@ Keep such boxes opaque or drop the radius. Known engine defect.
 
 Optional; every key has a default. Create it by hand beside `Magelight.log` (a copy in
 `Data\SKSE\Plugins\Magelight\` is read only when there is none there). The log names the file
-it read, or says that defaults are in effect.
+it read, or says that defaults are in effect, and then the toggle key in use (`toggle key F6 (scancode 64)`). A file
+that is not valid JSON (a comment, a trailing comma) is ignored whole: the log says `Magelight.json unreadable`.
 
 ```json
 { "toggleKey": "PageUp", "logLevel": "info", "hotkeys": { "Magelight.Badge/panel": "F4", "Magelight.Badge/badge": 0 } }

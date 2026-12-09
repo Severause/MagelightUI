@@ -22,6 +22,16 @@ namespace Magelight::HotkeyNames {
         "a DirectInput scancode number, F1-F12, Insert/Home/PageUp/Delete/End/PageDown, Numpad0-9, "
         "Backslash/Grave/Minus/Equals, or 0 to disable";
 
+    inline constexpr std::pair<const char*, std::uint32_t> kNames[] = {
+        { "f1", 0x3B }, { "f2", 0x3C }, { "f3", 0x3D }, { "f4", 0x3E }, { "f5", 0x3F }, { "f6", 0x40 },
+        { "f7", 0x41 }, { "f8", 0x42 }, { "f9", 0x43 }, { "f10", 0x44 }, { "f11", 0x57 }, { "f12", 0x58 },
+        { "insert", 210 }, { "home", 199 }, { "pageup", 201 }, { "delete", 211 }, { "end", 207 },
+        { "pagedown", 209 }, { "numpad0", 82 }, { "numpad1", 79 }, { "numpad2", 80 }, { "numpad3", 81 },
+        { "numpad4", 75 }, { "numpad5", 76 }, { "numpad6", 77 }, { "numpad7", 71 }, { "numpad8", 72 },
+        { "numpad9", 73 }, { "backslash", 43 }, { "grave", 41 }, { "minus", 12 }, { "equals", 13 },
+        { "none", 0 }, { "off", 0 },
+    };
+
     // 0 = disabled / invalid (err says which).
     inline std::uint32_t Parse(const nlohmann::json& v, std::string& err)
     {
@@ -31,19 +41,25 @@ namespace Magelight::HotkeyNames {
             return n;
         }
         if (!v.is_string()) { err = std::string("must be ") + kAccepted; return 0; }
-        static const std::pair<const char*, std::uint32_t> kNames[] = {
-            { "f1", 0x3B }, { "f2", 0x3C }, { "f3", 0x3D }, { "f4", 0x3E }, { "f5", 0x3F }, { "f6", 0x40 },
-            { "f7", 0x41 }, { "f8", 0x42 }, { "f9", 0x43 }, { "f10", 0x44 }, { "f11", 0x57 }, { "f12", 0x58 },
-            { "insert", 210 }, { "home", 199 }, { "pageup", 201 }, { "delete", 211 }, { "end", 207 },
-            { "pagedown", 209 }, { "numpad0", 82 }, { "numpad1", 79 }, { "numpad2", 80 }, { "numpad3", 81 },
-            { "numpad4", 75 }, { "numpad5", 76 }, { "numpad6", 77 }, { "numpad7", 71 }, { "numpad8", 72 },
-            { "numpad9", 73 }, { "backslash", 43 }, { "grave", 41 }, { "minus", 12 }, { "equals", 13 },
-            { "none", 0 }, { "off", 0 },
-        };
         const std::string l = Lower(v.get<std::string>());
         for (const auto& [n, code] : kNames) if (l == n) return code;
         err = "unknown key name '" + l + "' (use " + kAccepted + ")";
         return 0;
+    }
+
+    // How a player would write the key in Magelight.json ("F6", "PageUp"), else the scancode.
+    inline std::string Name(std::uint32_t code)
+    {
+        if (code == 0) return "none";
+        if (code == 201) return "PageUp";
+        if (code == 209) return "PageDown";
+        for (const auto& [n, c] : kNames) {
+            if (c != code) continue;
+            std::string s = n;
+            s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+            return s;
+        }
+        return "scancode " + std::to_string(code);
     }
 
     // A typed number that is not a key DirectInput reports, or one in Windows' F1-F12 key-code range

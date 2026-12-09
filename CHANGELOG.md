@@ -87,6 +87,9 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
   Magelight now asks the game which thread is its main one, and moves to it when the engine and the game window both
   name the same thread. `Magelight.log` names the threads when they differ, and says so when in-game frames never
   reach the main thread.
+- **The log names the toggle key you set.** `Magelight.log` said `Page Up toggles UI mode` whatever `toggleKey` held,
+  so a working rebind looked as if it had been ignored. It now says `toggle key F6 (scancode 64)` once
+  `Magelight.json` has been read, or the default when there is no file.
 
 ### Fixed
 
