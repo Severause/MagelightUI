@@ -44,6 +44,8 @@ verbatim.
 | The pause count | `UI::menuMode`, which F4SE names `numPauseGame` | F4SE's `GameMenus.h` |
 | Game tasks, load messages | F4SE's task and messaging interfaces: `kGameLoaded` installs the hooks, `kPostLoadGame` and `kNewGame` mark the world ready | F4SE's `PluginAPI.h` |
 | Menu names | `HUDMenu`, `Console`, `CursorMenu` | F4SE, MCM |
+| The menu cursor's place | The Windows cursor's place in the client area: `WM_MOUSEMOVE` to the mouse device, a `CursorMoveEvent`, `MenuCursor::cursorPosX` / `cursorPosY`. No setting scales it | The 1.10.163 executable, disassembled |
+| The menu cursors in use | `MenuCursor::RegisterCursor` / `UnregisterCursor`, counted in `registeredCursors`; the Cursor Menu registers one while it exists | CommonLibF4RD; the 1.10.163 executable |
 | Menu names | `MainMenu`, `LoadingMenu` | **Memory only.** The log names every menu it sees |
 
 ## Input
@@ -65,8 +67,37 @@ and every receiver's list is handed on without the events the game is not to get
 - **The gamepad layer** (`window.magelight.gamepad`, `docs/SDK.md`) is the shared one: the hooks hand every pad button
   and stick to its router (`GamepadCore.h`), which consumes what an opted-in page owns. Fallout 4's pad button ids
   are XInput's masks, with 9 and 10 for the triggers; the pad's state at a connect comes from XInput itself.
-- **The pointer** is the game layer's own, moved by the mouse events and drawn by the host. The game's Cursor Menu is
-  not opened.
+- **The pointer** is the game layer's own and drawn by the host; the game's Cursor Menu is not opened. It is where the
+  Windows cursor is: see "The pointer".
+
+## The pointer
+
+Fallout 4 has no cursor speed of its own. Its menu cursor is the Windows cursor: the window procedure hands each
+`WM_MOUSEMOVE`'s client position to the mouse device, the next poll turns it into a `CursorMoveEvent`, and `MenuCursor`
+stores that position, kept inside its limits. `MenuCursor` takes no `MouseMoveEvent`, the raw counts that turn the
+camera. So in the game's menus the cursor moves as fast as the Windows pointer does, acceleration included, and the
+`[Controls]` mouse settings (`fMouseHeadingSensitivity` and the rest) do not touch it. This was read in the 1.10.163
+executable; the newer runtimes were not disassembled.
+
+The host's pointer follows the same thing (`fallout4/src/Game.cpp`, the rules in `fallout4/src/PointerCore.h`):
+
+- `Game::GetCursor` reads the Windows cursor's place in the client area, scaled to the back buffer when the two
+  differ in size. A reading that differs from the last one moves the pointer there.
+- `Game::SetCursor`, which the gamepad's stick cursor and UI mode's entry use, puts the pointer somewhere and sends
+  the Windows cursor there too. Wherever Windows lets the cursor go, that reading is not taken for a move.
+- The mouse events' raw counts only carry the pointer while the Windows cursor stands still under them, at the scale
+  the host learned while it moved (the shared host's `PackCursorPos`, as on Skyrim).
+- The host's window procedure swallows `WM_MOUSEMOVE` while a page holds UI mode, so the game makes no
+  `CursorMoveEvent` then and its own `MenuCursor` stands still.
+
+With no menu cursor registered, no gamepad connected and `bBackgroundMouse` off, the game keeps the Windows cursor
+inside the middle half of its window, clipping it there each frame around its message loop. So while a page holds UI
+mode the host registers a menu cursor, as the game's own menus do, and gives it back at the exit
+(`HoldMenuCursor`, `fallout4/src/EngineCursor.inl`). The host's own clip then keeps the Windows cursor inside the
+window (`Magelight.json` `clipCursor`).
+
+`fallout4/tools/pointer-test` checks `PointerCore.h` with no game (`build.bat`; the file is std only and builds with
+any C++20 compiler).
 
 ## The engine menu
 
@@ -140,5 +171,8 @@ the mod list, Escape closes.
 | `the game holds the keyboard exclusively ... key messages on` | Fallout 4 keeps keys from the window, and the host turned them on for the page |
 | `key scan ... reached DirectInput but not the window - passed on` | The window still hears no keys; they are passed on from the engine's events |
 | `Escape via the input receivers - leaving UI mode` | Escape closed the page from the engine's events |
+| `menu cursor registered with the game (N registered, M before)`, then `given back to` at the exit | The game is told a cursor is in use, so it does not keep the Windows cursor in the middle half of the window |
+| `pointer at UI mode entry X,Y of WxH; the Windows cursor was sent there and reads X2,Y2` | The two agree when Windows moved its cursor where the host sent it. When they differ, the pointer jumps to the Windows cursor at the first mouse move |
+| `MenuCursor stalled under mouse input`, then `integrating raw deltas` | The Windows cursor did not move while the mouse did, so the raw counts carry the pointer until it moves again |
 | `engine menu 'MagelightFocus' registered`, then `menu 'MagelightFocus' seen` at the first UI mode | The engine built the menu from the blank movie |
 | `the focus menu's movie ... did not load`, or `focus menu is not open while UI mode is on` every second | The engine refused the movie or the menu. Delete `Interface/magelightfocus.swf` to run without it |

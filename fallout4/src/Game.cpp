@@ -2,6 +2,7 @@
 
 #include "Game.h"
 #include "GamepadCore.h"
+#include "PointerCore.h"
 
 #include <mutex>
 #include <string>
@@ -137,13 +138,41 @@ namespace Magelight::Game
         return std::nullopt;
     }
 
-    // The pointer is the game layer's own, moved by the mouse events the input hooks read: the game's Cursor Menu is
-    // not opened for a page. It starts at the middle of the game's window.
+    // The pointer follows the Windows cursor, which is what the game's own menu cursor is (PointerCore.h); the game's
+    // Cursor Menu is not opened for a page. Until the Windows cursor is read it is the middle of the game's window.
     namespace
     {
         std::mutex s_cursorMutex;
-        CursorPos s_cursor;
-        bool s_cursorPlaced = false;
+        Pointer::Follower s_pointer;
+
+        struct PointerWindow
+        {
+            HWND hwnd = nullptr;
+            long clientW = 0, clientH = 0;
+            int bufferW = 0, bufferH = 0;
+        };
+
+        bool WindowOfPointer(PointerWindow& w)
+        {
+            const auto* data = RE::BSGraphics::RendererData::GetSingleton();
+            if (!data || data->renderWindow[0].windowWidth <= 0 || data->renderWindow[0].windowHeight <= 0) return false;
+            w.bufferW = data->renderWindow[0].windowWidth;
+            w.bufferH = data->renderWindow[0].windowHeight;
+            w.hwnd = static_cast<HWND>(data->renderWindow[0].hwnd);
+            if (RECT rc{}; w.hwnd && GetClientRect(w.hwnd, &rc)) {
+                w.clientW = rc.right;
+                w.clientH = rc.bottom;
+            }
+            return true;
+        }
+
+        bool InFront(const PointerWindow& w) { return w.hwnd && GetForegroundWindow() == w.hwnd; }
+
+        // client coordinates; only while the game is in front: over another window the cursor is not the page's
+        bool ReadWindowsCursor(const PointerWindow& w, POINT& p)
+        {
+            return w.clientW > 0 && w.clientH > 0 && InFront(w) && GetCursorPos(&p) && ScreenToClient(w.hwnd, &p);
+        }
     }
 
     bool HasCursorMenu() { return false; }
@@ -151,21 +180,31 @@ namespace Magelight::Game
     bool GetCursor(CursorPos& pos)
     {
         std::lock_guard<std::mutex> lk(s_cursorMutex);
-        if (!s_cursorPlaced) {
-            const auto* data = RE::BSGraphics::RendererData::GetSingleton();
-            if (!data || data->renderWindow[0].windowWidth <= 0) return false;
-            s_cursor = { data->renderWindow[0].windowWidth / 2.0f, data->renderWindow[0].windowHeight / 2.0f };
-            s_cursorPlaced = true;
-        }
-        pos = s_cursor;
+        PointerWindow w;
+        if (!WindowOfPointer(w)) return false;
+        if (POINT p{}; ReadWindowsCursor(w, p))
+            s_pointer.Read(p.x, p.y, Pointer::FromClient(p.x, p.y, w.clientW, w.clientH, w.bufferW, w.bufferH));
+        if (!s_pointer.Placed()) s_pointer.Put({ w.bufferW / 2.0f, w.bufferH / 2.0f });
+        pos = { s_pointer.At().x, s_pointer.At().y };
         return true;
     }
 
+    // Sends the Windows cursor there too, while the game is in front, so the next reading of it is not taken for a
+    // move.
     void SetCursor(const CursorPos& pos)
     {
         std::lock_guard<std::mutex> lk(s_cursorMutex);
-        s_cursor = pos;
-        s_cursorPlaced = true;
+        const Pointer::Point at{ pos.x, pos.y };
+        PointerWindow w;
+        long x = 0, y = 0;
+        if (WindowOfPointer(w) && InFront(w) && Pointer::ToClient(at, w.clientW, w.clientH, w.bufferW, w.bufferH, x, y)) {
+            if (POINT screen{ x, y }; ClientToScreen(w.hwnd, &screen)) SetCursorPos(screen.x, screen.y);
+            if (POINT now{}; ReadWindowsCursor(w, now)) {
+                s_pointer.Put(at, now.x, now.y);
+                return;
+            }
+        }
+        s_pointer.Put(at);
     }
 
     std::optional<int> CursorShowCount() { return std::nullopt; }

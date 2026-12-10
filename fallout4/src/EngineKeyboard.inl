@@ -1,7 +1,8 @@
 // Fallout 4's side of the host: input. The engine hands each poll's events to its receivers (PlayerControls in the
 // frame they were polled, MenuControls and UI at the start of the next, and PlayerCamera); all four are hooked. A page's hotkeys are
 // read there, and while a page holds UI mode the mouse goes to the page and the game is handed no key, button, stick
-// or pointer event but the releases of what was already down. Typing rides the window's key messages, as on Skyrim.
+// or pointer event but the releases of what was already down. The pointer is where the Windows cursor is (Game.cpp).
+// Typing rides the window's key messages, as on Skyrim.
 // Included by src/Magelight.cpp, inside namespace Magelight's unnamed namespace.
 
         using InputProcessingFn = void (*)(RE::BSInputEventReceiver*, const RE::InputEvent*);
@@ -91,6 +92,19 @@
             const bool focused = s_focused.load() && !s_renderDead.load();
             const std::uint64_t now = GetTickCount64();
             if (focused && !s_wasFocused) {
+                HoldMenuCursor(true);
+                // the pointer where the last page left it, and the Windows cursor with it
+                const int bw = s_backbufferW.load(), bh = s_backbufferH.load();
+                if (s_lastMenuX != INT_MIN) Game::SetCursor({ static_cast<float>(s_ownCursorX), static_cast<float>(s_ownCursorY) });
+                else if (bw > 0 && bh > 0) Game::SetCursor({ bw / 2.0f, bh / 2.0f });
+                QueueInput(WM_MOUSEMOVE, 0, PackCursorPos());
+                if (static int s_logged = 0; s_logged < 3) {
+                    ++s_logged;
+                    POINT at{};
+                    const bool read = s_hwnd && GetCursorPos(&at) && ScreenToClient(s_hwnd, &at);
+                    Log::info("Magelight: pointer at UI mode entry {},{} of {}x{}; the Windows cursor was sent there and reads {},{}{}",
+                        s_ownCursorX, s_ownCursorY, bw, bh, at.x, at.y, read ? " in the window" : " (unread)");
+                }
                 const auto session = s_keySession.load();
                 if (session != s_lostKeysSession) {
                     s_lostKeysSession = session;
@@ -101,6 +115,7 @@
             // A key's message reaches the window, and can close the page, before the engine's event for the same press
             // comes here: the keys down as UI mode ends were pressed into the page, whatever this has seen of them.
             if (!focused && s_wasFocused) {
+                HoldMenuCursor(false);
                 for (int vk = kFirstKeyVk; vk < 0xFF; ++vk) {
                     const std::uint64_t key = (static_cast<std::uint64_t>(RE::INPUT_DEVICE::kKeyboard) << 32) | static_cast<std::uint32_t>(vk);
                     // not one held since before the page opened: that release is the game's
@@ -111,6 +126,7 @@
             // The gamepad layer (GamepadCore.h): every pad event passes its router, whether or not a view holds the pad.
             const bool pad = BeginGamepadBatch(head == nullptr);
             if (pad) s_mouseLeftInBatch = false;
+            bool mouseMoved = false;
             for (const auto* e = head; e; e = e->next) {
                 if (!SerialIsNew(e->timeCode)) continue;
                 bool toGame = true;
@@ -183,12 +199,8 @@
                     const auto type = *e->eventType;
                     if (const auto* mm = e->As<RE::MouseMoveEvent>(); mm && (mm->mouseInputX || mm->mouseInputY)) {
                         if (pad) s_gamepadRouter.OtherDeviceActivity();
-                        const int bw = s_backbufferW.load(), bh = s_backbufferH.load();
-                        if (Game::CursorPos c; Game::GetCursor(c) && bw > 0 && bh > 0) {
-                            c.x = std::clamp(c.x + static_cast<float>(mm->mouseInputX), 0.0f, static_cast<float>(bw - 1));
-                            c.y = std::clamp(c.y + static_cast<float>(mm->mouseInputY), 0.0f, static_cast<float>(bh - 1));
-                            Game::SetCursor(c);
-                        }
+                        // where the Windows cursor is now; the counts only carry the pointer while that stands still
+                        mouseMoved = true;
                         QueueInput(WM_MOUSEMOVE, 0, PackCursorPos(mm->mouseInputX, mm->mouseInputY));
                     }
                     // what is left for the game is not input: a device connecting, say
@@ -201,6 +213,11 @@
                 if (SerialIsNew(e->timeCode)) { s_lastSerial = e->timeCode; s_anySerial = true; }
             }
             while (s_cutSerials.size() > kCutSerialsKept) s_cutSerials.erase(s_cutSerials.begin());
+            // the Windows cursor moved with no mouse event of the engine's
+            if (focused && !mouseMoved && ForegroundIsGame()) {
+                if (Game::CursorPos c; Game::GetCursor(c) && (static_cast<int>(c.x) != s_lastMenuX || static_cast<int>(c.y) != s_lastMenuY))
+                    QueueInput(WM_MOUSEMOVE, 0, PackCursorPos());
+            }
             if (pad) EndGamepadBatch();
             if (focused) {
                 static std::uint64_t s_asked = 0;
