@@ -507,7 +507,9 @@ a PR that touches `src/`, `api/`, `gpu/`, `build.ps1` or the SDK.
     asked UI mode for there (or set with `SetViewMainMenu` or manifest `mainMenu`), the main thread's Present starts
     Ultralight ahead of the world (`PageThread::StartsAtMainMenu`; the page thread still owns it). The engine's own thread
     presents the first seconds of the main menu: those frames stay skipped, and a request before the main thread takes
-    over is refused (`MainMenuAskOpens`, `s_mainPresenting`). A page thread refused after such a request ends UI mode
+    over is refused (`MainMenuAskOpens`, `s_mainPresenting`). In the game a request between the world being ready and
+    the renderer up goes on the same way (`InGameAskOpens`); before the world, during a load or before the main thread
+    presents it is refused. A page thread refused after such a request ends UI mode
     (FrameWork), since nothing would draw. The carrier stays closed there (`SyncOverlayMenu`), so frames draw at Present
     (`ChooseCompositeTarget`), or in the UI pass in engine mode. A view that is not one neither loads nor shows until the
     first in-game frame (`s_viewsReleased`, `ViewShows`) and is not drawn or hit-tested over a return to the main menu.
