@@ -210,7 +210,9 @@ build.ps1                   build → C:\b\mgl (or MG_BUILD_DIR), stage → <tha
     BEFORE the View RefPtr drops; LoadURL/Reload/release on live pages happen OUTSIDE
     `s_viewsMutex` (they run page handlers synchronously, which re-enter the locking listeners).
 14. **UI-mode ownership is decided on the game thread** (the host's entry task) and mirrored into
-    the v4 registry from the Entered/Exited/Refused events — never claimed ahead of entry.
+    the v4 registry from the Entered/Exited/Refused events — never claimed ahead of entry. In every mode an entry
+    with the world ready but the renderer not yet up goes on (`PageThread::InGameAskOpens`); before the world, during
+    a load or before the main thread presents it is refused.
 
 ## Build, deploy, test
 
