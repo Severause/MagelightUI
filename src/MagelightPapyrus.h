@@ -11,9 +11,9 @@
 
 namespace Magelight::Papyrus {
 
-    // Registers the natives with SKSE's Papyrus interface. Call from
-    // SKSEPluginLoad, before the runtime check — a script must always find
-    // its natives, even on a session where the overlay is inert.
+    // Registers the natives with the script extender's Papyrus interface (each game's own: src/skyrim/Papyrus.cpp,
+    // fallout4/src/Papyrus.cpp). Call at plugin load, before the runtime check: a script must always find its
+    // natives, even on a session where the overlay is inert.
     void Register();
 
 }  // namespace Magelight::Papyrus

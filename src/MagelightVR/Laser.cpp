@@ -2,6 +2,7 @@
 // scroll, grab-and-move) and the runtime keyboard (docs/VR_PRESENTER.md §6).
 // Shared state and its rules: State.h.
 
+#include "MagelightLog.h"
 #include "State.h"
 
 namespace Magelight::VR {
@@ -71,12 +72,12 @@ namespace Magelight::VR {
             a.resolved = true;
             a.recheck = 90;
             if (model.empty() || !s_renderModels || !s_settings.aimUseTip) {
-                SKSE::log::info("Magelight VR: hand {} aim = fixed pitch {:.1f} deg (model '{}')",
+                Log::info("Magelight VR: hand {} aim = fixed pitch {:.1f} deg (model '{}')",
                     hand, s_settings.aimPitchDeg, model);
                 return;
             }
             if (!s_renderModels->RenderModelHasComponent(model.c_str(), vr::k_pch_Controller_Component_Tip)) {
-                SKSE::log::info("Magelight VR: hand {} model '{}' has no tip component — fixed pitch {:.1f} deg",
+                Log::info("Magelight VR: hand {} model '{}' has no tip component — fixed pitch {:.1f} deg",
                     hand, model, s_settings.aimPitchDeg);
                 return;
             }
@@ -86,9 +87,9 @@ namespace Magelight::VR {
                                                   &st, &mode, &cs)) {
                 a.tip = cs.mTrackingToComponentLocal;   // -Z out of the surface
                 a.haveTip = true;
-                SKSE::log::info("Magelight VR: hand {} aim = render-model tip of '{}'", hand, model);
+                Log::info("Magelight VR: hand {} aim = render-model tip of '{}'", hand, model);
             } else {
-                SKSE::log::info("Magelight VR: hand {} tip state unavailable for '{}' — fixed pitch {:.1f} deg",
+                Log::info("Magelight VR: hand {} tip state unavailable for '{}' — fixed pitch {:.1f} deg",
                     hand, model, s_settings.aimPitchDeg);
             }
         }
@@ -199,7 +200,7 @@ namespace Magelight::VR {
             if (!s_gripDrag[hand]) return;
             s_gripDrag[hand] = false;
             if (s_dragHand == hand) {
-                SKSE::log::info("Magelight VR: view {} released by grip (hand {})", s_dragView, hand);
+                Log::info("Magelight VR: view {} released by grip (hand {})", s_dragView, hand);
                 s_dragView = 0; s_dragHand = -1;
             }
         }
@@ -277,7 +278,7 @@ namespace Magelight::VR {
             if (err != vr::VROverlayError_None) {
                 s_beam[hand] = vr::k_ulOverlayHandleInvalid;
                 static int logged = 0;
-                if (logged++ < 2) SKSE::log::error("Magelight VR: beam overlay {} failed ({})", key, static_cast<int>(err));
+                if (logged++ < 2) Log::error("Magelight VR: beam overlay {} failed ({})", key, static_cast<int>(err));
                 return false;
             }
             vr::Texture_t tex{ s_beamTex, vr::TextureType_DirectX, vr::ColorSpace_Gamma };
@@ -287,7 +288,7 @@ namespace Magelight::VR {
             s_overlay->SetOverlayInputMethod(s_beam[hand], vr::VROverlayInputMethod_None);
             s_overlay->SetOverlayFlag(s_beam[hand], vr::VROverlayFlags_SortWithNonSceneOverlays, true);
             s_overlay->SetOverlaySortOrder(s_beam[hand], 100);
-            SKSE::log::info("Magelight VR: beam overlay created ({})", key);
+            Log::info("Magelight VR: beam overlay created ({})", key);
             return true;
         }
 
@@ -363,7 +364,7 @@ namespace Magelight::VR {
             static bool told = false;
             if (!told && s_kbView) {
                 told = true;
-                SKSE::log::info("Magelight VR: a text field has focus; the runtime keyboard is OFF by default "
+                Log::info("Magelight VR: a text field has focus; the runtime keyboard is OFF by default "
                                 "(it steals input focus and stalls the game) — type on the keyboard, or on the "
                                 "runtime's own if it synthesises scancodes");
             }
@@ -395,7 +396,7 @@ namespace Magelight::VR {
                     "Magelight", 256, "", true, 0);
                 if (err == vr::VROverlayError_None) {
                     s_kbShownFor = want;
-                    SKSE::log::info("Magelight VR: runtime keyboard shown for view {}{}{}", want,
+                    Log::info("Magelight VR: runtime keyboard shown for view {}{}{}", want,
                                     s_kbField.password ? " (password)" : "", s_kbField.multiline ? " (multi-line)" : "");
                 } else {
                     // OpenComposite has no overlay keyboard to raise; on that runtime the
@@ -403,7 +404,7 @@ namespace Magelight::VR {
                     static bool warned = false;
                     if (!warned) {
                         warned = true;
-                        SKSE::log::info("Magelight VR: runtime keyboard unavailable ({}) — relying on the runtime's own (OCU) path",
+                        Log::info("Magelight VR: runtime keyboard unavailable ({}) — relying on the runtime's own (OCU) path",
                             static_cast<int>(err));
                     }
                     s_kbView = 0;
@@ -439,14 +440,14 @@ namespace Magelight::VR {
                     std::size_t len = 0;
                     while (wn > 0 && len < 255 && wide[len]) ++len;
                     Magelight::QueueTypedText(wide, len);
-                    SKSE::log::info("Magelight VR: runtime keyboard done — {} byte(s) of text delivered", n);
+                    Log::info("Magelight VR: runtime keyboard done — {} byte(s) of text delivered", n);
                 }
                 s_kbShownFor = 0; s_kbView = 0;
                 break;
             } else if (ev.eventType == vr::VREvent_KeyboardClosed) {
                 s_kbShownFor = 0;
                 s_kbView = 0;
-                SKSE::log::info("Magelight VR: runtime keyboard closed");
+                Log::info("Magelight VR: runtime keyboard closed");
                 break;
             }   // every other overlay event (focus churn, process
                 // connect, chaperone) is not ours to act on
@@ -527,7 +528,7 @@ namespace Magelight::VR {
             } else {
                 static int s_pollWarned = 0;
                 if (s_pollWarned++ < 2)
-                    SKSE::log::warn("Magelight VR: GetControllerState failed for hand {} (device {}) — falling back to engine levels", hand, idx);
+                    Log::warn("Magelight VR: GetControllerState failed for hand {} (device {}) — falling back to engine levels", hand, idx);
             }
             // Aim frame: the render-model tip where the controller has one,
             // the fixed pitch otherwise. Resolved once per device.
@@ -588,11 +589,11 @@ namespace Magelight::VR {
                 if (polled && !s_dragView && hitIt != s_overlays.end() && hitIt->second.placement.mode != Mode::HeadLocked) {
                     BeginDrag(target->id, hand, bestDist, bestU, bestV, hitIt->second, ctrl, hmd.mDeviceToAbsoluteTracking);
                     s_gripDrag[hand] = true;
-                    SKSE::log::info("Magelight VR: view {} grabbed by grip (hand {}) at {:.2f}m", target->id, hand, s_dragDist);
+                    Log::info("Magelight VR: view {} grabbed by grip (hand {}) at {:.2f}m", target->id, hand, s_dragDist);
                 } else if (!s_dragView) {   // a panel in hand stays where the other hand holds it
                     for (auto& [id, r] : s_overlays)
                         if (r.shown && r.placement.mode != Mode::HeadLocked) { r.placed = false; r.following = false; }
-                    SKSE::log::info("Magelight VR: grip (hand {}) — panels recentred", hand);
+                    Log::info("Magelight VR: grip (hand {}) — panels recentred", hand);
                 }
             }
             if (polled && !gripNow) ReleaseGrip(hand);   // a frame without the polled level keeps the grab
@@ -606,7 +607,7 @@ namespace Magelight::VR {
                     BeginDrag(req, hand, bestDist, bestU, bestV, reqIt->second, ctrl, hmd.mDeviceToAbsoluteTracking);
                     s_gripDrag[hand] = false;
                     s_dragRequest.store(0);
-                    SKSE::log::info("Magelight VR: view {} grabbed by hand {} at {:.2f}m", req, hand, s_dragDist);
+                    Log::info("Magelight VR: view {} grabbed by hand {} at {:.2f}m", req, hand, s_dragDist);
                 }
             }
             if (s_dragView && s_dragHand == hand) {
@@ -740,7 +741,7 @@ namespace Magelight::VR {
     {
         s_dragRequest.store(0);
         if (s_dragHand >= 0 && s_gripDrag[s_dragHand]) return;   // the page's end does not drop a grip's grab
-        if (s_dragView) SKSE::log::info("Magelight VR: view {} released", s_dragView);
+        if (s_dragView) Log::info("Magelight VR: view {} released", s_dragView);
         s_dragView = 0;
         s_dragHand = -1;
     }

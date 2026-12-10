@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "magelight-fallout4",
+  "version-string": "0.1.0",
+  "description": "Magelight UI on Fallout 4 (F4SE + Ultralight)",
+  "dependencies": [
+    "commonlibf4rd",
+    "fmt",
+    "minhook",
+    "nlohmann-json",
+    "spdlog"
+  ]
+}

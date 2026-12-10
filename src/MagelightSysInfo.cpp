@@ -1,10 +1,11 @@
 // What a support thread asks first: which game, which Windows (or Wine), which GPU and driver. Logged once so a
 // Magelight.log answers it on its own.
 
+#include "Game.h"
+#include "MagelightLog.h"
 #include "MagelightSysInfo.h"
 
-#include <RE/Skyrim.h>
-#include <SKSE/SKSE.h>   // CommonLib before windows.h
+#include "Engine.h"   // CommonLib before windows.h
 
 #include <windows.h>
 #include <dxgi.h>
@@ -86,11 +87,11 @@ namespace Magelight::SysInfo {
         std::string CpuBrand()
         {
             int regs[4]{};
-            __cpuid(regs, static_cast<int>(0x80000000));
+            __cpuidex(regs, static_cast<int>(0x80000000), 0);
             if (static_cast<unsigned>(regs[0]) < 0x80000004u) return "unknown CPU";
             char brand[49]{};
             for (unsigned leaf = 0; leaf < 3; ++leaf) {
-                __cpuid(regs, static_cast<int>(0x80000002u + leaf));
+                __cpuidex(regs, static_cast<int>(0x80000002u + leaf), 0);
                 std::memcpy(brand + leaf * 16, regs, 16);
             }
             const std::string s = Trimmed(brand);
@@ -157,23 +158,16 @@ namespace Magelight::SysInfo {
         return Narrow(out);
     }
 
-    void LogPlatform(const SKSE::LoadInterface* skse)
+    void LogPlatform(std::string_view game)
     {
-        const char* flavour = REL::Module::IsVR() ? "VR" : REL::Module::IsAE() ? "AE" : "SE";
-        std::string skseVer = "?";
-        if (skse) {
-            // Packed like the game's own version (8.8.12.4 bits, REL::Version::pack).
-            const auto v = REL::Version::unpack(skse->SKSEVersion());
-            skseVer = std::format("{}.{}.{}", v.major(), v.minor(), v.patch());
-        }
-        SKSE::log::info("Magelight: Skyrim {} {}, SKSE {}", flavour, REL::Module::get().version().string("."), skseVer);
-        SKSE::log::info("Magelight: Windows {}", WindowsVersion());
+        Log::info("Magelight: {}", game);
+        Log::info("Magelight: Windows {}", WindowsVersion());
         unsigned cores = 0, threads = 0;
         CpuCounts(cores, threads);
         MEMORYSTATUSEX mem{};
         mem.dwLength = sizeof(mem);
         GlobalMemoryStatusEx(&mem);
-        SKSE::log::info("Magelight: {} ({} cores, {} threads), {:.1f} GB RAM", CpuBrand(), cores, threads,
+        Log::info("Magelight: {} ({} cores, {} threads), {:.1f} GB RAM", CpuBrand(), cores, threads,
                         static_cast<double>(mem.ullTotalPhys) / (1024.0 * 1024.0 * 1024.0));
     }
 
@@ -185,7 +179,7 @@ namespace Magelight::SysInfo {
         const std::wstring dxgiPath = std::wstring(sys, n) + L"\\dxgi.dll";
         HMODULE dxgi = LoadLibraryExW(dxgiPath.c_str(), nullptr, 0);
         if (!dxgi) {
-            SKSE::log::warn("Magelight: graphics adapters not listed (system dxgi.dll did not load, error {})", GetLastError());
+            Log::warn("Magelight: graphics adapters not listed (system dxgi.dll did not load, error {})", GetLastError());
             return;
         }
         using CreateFactoryFn = HRESULT(WINAPI*)(REFIID, void**);
@@ -195,11 +189,11 @@ namespace Magelight::SysInfo {
         {   // every COM object is released before FreeLibrary
             Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
             if (!create || FAILED(create(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(factory.GetAddressOf())))) {
-                SKSE::log::warn("Magelight: graphics adapters not listed (no DXGI factory)");
+                Log::warn("Magelight: graphics adapters not listed (no DXGI factory)");
             } else {
                 // The adapter index the game created its device on (its own DXGI enumeration, same order).
                 std::uint32_t gameAdapter = UINT32_MAX;
-                if (const auto* data = RE::BSGraphics::Renderer::GetRendererDataSingleton()) gameAdapter = data->uiAdapter;
+                if (const auto index = Game::UiAdapter()) gameAdapter = *index;
                 Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
                 for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, adapter.ReleaseAndGetAddressOf())); ++i) {
                     DXGI_ADAPTER_DESC1 d{};
@@ -219,7 +213,7 @@ namespace Magelight::SysInfo {
                             driver += std::format(" (NVIDIA {}.{:02})", nv / 100, nv % 100);
                         }
                     }
-                    SKSE::log::info("Magelight: GPU {} {} [{:04X}:{:04X}], {} MB VRAM, driver {}{}",
+                    Log::info("Magelight: GPU {} {} [{:04X}:{:04X}], {} MB VRAM, driver {}{}",
                                     i, Narrow(d.Description), d.VendorId, d.DeviceId,
                                     d.DedicatedVideoMemory / (1024 * 1024), driver,
                                     i == gameAdapter ? " - the game's" : "");

@@ -2,6 +2,7 @@
 // texture, place, follow, release (docs/VR_PRESENTER.md).
 // Shared state and its rules: State.h.
 
+#include "MagelightLog.h"
 #include "State.h"
 
 namespace Magelight::VR {
@@ -104,7 +105,7 @@ namespace Magelight::VR {
             // the SetOverlayTexture failure path.
             static int s_logged = 0;
             if (s_logged++ < 4)
-                SKSE::log::error("Magelight VR: CreateOverlay for view {} failed ({}) — "
+                Log::error("Magelight VR: CreateOverlay for view {} failed ({}) — "
                                  "logged at most 4x per session", id, static_cast<int>(err));
             r.handle = vr::k_ulOverlayHandleInvalid;
             return false;
@@ -117,7 +118,7 @@ namespace Magelight::VR {
         s_overlay->SetOverlayInputMethod(r.handle, vr::VROverlayInputMethod_None);
         s_overlay->SetOverlayFlag(r.handle, vr::VROverlayFlags_SortWithNonSceneOverlays, true);
         s_overlay->SetOverlaySortOrder(r.handle, static_cast<std::uint32_t>(10 * (layer + 1)));
-        SKSE::log::info("Magelight VR: overlay created for view {} ({}, layer {}, {:.2f}m wide at {:.2f}m)",
+        Log::info("Magelight VR: overlay created for view {} ({}, layer {}, {:.2f}m wide at {:.2f}m)",
             id, key, layer, r.placement.widthMeters, r.placement.distanceMeters);
         return true;
     }

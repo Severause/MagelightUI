@@ -34,6 +34,17 @@ find_package(nlohmann_json CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(CommonLibSSE CONFIG REQUIRED)
 
+# A case-sensitive file system has the Windows SDK's import libraries under lowercase names.
+get_target_property(_clib_links CommonLibSSE::CommonLibSSE INTERFACE_LINK_LIBRARIES)
+set(_clib_links_lower "")
+foreach(_lib IN LISTS _clib_links)
+    if(_lib MATCHES "^[A-Za-z0-9]+\\.lib$")
+        string(TOLOWER "${_lib}" _lib)
+    endif()
+    list(APPEND _clib_links_lower "${_lib}")
+endforeach()
+set_target_properties(CommonLibSSE::CommonLibSSE PROPERTIES INTERFACE_LINK_LIBRARIES "${_clib_links_lower}")
+
 set(PLUGIN_NAME "${PROJECT_NAME}")
 set(PLUGIN_AUTHOR "Severause")
 set(PLUGIN_VERSION "${PROJECT_VERSION}")
@@ -82,6 +93,10 @@ add_library(${PROJECT_NAME} SHARED
     src/MagelightVR/Lifecycle.cpp
     src/MagelightFonts.cpp       # the font loader whose last resort always loads
     src/MagelightSysInfo.cpp     # game, Windows, CPU and GPU lines at the top of the log
+    src/MagelightLog.cpp
+    src/skyrim/Game.cpp          # the game under the host (src/Game.h)
+    src/skyrim/Controls.cpp
+    src/skyrim/Papyrus.cpp       # the Papyrus tier's registration and events (src/MagelightPapyrus.cpp has the natives)
     src/MagelightFonts.rc        # the bundled fallback font (src/fonts/DejaVuSans.ttf)
     ${CMAKE_CURRENT_BINARY_DIR}/version.rc
 )
@@ -90,7 +105,8 @@ add_library(${PROJECT_NAME} SHARED
 set_source_files_properties(src/MagelightFonts.rc PROPERTIES
     OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/fonts/DejaVuSans.ttf)
 
-target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+# src/skyrim: this game's side of the game layer (Engine.h; Game.cpp implements src/Game.h)
+target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/src/skyrim)
 # SYSTEM: the SDK's headers are third-party code (/external:W0). Their unreferenced-parameter
 # warnings (over a hundred per build) otherwise bury the host's own.
 target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE ${ULTRALIGHT_DIR}/include)
@@ -121,6 +137,10 @@ set_source_files_properties(${MAGELIGHT_PLATFORM_SOURCES} PROPERTIES
     SKIP_PRECOMPILE_HEADERS ON
     COMPILE_OPTIONS "/wd5043"
 )
+# clang-cl: wrl.h, which the font loader includes, parses only with MSVC's delayed template parsing.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    set_property(SOURCE ${MAGELIGHT_PLATFORM_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "/Zc:twoPhase-")
+endif()
 
 target_link_directories(${PROJECT_NAME} PRIVATE ${ULTRALIGHT_DIR}/lib)
 

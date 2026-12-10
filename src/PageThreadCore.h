@@ -44,6 +44,16 @@ namespace Magelight::PageThread {
         return pagesAvailable && mainMenuOpen && mainThreadPresents && !renderDead;
     }
 
+    // Whether a UI-mode request in the game opens its page while the renderer is still to come up: with the world
+    // ready, no loading screen up and the main thread presenting, the next frame starts it, and a renderer that cannot
+    // start ends UI mode. Before the world, during a load or before the main thread takes over Present no frame would
+    // start it, so the request is refused as it always was.
+    inline bool InGameAskOpens(bool hostReady, bool worldReady, bool loadingMenuOpen, bool mainThreadPresents,
+                               bool renderDead)
+    {
+        return hostReady && worldReady && !loadingMenuOpen && mainThreadPresents && !renderDead;
+    }
+
     // Whether a view counts as shown now. Without the page thread every view does, as before main-menu pages. With it a
     // main-menu page always does; a loading-screen page (1.10.0) does while the Loading Menu is open; any other waits
     // for the first in-game frame (viewsReleased) and is not drawn over the main menu, a return to it included.

@@ -3,6 +3,7 @@
 // OpenVR comes from the openvr_api.dll the game loaded, through GetProcAddress:
 // Magelight.dll imports nothing from openvr_api.dll. Shared state and its rules: State.h.
 
+#include "MagelightLog.h"
 #include "State.h"
 
 namespace Magelight::VR {
@@ -42,25 +43,25 @@ namespace Magelight::VR {
     {
         const HMODULE mod = GetModuleHandleA("openvr_api.dll");
         if (!mod) {
-            SKSE::log::warn("Magelight VR: openvr_api.dll is not loaded in this process — presenter dormant");
+            Log::warn("Magelight VR: openvr_api.dll is not loaded in this process — presenter dormant");
             return false;
         }
         s_getInterface   = reinterpret_cast<GetGenericInterfaceFn>(GetProcAddress(mod, "VR_GetGenericInterface"));
         s_isVersionValid = reinterpret_cast<IsInterfaceVersionValidFn>(GetProcAddress(mod, "VR_IsInterfaceVersionValid"));
         s_getInitToken   = reinterpret_cast<GetInitTokenFn>(GetProcAddress(mod, "VR_GetInitToken"));
         if (!s_getInterface) {
-            SKSE::log::error("Magelight VR: VR_GetGenericInterface not exported by openvr_api.dll — presenter dormant");
+            Log::error("Magelight VR: VR_GetGenericInterface not exported by openvr_api.dll — presenter dormant");
             return false;
         }
         auto bind = [&](const char* version, void*& out) -> bool {
             if (s_isVersionValid && !s_isVersionValid(version)) {
-                SKSE::log::error("Magelight VR: runtime does not serve {} — presenter dormant", version);
+                Log::error("Magelight VR: runtime does not serve {} — presenter dormant", version);
                 return false;
             }
             vr::EVRInitError err = vr::VRInitError_None;
             out = s_getInterface(version, &err);
             if (!out || err != vr::VRInitError_None) {
-                SKSE::log::error("Magelight VR: {} unavailable (init error {}) — presenter dormant",
+                Log::error("Magelight VR: {} unavailable (init error {}) — presenter dormant",
                     version, static_cast<int>(err));
                 return false;
             }
@@ -84,18 +85,18 @@ namespace Magelight::VR {
         // models there at all.
         const bool openComposite = GetProcAddress(mod, "HmdSystemFactory") != nullptr;
         if (openComposite) {
-            SKSE::log::info("Magelight VR: OpenComposite detected (HmdSystemFactory export) — "
+            Log::info("Magelight VR: OpenComposite detected (HmdSystemFactory export) — "
                             "render-model tip aim skipped (stubbed there); aim uses the fixed pitch");
         } else {
             vr::EVRInitError rmErr = vr::VRInitError_None;
             s_renderModels = static_cast<vr::IVRRenderModels*>(
                 s_getInterface(vr::IVRRenderModels_Version, &rmErr));
             if (!s_renderModels)
-                SKSE::log::info("Magelight VR: {} unavailable ({}) — aim falls back to the fixed pitch",
+                Log::info("Magelight VR: {} unavailable ({}) — aim falls back to the fixed pitch",
                     vr::IVRRenderModels_Version, static_cast<int>(rmErr));
         }
         s_initToken = s_getInitToken ? s_getInitToken() : 0;
-        SKSE::log::info("Magelight VR: bound {} / {} / {} (init token {}); tracking space {}",
+        Log::info("Magelight VR: bound {} / {} / {} (init token {}); tracking space {}",
             vr::IVRSystem_Version, vr::IVRCompositor_Version, vr::IVROverlay_Version, s_initToken,
             static_cast<int>(s_compositor->GetTrackingSpace()));
         return true;

@@ -1,13 +1,13 @@
 // Papyrus tier — see MagelightPapyrus.h and docs/PAPYRUS.md.
 
-#include <RE/Skyrim.h>
-#include <SKSE/SKSE.h>
-
+#include "Game.h"
 #include "Magelight.h"
 #include "MagelightGameTask.h"
 #include "MagelightApi4.h"
+#include "MagelightLog.h"
 #include "MagelightPapyrus.h"
-#include "PathTextCore.h"   // after CommonLib, which must precede windows.h
+#include "MagelightPapyrusNatives.h"
+#include "PathTextCore.h"
 
 #include <cctype>
 #include <filesystem>
@@ -23,8 +23,6 @@ namespace Magelight::Papyrus {
     using namespace MAGELIGHT_API;
 
     namespace {
-
-        constexpr const char* kScript = "Magelight";
 
         std::string Lower(std::string s)
         {
@@ -52,8 +50,7 @@ namespace Magelight::Papyrus {
 
         void SendModEvent(const std::string& name, const std::string& str, float num)
         {
-            SKSE::ModCallbackEvent e{ RE::BSFixedString(name.c_str()), RE::BSFixedString(str.c_str()), num, nullptr };
-            if (auto* src = SKSE::GetModCallbackEventSource()) src->SendEvent(&e);
+            Game::SendScriptEvent(name, str, num);
         }
 
         // Game thread (CallbackThread::GameThread). `user` is the mod's slug
@@ -90,8 +87,6 @@ namespace Magelight::Papyrus {
                 SendModEvent("Magelight_JS_" + name, arg, static_cast<float>(view));
             });
         }
-
-        std::string Str(const RE::BSFixedString& s) { return s.empty() ? std::string() : std::string(s.c_str()); }
 
         // Render thread -> game thread -> Magelight_JSResult / Magelight_JSError.
         void EvalToPapyrus(ViewId view, const char* result, const char* exception, void* user)
@@ -146,7 +141,7 @@ namespace Magelight::Papyrus {
                 std::lock_guard<std::mutex> lk(s_mx);
                 if (s_logged.size() >= 256 || !s_logged.insert(Lower(key)).second) return;
             }
-            SKSE::log::warn("Magelight[papyrus]: {} (logged once)", msg);
+            Log::warn("Magelight[papyrus]: {} (logged once)", msg);
         }
 
         void RefusePluginMod(const char* native, const std::string& modId)
@@ -208,35 +203,39 @@ namespace Magelight::Papyrus {
                 return 0;
             }
             if (r == Result::Denied) { RefusePluginMod(native, modId); return 0; }
-            SKSE::log::warn("Magelight[papyrus]: {}('{}') refused ({})", native, modId, static_cast<int>(r));
+            Log::warn("Magelight[papyrus]: {}('{}') refused ({})", native, modId, static_cast<int>(r));
             return 0;
         }
 
+    }  // namespace
+
+    namespace Natives {
+
         // ── natives ─────────────────────────────────────────────────────
 
-        std::int32_t GetVersion(RE::StaticFunctionTag*)
+        std::int32_t GetVersion()
         {
             return static_cast<std::int32_t>(PackVersion(PLUGIN_VERSION_MAJOR, PLUGIN_VERSION_MINOR, PLUGIN_VERSION_PATCH));
         }
 
-        RE::BSFixedString GetVersionString(RE::StaticFunctionTag*) { return PLUGIN_VERSION; }
+        std::string GetVersionString() { return PLUGIN_VERSION; }
 
-        bool IsReady(RE::StaticFunctionTag*) { return !Magelight::IsRenderDead(); }
-        void LogMemoryUsage(RE::StaticFunctionTag*) { Magelight::RequestMemoryReport(); }
+        bool IsReady() { return !Magelight::IsRenderDead(); }
+        void LogMemoryUsage() { Magelight::RequestMemoryReport(); }
 
-        bool RegisterMod(RE::StaticFunctionTag*, RE::BSFixedString modId, RE::BSFixedString displayName)
+        bool RegisterMod(const std::string& modId, const std::string& displayName)
         {
-            return EnsureMod(Str(modId), Str(displayName), "RegisterMod") != 0;
+            return EnsureMod(modId, displayName, "RegisterMod") != 0;
         }
 
-        std::int32_t CreateView(RE::StaticFunctionTag*, RE::BSFixedString modId, RE::BSFixedString name,
-                                RE::BSFixedString htmlPath, std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h,
-                                RE::BSFixedString layer, RE::BSFixedString anchor, bool clickThrough, bool startVisible)
+        std::int32_t CreateView(const std::string& modId, const std::string& name,
+                                const std::string& htmlPath, std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h,
+                                const std::string& layer, const std::string& anchor, bool clickThrough, bool startVisible)
         {
-            const std::string slug = Str(modId);
+            const std::string slug = modId;
             const ModId mod = EnsureMod(slug, "", "CreateView");
             if (!mod) return 0;
-            std::string path = Str(htmlPath);
+            std::string path = htmlPath;
             const bool absolute = path.size() > 1 && path[1] == ':';
             if (absolute) {
                 // The script tier stays inside the game install: an absolute
@@ -245,7 +244,7 @@ namespace Magelight::Papyrus {
                 // unrestricted absolute paths — a DLL can read what it wants
                 // anyway; a script may not.
                 if (!Magelight::PathIsUnderGameRoot(Magelight::PathText::FromUtf8(path))) {
-                    SKSE::log::warn("Magelight[papyrus]: CreateView('{}') — absolute htmlPath outside the game root refused: {}",
+                    Log::warn("Magelight[papyrus]: CreateView('{}') — absolute htmlPath outside the game root refused: {}",
                         slug, path);
                     return 0;
                 }
@@ -259,13 +258,13 @@ namespace Magelight::Papyrus {
                 // Data/Magelight/<modId>/ the same way.
                 const std::filesystem::path rel = Magelight::PathText::FromUtf8(path);
                 if (rel.has_root_name() || rel.has_root_directory()) {
-                    SKSE::log::warn("Magelight[papyrus]: CreateView('{}') — htmlPath is neither drive-lettered nor relative, refused: {}",
+                    Log::warn("Magelight[papyrus]: CreateView('{}') — htmlPath is neither drive-lettered nor relative, refused: {}",
                         slug, path);
                     return 0;
                 }
                 for (const auto& comp : rel) {
                     if (comp == "..") {
-                        SKSE::log::warn("Magelight[papyrus]: CreateView('{}') — relative htmlPath with '..' refused: {}",
+                        Log::warn("Magelight[papyrus]: CreateView('{}') — relative htmlPath with '..' refused: {}",
                             slug, path);
                         return 0;
                     }
@@ -277,7 +276,7 @@ namespace Magelight::Papyrus {
                 const auto inMod = modDir / rel;
                 std::error_code ec;
                 if (!std::filesystem::is_regular_file(inMod, ec)) {
-                    SKSE::log::warn("Magelight[papyrus]: CreateView('{}') — no page at Data/Magelight/{}/{}, refused",
+                    Log::warn("Magelight[papyrus]: CreateView('{}') — no page at Data/Magelight/{}/{}, refused",
                         slug, slug, path);
                     return 0;
                 }
@@ -285,64 +284,64 @@ namespace Magelight::Papyrus {
                 // still sit inside the mod folder before it becomes the page
                 // (and, via PageRootFor, a readable root).
                 if (!Magelight::PathIsUnderDir(inMod, modDir)) {
-                    SKSE::log::warn("Magelight[papyrus]: CreateView('{}') — htmlPath resolved outside Data/Magelight/{}, refused: {}",
+                    Log::warn("Magelight[papyrus]: CreateView('{}') — htmlPath resolved outside Data/Magelight/{}, refused: {}",
                         slug, slug, path);
                     return 0;
                 }
                 path = Magelight::PathText::ToUtf8(inMod);
             }
-            const std::string vname = Str(name);
+            const std::string vname = name;
             ViewDesc vd{};
             vd.size = sizeof(ViewDesc);
             vd.name = vname.c_str();
             vd.htmlPath = path.c_str();
-            vd.anchor = ParseAnchor(Str(anchor));
+            vd.anchor = ParseAnchor(anchor);
             vd.x = x; vd.y = y; vd.w = w; vd.h = h;
             vd.fullscreen = (w <= 0 && h <= 0);
             vd.clickThrough = clickThrough;
             vd.startVisible = startVisible;
-            vd.layer = ParseLayer(Str(layer));
+            vd.layer = ParseLayer(layer);
             ViewId id = 0;
             if (Api4::CreateViewEx(mod, &vd, &id) != Result::Ok) {
-                SKSE::log::warn("Magelight[papyrus]: CreateView('{}'/'{}') — {}", slug, vname, Api4::LastErrorText(mod));
+                Log::warn("Magelight[papyrus]: CreateView('{}'/'{}') — {}", slug, vname, Api4::LastErrorText(mod));
                 return 0;
             }
             return static_cast<std::int32_t>(id);
         }
 
-        std::int32_t FindView(RE::StaticFunctionTag*, RE::BSFixedString modId, RE::BSFixedString name)
+        std::int32_t FindView(const std::string& modId, const std::string& name)
         {
-            const ModId mod = Api4::FindMod(Str(modId).c_str());
-            return mod ? static_cast<std::int32_t>(Api4::FindViewByName(mod, Str(name).c_str())) : 0;
+            const ModId mod = Api4::FindMod(modId.c_str());
+            return mod ? static_cast<std::int32_t>(Api4::FindViewByName(mod, name.c_str())) : 0;
         }
 
-        void DestroyView(RE::StaticFunctionTag*, std::int32_t view)
+        void DestroyView(std::int32_t view)
         {
             if (ScriptMayDrive(view, "DestroyView")) Api4::DestroyView(static_cast<ViewId>(view));
         }
 
-        void ShowView(RE::StaticFunctionTag*, std::int32_t view, bool show)
+        void ShowView(std::int32_t view, bool show)
         {
             if (ScriptMayDrive(view, "ShowView")) Magelight::ShowView(static_cast<ViewId>(view), show);
         }
 
-        bool IsVisible(RE::StaticFunctionTag*, std::int32_t view)
+        bool IsVisible(std::int32_t view)
         {
             Magelight::ViewInfo info;
             return view > 0 && Magelight::GetViewInfo(static_cast<ViewId>(view), info) && info.visible;
         }
 
-        bool RequestUIMode(RE::StaticFunctionTag*, std::int32_t view, bool pauseGame)
+        bool RequestUIMode(std::int32_t view, bool pauseGame)
         {
             GameTask::Scope pumpScope;   // a main-thread native (MagelightGameTask.h)
             if (!ScriptMayDrive(view, "RequestUIMode")) return false;
             return Api4::RequestUIMode(static_cast<ViewId>(view), pauseGame ? kUIModeFlagPause : kUIModeFlagNone) == Result::Ok;
         }
 
-        bool ReleaseUIMode(RE::StaticFunctionTag*, RE::BSFixedString modId)
+        bool ReleaseUIMode(const std::string& modId)
         {
             GameTask::Scope pumpScope;   // a main-thread native (MagelightGameTask.h)
-            const std::string slug = Str(modId);
+            const std::string slug = modId;
             const ModId mod = Api4::FindMod(slug.c_str());
             if (!mod) return false;
             std::string jar;
@@ -355,49 +354,49 @@ namespace Magelight::Papyrus {
             return Api4::ReleaseUIMode(mod) == Result::Ok;
         }
 
-        bool IsUIModeActive(RE::StaticFunctionTag*) { return Magelight::IsUIModeActive(); }
+        bool IsUIModeActive() { return Magelight::IsUIModeActive(); }
 
-        std::int32_t GetUIModeView(RE::StaticFunctionTag*)
+        std::int32_t GetUIModeView()
         {
             return Magelight::IsUIModeActive() ? static_cast<std::int32_t>(Magelight::GetUIModeView()) : 0;
         }
 
-        void ReloadView(RE::StaticFunctionTag*, std::int32_t view)
+        void ReloadView(std::int32_t view)
         {
             if (ScriptMayDrive(view, "ReloadView")) Api4::ReloadView(static_cast<ViewId>(view));
         }
 
-        void Call(RE::StaticFunctionTag*, std::int32_t view, RE::BSFixedString function, RE::BSFixedString argument)
+        void Call(std::int32_t view, const std::string& function, const std::string& argument)
         {
             if (!function.empty() && ScriptMayDrive(view, "Call"))
-                Magelight::InteropCall(static_cast<ViewId>(view), function.c_str(), Str(argument));
+                Magelight::InteropCall(static_cast<ViewId>(view), function.c_str(), argument);
         }
 
-        void Eval(RE::StaticFunctionTag*, std::int32_t view, RE::BSFixedString script)
+        void Eval(std::int32_t view, const std::string& script)
         {
-            if (!script.empty() && ScriptMayDrive(view, "Eval")) Magelight::InvokeJS(static_cast<ViewId>(view), Str(script));
+            if (!script.empty() && ScriptMayDrive(view, "Eval")) Magelight::InvokeJS(static_cast<ViewId>(view), script);
         }
 
-        void EvalAsync(RE::StaticFunctionTag*, std::int32_t view, RE::BSFixedString script, RE::BSFixedString token)
+        void EvalAsync(std::int32_t view, const std::string& script, const std::string& token)
         {
             GameTask::Scope pumpScope;   // a main-thread native (MagelightGameTask.h)
             if (script.empty() || !ScriptMayDrive(view, "EvalAsync")) return;
-            Magelight::EvalJS(static_cast<ViewId>(view), Str(script), &EvalToPapyrus, new std::string(Str(token)));
+            Magelight::EvalJS(static_cast<ViewId>(view), script, &EvalToPapyrus, new std::string(token));
         }
 
-        void SetCutout(RE::StaticFunctionTag*, std::int32_t view, std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h)
+        void SetCutout(std::int32_t view, std::int32_t x, std::int32_t y, std::int32_t w, std::int32_t h)
         {
             if (ScriptMayDrive(view, "SetCutout")) Api4::SetViewCutout(static_cast<ViewId>(view), x, y, w, h);
         }
 
-        void SetHibernate(RE::StaticFunctionTag*, std::int32_t view, std::int32_t idleMs)
+        void SetHibernate(std::int32_t view, std::int32_t idleMs)
         {
             if (idleMs >= 0 && ScriptMayDrive(view, "SetHibernate"))
                 Api4::SetViewHibernate(static_cast<ViewId>(view), static_cast<std::uint32_t>(idleMs));
         }
 
         // 0.31.0: freeze the world behind the view while it holds UI mode paused (see SetViewFreezeWorld).
-        bool SetFreezeWorld(RE::StaticFunctionTag*, std::int32_t view, bool freeze)
+        bool SetFreezeWorld(std::int32_t view, bool freeze)
         {
             if (!ScriptMayDrive(view, "SetFreezeWorld")) return false;
             return Api4::SetViewFreezeWorld(static_cast<ViewId>(view), freeze) == Result::Ok;
@@ -405,18 +404,18 @@ namespace Magelight::Papyrus {
 
         // 0.31.0: one state of the view's own cursor ("arrow", "pointer", "text"); imagePath relative to the view's
         // folder (no absolute path from a script), "" clears the state, "none" (arrow) = the page draws its own.
-        bool SetCursor(RE::StaticFunctionTag*, std::int32_t view, RE::BSFixedString state, RE::BSFixedString imagePath,
+        bool SetCursor(std::int32_t view, const std::string& state, const std::string& imagePath,
                        float hotX, float hotY, std::int32_t height, bool press)
         {
             if (!ScriptMayDrive(view, "SetCursor")) return false;
-            const std::string st = Lower(Str(state));
+            const std::string st = Lower(state);
             int idx = -1;
             if (st == "arrow" || st == "default") idx = 0;
             else if (st == "pointer" || st == "hand") idx = 1;
             else if (st == "text") idx = 2;
-            const std::string path = Str(imagePath);
+            const std::string path = imagePath;
             if (idx < 0) {
-                RefuseOnce("SetCursor|state|" + st, "SetCursor(view " + std::to_string(view) + ", '" + Str(state) +
+                RefuseOnce("SetCursor|state|" + st, "SetCursor(view " + std::to_string(view) + ", '" + state +
                            "') refused - the state is \"arrow\", \"pointer\" or \"text\"");
                 return false;
             }
@@ -437,7 +436,7 @@ namespace Magelight::Papyrus {
         }
 
         // 0.31.0: every state of the view's own cursor cleared (back to the mod's default or the host cursor).
-        void ClearCursor(RE::StaticFunctionTag*, std::int32_t view)
+        void ClearCursor(std::int32_t view)
         {
             if (ScriptMayDrive(view, "ClearCursor")) Api4::SetViewCursor(static_cast<ViewId>(view), nullptr);
         }
@@ -445,13 +444,13 @@ namespace Magelight::Papyrus {
         // 1.11.0: the view's row in the host's mod list (MagelightLauncher.h). iconPath is relative to the view's
         // folder, as SetCursor's image. openEvent: the list closes and Magelight_LauncherOpen asks the script to open
         // the view, instead of the host opening it.
-        bool SetLauncherEntry(RE::StaticFunctionTag*, std::int32_t view, RE::BSFixedString title, RE::BSFixedString iconPath,
+        bool SetLauncherEntry(std::int32_t view, const std::string& title, const std::string& iconPath,
                               bool pauseGame, bool openEvent)
         {
             if (!ScriptMayDrive(view, "SetLauncherEntry")) return false;
             const ViewId id = static_cast<ViewId>(view);
             const std::string what = "SetLauncherEntry(view " + std::to_string(view) + ")";
-            const std::string icon = Str(iconPath);
+            const std::string icon = iconPath;
             std::string iconAbs;
             if (!icon.empty()) {
                 std::filesystem::path file;
@@ -472,7 +471,7 @@ namespace Magelight::Papyrus {
             MAGELIGHT_API::LauncherEntryDesc d{};
             d.size = sizeof(d);
             d.flags = pauseGame ? MAGELIGHT_API::kLauncherFlagPause : 0;
-            const std::string text = Str(title);
+            const std::string text = title;
             d.title = text.c_str();
             d.iconPath = iconAbs.empty() ? nullptr : iconAbs.c_str();
             if (openEvent) {
@@ -485,27 +484,27 @@ namespace Magelight::Papyrus {
             return false;
         }
 
-        void ClearLauncherEntry(RE::StaticFunctionTag*, std::int32_t view)
+        void ClearLauncherEntry(std::int32_t view)
         {
             if (ScriptMayDrive(view, "ClearLauncherEntry")) Api4::SetViewLauncherEntry(static_cast<ViewId>(view), nullptr);
         }
 
         // 0.29.0: a UI sound through the game's audio — see PlayUISound.
-        void PlaySound(RE::StaticFunctionTag*, std::int32_t view, RE::BSFixedString name)
+        void PlaySound(std::int32_t view, const std::string& name)
         {
             GameTask::Scope pumpScope;   // a main-thread native (MagelightGameTask.h)
             if (name.c_str() && *name.c_str() && ScriptMayDrive(view, "PlaySound"))
                 Api4::PlayUISound(static_cast<ViewId>(view), name.c_str());
         }
 
-        bool BindHotkey(RE::StaticFunctionTag*, std::int32_t view, std::int32_t dxScancode, std::int32_t action)
+        bool BindHotkey(std::int32_t view, std::int32_t dxScancode, std::int32_t action)
         {
             if (dxScancode < 0 || action < 0 || !ScriptMayDrive(view, "BindHotkey")) return false;
             return Api4::BindHotkey(static_cast<ViewId>(view), static_cast<std::uint32_t>(dxScancode),
                                     static_cast<std::uint32_t>(action)) == Result::Ok;
         }
 
-        bool RegisterListener(RE::StaticFunctionTag*, std::int32_t view, RE::BSFixedString name)
+        bool RegisterListener(std::int32_t view, const std::string& name)
         {
             if (name.empty() || !ScriptMayDrive(view, "RegisterListener")) return false;
             const ViewId id = static_cast<ViewId>(view);
@@ -513,23 +512,23 @@ namespace Magelight::Papyrus {
             return Magelight::RegisterJSListenerEx(id, name.c_str(), &JsToPapyrus, NameHandle(name.c_str()));
         }
 
-        RE::BSFixedString GetLastError(RE::StaticFunctionTag*, RE::BSFixedString modId)
+        std::string GetLastError(const std::string& modId)
         {
-            const ModId mod = Api4::FindMod(Str(modId).c_str());
+            const ModId mod = Api4::FindMod(modId.c_str());
             return mod ? Api4::LastErrorText(mod).c_str() : "";
         }
 
         // "file" or "loopback" for a script-owned mod (registered here if it
         // is not yet); internet reach ("any") is a plugin's call.
-        bool SetNetworkPolicy(RE::StaticFunctionTag*, RE::BSFixedString modId, RE::BSFixedString policy)
+        bool SetNetworkPolicy(const std::string& modId, const std::string& policy)
         {
-            const std::string slug = Str(modId);
-            const std::string p = Lower(Str(policy));
+            const std::string slug = modId;
+            const std::string p = Lower(policy);
             NetworkPolicy np = NetworkPolicy::FileOnly;
             if (p == "loopback") {
                 np = NetworkPolicy::LoopbackOnly;
             } else if (p != "file") {
-                RefuseOnce("SetNetworkPolicy|policy|" + slug + "|" + p, "SetNetworkPolicy('" + slug + "', '" + Str(policy) +
+                RefuseOnce("SetNetworkPolicy|policy|" + slug + "|" + p, "SetNetworkPolicy('" + slug + "', '" + policy +
                            "') refused — a script may choose \"file\" or \"loopback\"; internet reach needs the mod's DLL");
                 return false;
             }
@@ -537,54 +536,6 @@ namespace Magelight::Papyrus {
             return mod && Api4::SetNetworkPolicy(mod, np) == Result::Ok;
         }
 
-        bool RegisterFuncs(RE::BSScript::IVirtualMachine* vm)
-        {
-            if (!vm) return false;
-            int registered = 0;
-            const auto reg = [&](std::string_view name, auto fn) {
-                vm->RegisterFunction(name, kScript, fn);
-                ++registered;
-            };
-            reg("GetVersion", GetVersion);
-            reg("GetVersionString", GetVersionString);
-            reg("IsReady", IsReady);
-            reg("RegisterMod", RegisterMod);
-            reg("CreateView", CreateView);
-            reg("FindView", FindView);
-            reg("DestroyView", DestroyView);
-            reg("ShowView", ShowView);
-            reg("IsVisible", IsVisible);
-            reg("RequestUIMode", RequestUIMode);
-            reg("ReleaseUIMode", ReleaseUIMode);
-            reg("IsUIModeActive", IsUIModeActive);
-            reg("GetUIModeView", GetUIModeView);
-            reg("ReloadView", ReloadView);
-            reg("Call", Call);
-            reg("Eval", Eval);
-            reg("EvalAsync", EvalAsync);
-            reg("BindHotkey", BindHotkey);
-            reg("SetCutout", SetCutout);
-            reg("SetHibernate", SetHibernate);
-            reg("SetFreezeWorld", SetFreezeWorld);
-            reg("SetCursor", SetCursor);
-            reg("ClearCursor", ClearCursor);
-            reg("RegisterListener", RegisterListener);
-            reg("GetLastError", GetLastError);
-            reg("PlaySound", PlaySound);
-            reg("SetNetworkPolicy", SetNetworkPolicy);
-            reg("LogMemoryUsage", LogMemoryUsage);
-            reg("SetLauncherEntry", SetLauncherEntry);
-            reg("ClearLauncherEntry", ClearLauncherEntry);
-            SKSE::log::info("Magelight[papyrus]: {} natives registered on script '{}'", registered, kScript);
-            return true;
-        }
-
-    }  // namespace
-
-    void Register()
-    {
-        if (auto* papyrus = SKSE::GetPapyrusInterface()) papyrus->Register(RegisterFuncs);
-        else SKSE::log::warn("Magelight[papyrus]: no Papyrus interface — script natives unavailable");
-    }
+    }  // namespace Natives
 
 }  // namespace Magelight::Papyrus

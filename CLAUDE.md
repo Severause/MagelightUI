@@ -25,6 +25,10 @@ src/MagelightDevWatch.cpp   devMode hot reload (folder watchers -> ReloadView)
 src/MagelightFonts.cpp      the font loader: wraps the SDK's Windows loader (compiled in) with a last resort that always loads (src/fonts: DejaVu Sans, an RCDATA resource)
 src/MagelightVR.h           the VR presenter's interface to the host (docs/VR_PRESENTER.md)
 src/MagelightVR/            the VR presenter: Runtime, Overlays, Laser, Input, Bindings, Lifecycle; State.h = the state they share and its rules
+src/Game.h                  the game under the host, in types that name no engine; each plugin links one implementation
+src/skyrim/                 Skyrim's side of it: Engine.h (CommonLibSSE-NG), Game.cpp, Controls.cpp, and the Engine*.inl sections src/Magelight.cpp includes (the engine menus, the Cursor Menu hooks, the sinks, the keyboard poll)
+fallout4/                   the Fallout 4 host (F4SE, CommonLibF4RD): the same src/ files with its own Game.cpp, Engine*.inl, Plugin.cpp and NoVR.cpp (docs/FALLOUT4.md)
+cmake/cross/                cross-building on Linux with clang-cl against an xwin splat (CMakePresets.json: linux-clang-cl); tools/stage.py stages the result
 src/GamepadCore.h           the gamepad layer's rules (1.6.0): who holds the pad, dead zones, repeat, held buttons, the keys style, the page packet; engine-free
 src/PathTextCore.h          paths as text: every std::string path is UTF-8 (FromUtf8 / ToUtf8, ToFileUrl, what the file system is asked for); never path(std::string) or path::string()
 src/GamepadScript.h         the page core's gamepad helper, window.magelight.gamepad (focus scopes, prompts)
@@ -77,6 +81,7 @@ tools/pageroot-test/        src/PageRootCore.h's containment, folder rules and d
 tools/a11y-test/            src/A11yCore.h's rules, then the page core's reader in Ultralight's WebKit (build.bat); ingame/ = MgA11yTest, a listener that logs every message (-DMG_TEST_PLUGINS=ON, README)
 tools/pagethread-test/      src/PageThreadCore.h: Decide, a replaced d3d11/dxgi, the handoff (no page frame dropped, the game thread never waits, a stuck page included), OwnedMutex released after a fault; src/CxxThrowCore.h: a thrown exception named and stopped at a mod's call, a fault not (build.bat)
 tools/load-test/            MgLoadTest, the in-game load kit for pageThread off and on (package.ps1 zips it; README has the protocol)
+tools/stage-load/           the staged Skyrim host loaded with no game and no runtime, under Wine: check_stage.ps1's last check for a Linux cross-build (check.py)
 docs/                       MANIFEST.md, CPP.md, SDK.md, PAPYRUS.md, VR_PRESENTER.md
 build.ps1                   build → C:\b\mgl (or MG_BUILD_DIR), stage → <that>\stage (namespaced runtime patch)
 ```
@@ -354,7 +359,7 @@ a PR that touches `src/`, `api/`, `gpu/`, `build.ps1` or the SDK.
     queued under `s_viewsMutex` with the store or visibility change it reports.
 21. **The vectored exception handler never logs.** `VectoredLogger` runs before CrashLogger for
     every severe exception, a crash included: it records into `s_seenFaults` and signals
-    `s_faultEvent`, nothing else (no `SKSE::log`, no heap, no `GetModuleHandleEx`, no lock of its
+    `s_faultEvent`, nothing else (no `Log::`, no heap, no `GetModuleHandleEx`, no lock of its
     own), and never handles an exception. `DrainFaultReports` on the watchdog thread writes the
     lines. Logging from the handler could hang a crash on Magelight's own log lock.
 22. **Every View is created with `kEnableCompositor` (on).** With Ultralight 2.0's compositor
@@ -502,7 +507,9 @@ a PR that touches `src/`, `api/`, `gpu/`, `build.ps1` or the SDK.
     asked UI mode for there (or set with `SetViewMainMenu` or manifest `mainMenu`), the main thread's Present starts
     Ultralight ahead of the world (`PageThread::StartsAtMainMenu`; the page thread still owns it). The engine's own thread
     presents the first seconds of the main menu: those frames stay skipped, and a request before the main thread takes
-    over is refused (`MainMenuAskOpens`, `s_mainPresenting`). A page thread refused after such a request ends UI mode
+    over is refused (`MainMenuAskOpens`, `s_mainPresenting`). In the game a request between the world being ready and
+    the renderer up goes on the same way (`InGameAskOpens`); before the world, during a load or before the main thread
+    presents it is refused. A page thread refused after such a request ends UI mode
     (FrameWork), since nothing would draw. The carrier stays closed there (`SyncOverlayMenu`), so frames draw at Present
     (`ChooseCompositeTarget`), or in the UI pass in engine mode. A view that is not one neither loads nor shows until the
     first in-game frame (`s_viewsReleased`, `ViewShows`) and is not drawn or hit-tested over a return to the main menu.

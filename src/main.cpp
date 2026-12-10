@@ -11,18 +11,15 @@
 // API tables are MagelightApiExport.cpp.
 
 #include <SKSE/SKSE.h>
-#include <spdlog/sinks/base_sink.h>
 
-#include <share.h>
 
-#include <cstdio>
 #include <filesystem>
 #include <format>
-#include <mutex>
 #include <stdexcept>
 
 #include "Magelight.h"
 #include "MagelightGameTask.h"
+#include "MagelightLog.h"
 #include "MagelightPapyrus.h"
 #include "MagelightSysInfo.h"
 
@@ -38,30 +35,6 @@ SKSEPluginInfo(
     .MinimumSKSEVersion = { 2, 0, 0, 0 }
 )
 
-// A file sink opened by its wide path. spdlog's file sinks take a narrow name and open it through the ANSI code page,
-// and path::string() throws for a profile folder that code page cannot spell, which ended the game below.
-class WideFileSink final : public spdlog::sinks::base_sink<std::mutex>
-{
-public:
-    explicit WideFileSink(const std::filesystem::path& path) : m_file(_wfsopen(path.c_str(), L"wb", _SH_DENYNO))
-    {
-        if (!m_file) throw std::runtime_error("cannot open " + Magelight::SysInfo::ForLog(path));
-    }
-    ~WideFileSink() override { std::fclose(m_file); }
-
-protected:
-    void sink_it_(const spdlog::details::log_msg& msg) override
-    {
-        spdlog::memory_buf_t buf;
-        formatter_->format(msg, buf);
-        std::fwrite(buf.data(), 1, buf.size(), m_file);
-    }
-    void flush_() override { std::fflush(m_file); }
-
-private:
-    std::FILE* m_file;
-};
-
 static void InitializeLogging()
 {
     std::filesystem::path logPath;
@@ -75,14 +48,7 @@ static void InitializeLogging()
     }
 
     try {
-        auto sink = std::make_shared<WideFileSink>(logPath);
-        auto log = std::make_shared<spdlog::logger>("global log", std::move(sink));
-        // Info by default (Magelight.json "logLevel" changes it); every line is flushed, so a crash keeps it.
-        log->set_level(spdlog::level::info);
-        log->flush_on(spdlog::level::trace);
-        spdlog::set_default_logger(std::move(log));
-        // The thread id makes the one-thread rules (invariants 1 and 2) checkable from a log.
-        spdlog::set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%L] [%t] %v");
+        Magelight::Log::Open(logPath);
     } catch (const std::exception& e) {
         SKSE::stl::report_and_fail(std::format("Magelight: failed to create log file: {}", e.what()));
     }
@@ -126,20 +92,26 @@ static void OnSKSEMessage(SKSE::MessagingInterface::Message* msg)
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
     InitializeLogging();
-    SKSE::log::info("{} v{} loading (built {} {})", PLUGIN_NAME, PLUGIN_VERSION, __DATE__, __TIME__);
+    Magelight::Log::info("{} v{} loading (built {} {})", PLUGIN_NAME, PLUGIN_VERSION, __DATE__, __TIME__);
 
     // false: CommonLib's own log setup would reopen (truncate) Magelight.log and replace the logger above.
     SKSE::Init(a_skse, false);
     Magelight::Papyrus::Register();   // before the runtime check: scripts must always find their natives
 
     Magelight::InstallCrashTelemetry();
-    Magelight::SysInfo::LogPlatform(a_skse);
+    {
+        const char* flavour = REL::Module::IsVR() ? "VR" : REL::Module::IsAE() ? "AE" : "SE";
+        // Packed like the game's own version (8.8.12.4 bits, REL::Version::pack).
+        const auto v = REL::Version::unpack(a_skse->SKSEVersion());
+        Magelight::SysInfo::LogPlatform(std::format("Skyrim {} {}, SKSE {}.{}.{}", flavour,
+                                                    REL::Module::get().version().string("."), v.major(), v.minor(), v.patch()));
+    }
 
     // Load the Ultralight runtime DLLs from Data/SKSE/Plugins/Magelight/ NOW,
     // before any delay-loaded import fires. If the runtime is missing the
     // plugin stays loaded but inert (logged), rather than taking SKSE down.
     if (!Magelight::PreloadRuntime()) {
-        SKSE::log::error("Magelight: Ultralight runtime unusable (see above) — overlay disabled this session");
+        Magelight::Log::error("Magelight: Ultralight runtime unusable (see above) — overlay disabled this session");
         return true;
     }
 
@@ -148,6 +120,6 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
         messaging->RegisterListener(OnSKSEMessage);
     }
 
-    SKSE::log::info("Magelight: loaded; awaiting kDataLoaded to install the Present hook");
+    Magelight::Log::info("Magelight: loaded; awaiting kDataLoaded to install the Present hook");
     return true;
 }

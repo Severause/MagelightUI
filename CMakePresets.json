@@ -1,0 +1,27 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "linux-clang-cl",
+      "displayName": "Release, cross-built on Linux with clang-cl against an xwin splat",
+      "description": "Needs VCPKG_ROOT and MAGELIGHT_XWIN (the xwin splat's folder); clang-cl, lld-link and llvm-rc on PATH",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/skyrim",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+        "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/cmake/cross/clang-cl-xwin.cmake",
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/cmake/cross/triplets",
+        "VCPKG_OVERLAY_PORTS": "${sourceDir}/cmake/cross/ports",
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-clangcl",
+        "VCPKG_HOST_TRIPLET": "x64-linux"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "linux-clang-cl",
+      "configurePreset": "linux-clang-cl"
+    }
+  ]
+}
