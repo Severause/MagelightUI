@@ -4272,7 +4272,12 @@ namespace Magelight {
             s_runtimeReady.load() && s_hookInstalled.load() && MainMenuPagesAvailable(), s_mainMenuOpen.load(),
             s_mainPresenting.load(), s_renderDead.load());
         if (mainMenuAsk) SetViewMainMenu(uiView, true);
-        if (on && !s_rendererUp.load() && !mainMenuAsk) {
+        // The same in the game: a request in the frames between the world being ready and the renderer up (a mod that
+        // opens its page as play begins) goes on.
+        const bool inGameAsk = on && PageThread::InGameAskOpens(
+            s_runtimeReady.load() && s_hookInstalled.load(), s_worldReady.load(), s_loadingMenuOpen.load(),
+            s_mainPresenting.load(), s_renderDead.load());
+        if (on && !s_rendererUp.load() && !mainMenuAsk && !inGameAsk) {
             // No renderer = nothing to show: entering UI mode here would only
             // suspend the game's controls over an empty screen (field
             // 2026-09-03, the missed-kNewGame session). Refuse, loudly.
