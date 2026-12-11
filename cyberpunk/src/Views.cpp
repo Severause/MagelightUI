@@ -46,7 +46,7 @@ struct Cmd {
     std::string channel, text;
 };
 
-// Leaked on purpose (Views.h): no static destructor may reach Ultralight.
+// Leaked on purpose: no static destructor may reach Ultralight. The page thread empties them at unload.
 auto& g_renderer = *new ultralight::RefPtr<ultralight::Renderer>();
 auto& g_views = *new std::vector<View>();   // page thread only
 auto& g_sessions = *new std::map<std::string, ultralight::RefPtr<ultralight::Session>>();
@@ -59,6 +59,7 @@ std::mutex g_cmdMutex;
 auto& g_cmds = *new std::vector<Cmd>();
 std::atomic<int> g_screenW{1920}, g_screenH{1080};
 std::atomic<bool> g_stop{false}, g_started{false};
+std::atomic<bool> g_threadLive{false};   // the page thread runs and still holds Ultralight
 
 std::string Utf8(const ultralight::String& s) {
     const auto& u = s.utf8();
@@ -332,6 +333,7 @@ void ThreadMain(fs::path pluginDir, fs::path modsRoot, std::vector<manifest::Vie
     g_renderer = platform::CreateRenderer(pluginDir, modsRoot);
     if (!g_renderer) {
         Log("views: Renderer::Create failed, no pages this session");
+        g_threadLive = false;
         return;
     }
     int sw = g_screenW, sh = g_screenH;
@@ -368,7 +370,13 @@ void ThreadMain(fs::path pluginDir, fs::path modsRoot, std::vector<manifest::Vie
         if (const auto now = std::chrono::steady_clock::now(); next < now) next = now;   // after a stall, no catch-up burst
         std::this_thread::sleep_until(next);
     }
-    Log("views: thread stopped");   // the renderer stays, never destroyed
+    // Released here, while the process can still start threads: left to Magelight1's DLL_PROCESS_DETACH at exit, the
+    // first free asks bmalloc for its scavenger thread, which ExitProcess refuses, and bmalloc traps (ud2 in MgWCore).
+    for (auto& v : g_views) v.ul = nullptr;
+    g_sessions.clear();
+    g_renderer = nullptr;
+    Log("views: thread stopped, Ultralight released");
+    g_threadLive = false;
 }
 
 // A page stuck in a script stalls the page thread: past the cap a script's messages to pages are dropped, never
@@ -388,10 +396,19 @@ void Queue(Cmd c) {
 
 void Start(const fs::path& pluginDir, const fs::path& modsRoot, std::vector<manifest::ViewSpec> specs) {
     launcher::Prepare(pluginDir, specs);
+    g_threadLive = true;
     std::thread(ThreadMain, pluginDir, modsRoot, std::move(specs)).detach();
 }
 
 void Stop() { g_stop = true; }
+
+void Shutdown() {
+    Stop();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (g_threadLive.load() && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    if (g_threadLive.load()) Log("views: the page thread did not stop in 5 s, Ultralight left to process exit");
+}
 
 void SetScreen(int width, int height) {
     g_screenW = width;
