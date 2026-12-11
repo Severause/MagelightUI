@@ -46,8 +46,8 @@ A mod's script drives its views and hears its pages:
 - hooks `GpuApi::Present` (hash `2468877568`) and draws every shown page there, in layer order, then the cursor, with
   its own D3D12 command list on the game's direct queue (`src/Compositor.cpp`): PRESENT -> RENDER_TARGET -> PRESENT;
 - runs Ultralight's CPU renderer for every view on a thread of its own (`src/Views.cpp`): the game presents from
-  many threads, so the Present hook only takes the newest images. Ultralight is never destroyed (its destructor
-  deadlocks the game's exit under the loader lock), and the DLL pins itself;
+  many threads, so the Present hook only takes the newest images. Ultralight is released at plugin unload, on that
+  thread, never at process exit (docs/CYBERPUNK.md 3.4), and the DLL pins itself;
 - hooks `InputSystemWin32Game::MessageProc` (hash `1696011280`, `src/Input.cpp`): a HUD view's hotkey shows or hides
   it; any other view's hotkey opens UI mode on it, where the raw mouse and keys go to the pages and the game never
   sees them. The pointer goes to the topmost view under it; Escape or the hotkey again closes UI mode, and while it
