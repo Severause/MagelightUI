@@ -99,6 +99,10 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
   uses the learned one). It applies while Magelight moves the cursor itself, which the log reports as
   `MenuCursor stalled under mouse input`.
 
+- **Typing with an IME no longer leaves parts of a page deaf to the mouse.** After a composition (Chinese, Japanese
+  or Korean input), layers a page had marked click-through caught the mouse and blocked whatever lay under them:
+  no hover, click or wheel there until the page reloaded. Each composition left one more style sheet behind that
+  forced `pointer-events: auto` on every element. Found and fixed by simonlsp.
 ### How it works
 
 - The learned cursor scale took the distance the game's cursor travelled while no page held the mouse as one mouse
