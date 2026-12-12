@@ -29,6 +29,7 @@ src/GamepadCore.h           the gamepad layer's rules (1.6.0): who holds the pad
 src/PathTextCore.h          paths as text: every std::string path is UTF-8 (FromUtf8 / ToUtf8, ToFileUrl, what the file system is asked for); never path(std::string) or path::string()
 src/GamepadScript.h         the page core's gamepad helper, window.magelight.gamepad (focus scopes, prompts)
 src/PageThreadCore.h        the page thread's rules (1.7.0): when it may run (Decide), the handoff of page frames to the game thread, OwnedMutex (a faulting page thread gives back its locks)
+src/CursorScaleCore.h       the drawn cursor while a game menu stops the game's own: the learned pixels per mouse count, the takeover, what a page taking the mouse forgets, Magelight.json "cursorScale" (std only)
 src/LowMemoryCore.h         the low-memory guard's rules (1.8.0): what a page needs to open, the guard's floor and hysteresis, the page files' growth, the setting's clamp; the clock a hibernate budget runs from (1.10.0: a view never shown counts from `MlView::paintableAt` unless it prepaints, one such release per frame in `HibernateIdleViews`)
 src/FocusShareCore.h        focus sharing's rules (1.9.0): which view a press moves the keyboard to, when it goes back
 src/HitTestCore.h           content hit testing's rules (1.9.2): which view under the pointer takes it, which pages are asked, the cursor's rule, the page function
@@ -69,6 +70,7 @@ tools/stack-test/           MgStackTest (the in-game stack tests, package.ps1 zi
 tools/deferred-test/        the GPU driver on the page thread's deferred context against the immediate context, byte for byte, MSAA, WARP's emulated lists, a View freed while held; then the async path (`--mode async`, contract 4; a `MgGpu_AsyncPurge` halfway, contract 5) against the immediate context, with and without a budget (build.bat)
 tools/bench-test/            what a page costs per frame through MagelightGPU.dll, for comparing two SDK builds: bench.cpp, run.ps1 (both builds, alternating passes), compare.py
 tools/polledkeys-test/      src/PolledKeysCore.h's rule for the key reads a page lets through, its list checks and the manifest's key names (build.bat)
+tools/cursorscale-test/     src/CursorScaleCore.h's learning, takeover and re-entry rules (build.bat)
 tools/lowmemory-test/       src/LowMemoryCore.h's needs, floor, hysteresis, growth room and setting clamp, the video-memory guard, ReleasedMayReload and hibernation's clock (build.bat)
 tools/mainthread-test/      src/MainThreadCore.h's decision and its run of foreign frames (build.bat)
 tools/focusshare-test/      src/FocusShareCore.h's press and settle rules (build.bat)

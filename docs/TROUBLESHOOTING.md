@@ -384,6 +384,15 @@ failed image shows Magelight's cursor instead. In VR the laser keeps its dot; wi
 `vr.cursorDot` `false` it shows the mod's image. If another cursor or a menu draws over
 Magelight's, see "Something draws over the page or its cursor".
 
+## The cursor is too slow or too fast over one page
+
+Over most pages the cursor is the game's own and moves at the game's speed. When a game menu above the page stops
+the game's cursor (the log says `MenuCursor stalled under mouse input — integrating raw deltas (scale N)`),
+Magelight moves the drawn cursor itself at the speed it learned from the game's menus, `N` pixels per mouse count.
+Before 1.11.1 that speed rose every time the page gave the mouse to a game menu and took it back (`scale` 2.35,
+3.50, 4.47 ... in the log); it now stays. To choose the speed yourself, set `"cursorScale"` in `Magelight.json`
+(see the table below): the log line then says `set by cursorScale`.
+
 ## Something draws over the page or its cursor
 
 In the UI-pass composite (`composite` `ui`, or `auto` behind an upscaler or a swapchain wrapper)
@@ -515,6 +524,7 @@ that is not valid JSON (a comment, a trailing comma) is ignored whole: the log s
 | `cursorForce`, `modCursors` | `false`, `true` | 0.31.0: mods may bring their own cursor. `cursorForce` `true` shows yours (your `cursorFile`, else the drawn cursor) everywhere, over every mod's cursor and over pages that hide the pointer. `modCursors` `false` ignores mods' cursor images and colours (0.31.1), but a page that draws its own pointer still hides yours. See "The cursor looks different over one mod, or disappears" |
 | `loadStagger`, `loadBudgetMs` | `true`, `8` | 0.31.0: views not yet opened start loading their pages one per frame after a load, the next once the previous page is ready or failed (or 100 ms passed) and the last frame's page work took under `loadBudgetMs` (1-100), at most about a second per batch; a view being opened, or visible at creation, loads at once. `false` loads every page in the same frame, as before 0.31.0. See "Performance" |
 | `skipGameCursor` | `true` | 1.2.0: while a page holds UI mode, the game's own cursor is not drawn (its Cursor Menu's draw is skipped), so the game's Cursor Menu cannot draw over Magelight's cursor (a mod drawing a cursor of its own still can). Flat only. `false` installs nothing |
+| `cursorScale` | `0` | 1.11.1: how far the drawn cursor moves per mouse count while Magelight moves it itself, which it does when a game menu above the page stops the game's own cursor (`MenuCursor stalled under mouse input` in the log). `0` uses the speed learned from the game's menus; `0.1` to `10` sets it, a larger number being faster. No effect while the game moves its own cursor, or on VR |
 | `clipCursor` | `true` | 1.5.1: while a page holds the mouse and the game is in front, Windows' cursor is kept inside the game window, and let go on exit and on focus loss (a clip that was there before is put back). Flat only. `false` never clips |
 | `pinGameCursor` | `true` | 1.5.1: while a page holds UI mode, the game's Cursor Menu is not closed when another menu opens over the page (the engine would close it and build a new one, which a mod reading it every frame can crash on); it still closes with the page. Flat and VR. `false` installs nothing |
 | `blockPolledKeys` | `true` | 0.31.10: while a page holds UI mode, other SKSE plugins that ask Windows for the key state themselves (`GetAsyncKeyState` / `GetKeyState`) read every keyboard key as up, so typing into a page cannot fire their hotkeys. The plugin whose page it is is exempt, and from 1.8.0 a page can let named plugins or keys through (`SetViewPolledKeys`, manifest `polledKeys`). `false` installs no filter |
