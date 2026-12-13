@@ -143,7 +143,7 @@ bool LoadRuntime() {
 RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle, RED4ext::v1::EMainReason aReason,
                                         const RED4ext::v1::Sdk* aSdk) {
     if (aReason == RED4ext::v1::EMainReason::Unload) {
-        mlcp::views::Stop();
+        mlcp::views::Shutdown();
         return true;
     }
     if (aReason != RED4ext::v1::EMainReason::Load) return true;

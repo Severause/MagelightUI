@@ -38,6 +38,8 @@ struct Message {
 void Start(const std::filesystem::path& pluginDir, const std::filesystem::path& modsRoot,
            std::vector<manifest::ViewSpec> specs);
 void Stop();
+// Stop, then wait (up to 5 s) for the page thread to release Ultralight: at plugin unload, before process exit.
+void Shutdown();
 
 // The backbuffer size, from the presenting thread; views are laid out for it (1080p logical pixels, scaled).
 void SetScreen(int width, int height);

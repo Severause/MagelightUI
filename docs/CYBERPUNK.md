@@ -90,10 +90,13 @@ a page thread of its own, and the hook only takes the newest image of each page.
 
 ### 3.4 Lifetime
 
-**Ultralight is never destroyed.** Its renderer's destructor waits for its threads under the loader lock at process
-exit, and the game never exits (a hang dump showed it). The renderer, views and their globals are leaked on purpose,
-and the DLL pins itself. Its DLLs are delay-loaded from the plugin's folder, so nothing that derives from an
-Ultralight class may be built at static initialisation. They ship under Magelight's names (`Magelight1.dll`,
+**Ultralight is released at plugin unload, never at process exit.** RED4ext's Unload stops the page thread, which
+releases the views, sessions and renderer itself before it ends, and Unload waits for it (up to 5 s). Left to process
+exit, it fails both ways: the renderer's destructor waits for its threads under the loader lock and the game never
+exits (a hang dump showed it), and Magelight1's own DLL_PROCESS_DETACH frees what is left, whose first free asks
+bmalloc for its scavenger thread, which ExitProcess refuses, so bmalloc traps (ud2 in MgWCore, every quit). The
+globals that hold them are still leaked, so no static destructor reaches Ultralight, and the DLL pins itself. Its
+DLLs are delay-loaded from the plugin's folder, so nothing that derives from an Ultralight class may be built at static initialisation. They ship under Magelight's names (`Magelight1.dll`,
 `Magelight1Core.dll`, `MgWCore.dll`, invariant 3), patched into every reference at stage time by
 `cyberpunk/tools/rename_ultralight.ps1`, so another mod's stock Ultralight in the game is never ours.
 
