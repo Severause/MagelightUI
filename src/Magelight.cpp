@@ -226,9 +226,9 @@ namespace Magelight {
     static constexpr std::chrono::seconds kAsyncIdlePurge{ 30 };
     // Main-menu pages (1.7.1, page thread only). A view is one once a mod asks for UI mode on it at the main menu, or
     // calls SetViewMainMenu; that also starts Ultralight there. All of it runs on the main thread's Presents, which take
-    // over from the engine's own thread after the Main Menu opens; s_mainPresenting says they have. The carrier menu
-    // stays closed there, so frames draw at Present, or in the UI pass in engine mode. MenuSink keeps s_mainMenuOpen;
-    // s_viewsReleased turns on at the first in-game frame, when the other views load.
+    // over from the engine's own thread after the Main Menu opens; s_mainPresenting says they have. They follow the same
+    // composite target as in-game pages (the UI pass carrier or end-of-frame fallback behind wrappers/Streamline/upscalers,
+    // else Present). MenuSink keeps s_mainMenuOpen; s_viewsReleased turns on at the first in-game frame, when the other views load.
     static std::atomic<bool> s_mainMenuOpen{ false };
     // 1.11.0 Magelight.json launcher.padChord / launcher.vrChord: the chord that opens the mod list. The pad's is
     // Gamepad::Control values, button | modifier << 8, 0 = none; the VR one lives in VR::BindHostChord.
@@ -3110,8 +3110,8 @@ namespace Magelight {
             UiPassComposite();
         } else if (s_endOfFrameFallback.load() && !s_carrierOpen.load() && GetCurrentThreadId() == s_mainThreadId &&
                    s_lastUiPassFrame.load() != s_compositeFrames.load()) {
-            // Only the thread FrameWork composites on (loading screens and the main menu present from another),
-            // and only once a frame: Present bumps s_compositeFrames after this call.
+            // Only the thread FrameWork composites on (loading screens and the first frames of the main menu present
+            // from another), and only once a frame: Present bumps s_compositeFrames after this call.
             UiPassComposite(true);
         }
     }
@@ -3168,7 +3168,6 @@ namespace Magelight {
     static void SyncOverlayMenu(bool wanted)
     {
         if (!s_overlayMenuRegistered) return;
-        if (s_mainMenuOpen.load()) wanted = false;   // main-menu pages take no carrier
         if (wanted && s_renderDead.load()) return;   // FrameWork stops at render death: nothing would close it again
         auto* ui = RE::UI::GetSingleton();
         auto* q = RE::UIMessageQueue::GetSingleton();
@@ -10218,11 +10217,6 @@ float4 ps_straight(VSOut i) : SV_Target {
     };
     static CompositeTarget ChooseCompositeTarget(bool interactiveVisible)
     {
-        // Main-menu pages draw at Present, but for engine mode, where Present is not ours to draw into.
-        if (s_mainMenuOpen.load() && !s_engineComposite.load()) {
-            s_compositeFrames.fetch_add(1);
-            return {};
-        }
         SyncOverlayMenu(interactiveVisible);
         s_compositeFrames.fetch_add(1);
         const bool defer = s_engineComposite.load() || (s_overlayMenuRegistered && UiPassActive());
@@ -10383,7 +10377,13 @@ float4 ps_straight(VSOut i) : SV_Target {
                     static std::atomic<bool> s_exitPosted{ false };
                     if (!s_exitPosted.exchange(true)) {
                         SKSE::log::warn("Magelight: UI mode ended - no page can run at the main menu");
-                        GameTask::Post([]() { ForceExitUIMode(); s_exitPosted.store(false); });
+                        GameTask::Post([]() {
+                            ForceExitUIMode();
+                            if (s_overlayMenuRegistered)
+                                if (auto* q = RE::UIMessageQueue::GetSingleton())
+                                    q->AddMessage(MagelightOverlayMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+                            s_exitPosted.store(false);
+                        });
                     }
                 }
                 return;

@@ -13,6 +13,7 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 
 | Added | Gate | Feature |
 |---|---|---|
+| 1.11.1 | 11101 | Main-menu pages draw in the game's UI pass (`MagelightOverlay` / end-of-frame fallback) behind swapchain wrappers, Streamline and upscalers instead of bypassing to `Present` |
 | 1.11.0 | 11100 | The mod list: a manifest view's `"launcher"` (`true`, or `{ "title", "icon" }`) lists it in a page of the host's own that the toggle key opens while no page holds UI mode; a pick opens the view as its hotkey would; `Magelight.json` `"launcher"` (`enabled`, `hide`); `QueryCapability("launcher")` (0 when the list is off or nothing opens it). `SetViewLauncherEntry(view, desc)` lists a view a plugin created, opened by the host or by the plugin's own `open` callback; Papyrus `SetLauncherEntry` / `ClearLauncherEntry` and the `Magelight_LauncherOpen` ModEvent do the same for a script. `Magelight.json` `launcher.vrChord` / `launcher.padChord` open the list from a VR controller or a gamepad; over the main menu the list shows main-menu pages. A manifest whose `modId` is `Magelight`, the host's own, is refused |
 | 1.10.1 | — | `ModHandle` and `ViewHandle` in `MagelightUI_API.h`: other names for `ModId` and `ViewId` (the header only: no `minHost` needed) |
 | 1.10.1 | 11001 | A manifest's views join the mod of a DLL that registered its slug before Magelight read the manifests (a DLL whose name sorts before `Magelight.dll`); before, the manifest was refused |
@@ -76,7 +77,13 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 | 0.11.0 | — | Sessions / manifest docs |
 | 0.10.0 | — | API v4 (`MagelightApi4`): per-mod registration, texture images, UI mode, events |
 
-## 1.11.0 - Unreleased
+## 1.11.1 - Unreleased
+
+### Fixed
+
+- **Main-menu pages now show behind swapchain wrappers, Streamline, and upscalers (Theo's Render Pipeline, Community Shaders Streamline / DLSS-G, Skyrim Upscaler).** Previously, `ChooseCompositeTarget` and `SyncOverlayMenu` bypassed the `MagelightOverlay` UI-pass carrier and end-of-frame fallback while the Main Menu was open, forcing main-menu pages to draw onto `IDXGISwapChain::GetBuffer(0)` at `Present`. Render pipelines that composite the game's UI pass separately (such as Theo's Render Pipeline's dedicated native UI texture, or Streamline frame generation) discarded those `Present`-time draws, leaving main-menu pages invisible even though in-game pages drew normally. Main-menu pages now follow the same UI-pass / end-of-frame composite path as in-game pages; if the page thread is refused at the Main Menu, the fallback task hides `MagelightOverlay` alongside ending UI mode.
+
+## 1.11.0 - 2026-12-05
 
 ### What players notice
 
