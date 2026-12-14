@@ -284,7 +284,10 @@ page the way a browser's accessibility tree would, so a page built for the web r
 ## What a page can reach
 
 - **Files**: the `Data/Magelight/` tree, registered page folders and the host's runtime dir, nothing
-  else; the host does not keep one mod's page out of another mod's folder.
+  else; the host does not keep one mod's page out of another mod's folder. Since 1.12.0 a manifest mod's pages
+  also list and read the folders its `readFolders` key names, with `magelight.files` (SDK `host.files`):
+  read-only, by promise (`docs/MANIFEST.md`, "Reading files"). The SDK mock serves `installMock({ files })`, a
+  map of path to text.
 - **Network**: nothing by default (file-only, since 0.30.0; before that the default also let
   a page reach this machine). A mod opts in for itself: the manifest key `"network": "loopback"`,
   or Papyrus `SetNetworkPolicy(modId, "loopback")` for a mod scripts own, adds http(s) and ws(s)

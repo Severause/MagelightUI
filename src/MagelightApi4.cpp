@@ -28,6 +28,7 @@
 #include "MagelightSound.h"
 #include "MagelightVR.h"
 #include "MagelightDevWatch.h"
+#include "MagelightFiles.h"
 #include "MagelightLauncher.h"
 #include "MagelightGameTask.h"
 #include "CxxThrowCore.h"
@@ -95,6 +96,7 @@ namespace Magelight::Api4 {
             bool netChosen = false;   // SetNetworkPolicy was called: a manifest that joins the mod later keeps it
             Magelight::CursorSet cursor;   // 0.31.0: the manifest's default cursor, pushed to every view of the mod
             std::vector<std::filesystem::path> pageRoots;   // 1.9.2 AddPageRoot, Normalize'd; served at `net`
+            std::vector<std::filesystem::path> readFolders;   // 1.12.0 manifest "readFolders", relative to Data
             std::map<ViewId, ViewRec> views;
             MAGELIGHT_API::AccessibilityFn a11yFn = nullptr;   // 1.10.0 SetAccessibilityListener
             void* a11yUser = nullptr;
@@ -1246,6 +1248,8 @@ namespace Magelight::Api4 {
             const bool chord = Magelight::ListChordUsable();   // first: it loads the settings the other two read
             return Magelight::Launcher::Enabled() && (Magelight::GetToggleKey() != 0 || chord) ? 1 : 0;
         }
+        // magelight.files over a manifest's "readFolders" (1.12.0): 0 when the player turned page reads off.
+        if (n == "readfolders") return Magelight::ReadFoldersUsable() ? 1 : 0;
         if (n == "ime") return Magelight::VR::IsLive() ? 0 : 1;   // the IME attaches to text fields (0.27.0); flat only, VR has its keyboards (1.5.0)
         if (n == "loopback") return 1;      // http(s)/ws(s) to localhost|127.0.0.1 at LoopbackOnly (0.28.0; opt-in since 0.30.0; a CSP since 0.31.5)
         if (n == "csp") return 1;           // the network policy is a Content-Security-Policy written into every page (0.31.5)
@@ -1486,6 +1490,22 @@ namespace Magelight::Api4 {
         return m ? m->modId : std::string();
     }
 
+    void SetReadFolders(ModId mod, std::vector<std::filesystem::path> folders)
+    {
+        std::lock_guard<std::mutex> lk(s_mutex);
+        if (Mod* m = FindLocked(mod)) m->readFolders = std::move(folders);
+    }
+
+    bool ReadFoldersOfView(ViewId view, std::string& modId, std::vector<std::filesystem::path>& folders)
+    {
+        std::lock_guard<std::mutex> lk(s_mutex);
+        const Mod* m = FindLocked(OwnerLocked(view));
+        if (!m || m->readFolders.empty()) return false;
+        modId = m->modId;
+        folders = m->readFolders;
+        return true;
+    }
+
     namespace {
         // A hotkey must never OPEN over an engine menu, the console, or a
         // text field the game owns; closing is always allowed.
@@ -1549,7 +1569,7 @@ namespace Magelight::Api4 {
                                         "hostThemeReply", "tooltips", "scriptErrors", "pageVisibility",
                                         "keyboardCode", "auxButtons", "imeCandidates", "gamepad", "pageThread", "vrGaze", "mainMenu",
                                         "polledKeys", "focusShare", "hitTest", "pageRoot", "loadingScreen", "a11y", "uiModeView",
-                                        "launcher" };
+                                        "launcher", "readFolders" };
         std::string out = "{";
         bool first = true;
         for (const char* n : kNames) {

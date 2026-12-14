@@ -37,6 +37,8 @@ src/PageRootCore.h          page roots (1.9.2): the file system's containment te
 src/MainThreadCore.h        which thread is the game's main thread (1.11.1): the load thread, or the one the engine and the game window both name; the warning when in-game frames never reach it
 src/A11yCore.h              the accessibility channel's rules (1.10.0): which reader messages pass, the per-view rate gate, which views deliver
 src/MagelightLauncher.cpp   the mod list (1.11.0): the host's own page of the views mods listed, the toggle key's open, the hand-over to a picked view
+src/MagelightFiles.cpp      magelight.files (1.12.0): a manifest's readFolders, the page's '__files' requests, the reader thread
+src/ReadFolderCore.h        readFolders' rules: the path rules, which declared folder a request reads, the deny list, base64
 src/LauncherCore.h          the mod list's rules: a title's cleaning and limit, the hide list, the icon kinds, the order, the page's message and its pick, the chord names and rules, what is listed at the main menu (also compiled into cyberpunk/)
 src/A11yScript.h            the page core's accessibility reader, window.magelight.a11y (names, roles, states, live regions, dialogs)
 src/PageCoreScript.h        the page core every host installs: PageCore::Build composes __MAGELIGHT__, window.magelight and the parts a host has the other half of (shared with cyberpunk/)
@@ -76,6 +78,7 @@ tools/mainthread-test/      src/MainThreadCore.h's decision and its run of forei
 tools/focusshare-test/      src/FocusShareCore.h's press and settle rules (build.bat)
 tools/hittest-test/         src/HitTestCore.h's walk, cursor, mode and answer rules (build.bat)
 tools/pagecore-test/        src/PageCoreScript.h's Build: what a host with every part gets, what one with none gets, each switch's own part (build.bat)
+tools/readfolder-test/      src/ReadFolderCore.h's path rules, folder match, deny list and base64 (build.bat)
 tools/launcher-test/        src/LauncherCore.h's title, hide, icon, order, message, pick, chord and main-menu rules (build.bat)
 tools/pageroot-test/        src/PageRootCore.h's containment, folder rules and deepest root (build.bat); ingame/ = MgPageRootTest, AddPageRoot in game (-DMG_TEST_PLUGINS=ON, README)
 tools/a11y-test/            src/A11yCore.h's rules, then the page core's reader in Ultralight's WebKit (build.bat); ingame/ = MgA11yTest, a listener that logs every message (-DMG_TEST_PLUGINS=ON, README)

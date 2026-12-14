@@ -31,6 +31,39 @@ export interface PageCore {
   gamepad?: GamepadHelper;
   /** 1.10.0: the accessibility reader's page side (see `A11yHelper`); its calls do nothing while no screen reader listens */
   a11y?: A11yHelper;
+  /** 1.12.0: read-only access to the folders the mod's manifest names in `readFolders` (see `FilesHelper`) */
+  files?: FilesHelper;
+}
+
+/** One row of `files.list`. `modified` is milliseconds since 1970 (0 when unknown); a folder's `size` is 0. */
+export interface FileEntry {
+  name: string;
+  dir: boolean;
+  size: number;
+  modified: number;
+}
+
+/** What `files.stat` answers for one path. */
+export interface FileStat {
+  dir: boolean;
+  size: number;
+  modified: number;
+}
+
+/**
+ * `window.magelight.files` (host 1.12.0, `capabilities.readFolders`): list and read the files in the folders the
+ * mod's manifest names in `readFolders`. Paths are relative to the game's Data folder, with `/` or `\`. Every call
+ * returns a promise; a refusal rejects with an `Error` whose `code` says why: `unavailable` (no host, or an older
+ * one), `off` / `denied` (the player turned reads off), `not-declared`, `outside`, `bad-path`, `bad-request`,
+ * `busy` (16 requests already waiting), `not-found`, `not-a-folder`, `not-a-file`, `too-large` (a read over 8 MB),
+ * `link` (a folder link inside a declared folder) or `io`.
+ */
+export interface FilesHelper {
+  /** The folder's entries, sorted by name; `truncated` when it held more than 4096. */
+  list(path: string): Promise<{ entries: FileEntry[]; truncated: boolean }>;
+  stat(path: string): Promise<FileStat>;
+  /** The file as UTF-8 text (a byte order mark dropped, invalid bytes as U+FFFD), or as base64. */
+  read(path: string, opts?: { as?: 'text' | 'base64' }): Promise<string>;
 }
 
 /** `window.magelight.a11y` (host 1.10.0, `capabilities.a11y`). */

@@ -6,6 +6,7 @@
 #include "MagelightApi4.h"
 #include "MagelightSound.h"
 #include "MagelightManifest.h"
+#include "MagelightFiles.h"
 #include "MagelightLauncher.h"
 #include "LauncherCore.h"
 #include "MagelightDevWatch.h"
@@ -162,6 +163,8 @@ namespace Magelight {
     //   "launcher": { "enabled": true, "hide": ["ModId/viewName"],    // 1.11.0: the mod list the toggle key opens
     //                 "vrChord": { "modifier": "grip", "button": "a", "hand": "left" },      // and the chords that
     //                 "padChord": { "modifier": "leftShoulder", "button": "start" } }        // open it (none by default)
+    //   "readFolders": { "enabled": true, "deny": ["ModId"] }   // 1.12.0: manifest mods' file reads (MagelightFiles.h);
+    //                                                           // false turns them off for every mod
     //   "gamepad": { "enabled": true, "deadZone": 0.25, "exitDeadZone": 0.18, "cursorSpeed": 900,
     //                "repeatDelay": 0.35, "repeatInterval": 0.09, "glyphs": "xbox", "trace": false }
     //                         // 1.6.0: the gamepad layer for views that opt in, flat only (GamepadCore.h);
@@ -725,6 +728,30 @@ namespace Magelight {
                         SKSE::log::warn("Magelight: hotkeys['{}'] {}", hk.key(), w);
                     Api4::SetHotkeyOverride(hk.key().c_str(), code);
                 }
+            }
+            // 1.12.0 "readFolders": false | { "enabled": bool, "deny": ["ModId", ..] } - manifest mods' file reads.
+            if (auto it = j.find("readFolders"); it != j.end()) {
+                bool enabled = true;
+                std::vector<std::string> deny;
+                if (it->is_boolean()) {
+                    enabled = it->get<bool>();
+                } else if (it->is_object()) {
+                    if (auto e = it->find("enabled"); e != it->end()) {
+                        if (e->is_boolean()) enabled = e->get<bool>();
+                        else SKSE::log::warn("Magelight: readFolders.enabled ignored - it must be true or false");
+                    }
+                    if (auto d = it->find("deny"); d != it->end() && d->is_array()) {
+                        for (const auto& e : *d) {
+                            if (e.is_string()) deny.push_back(e.get<std::string>());
+                            else SKSE::log::warn("Magelight: readFolders.deny - {} ignored, an entry is a modId", e.dump());
+                        }
+                    } else if (d != it->end()) {
+                        SKSE::log::warn("Magelight: readFolders.deny ignored - it must be a list of modIds");
+                    }
+                } else {
+                    SKSE::log::warn("Magelight: readFolders ignored - it must be false or {{ \"enabled\", \"deny\" }}");
+                }
+                Files::Configure(enabled, std::move(deny));
             }
             // 1.11.0 "launcher": false | { "enabled": bool, "hide": ["ModId/viewName", ..] } - the mod list.
             if (auto it = j.find("launcher"); it != j.end()) {
@@ -1782,6 +1809,10 @@ namespace Magelight {
             OnPageHostTheme(id, arg);
             return JSValueMakeUndefined(ctx);
         }
+        if (name == "__files") {   // 1.12.0: magelight.files, a manifest mod's readFolders (MagelightFiles.h)
+            Files::OnPageRequest(id, arg);
+            return JSValueMakeUndefined(ctx);
+        }
 
         MlView::Listener l;
         {
@@ -2021,7 +2052,7 @@ namespace Magelight {
             core.capabilities = capabilities;
             core.dev = s_devMode.load();
             core.runtimeUrl = runtimeUrl;
-            core.sound = core.hostTheme = core.hitTest = core.ime = core.tooltips = core.gamepad = true;
+            core.sound = core.hostTheme = core.hitTest = core.ime = core.tooltips = core.gamepad = core.files = true;
             // The reader starts at once when an assistive plugin already listens, else it waits for '__a11y' "on".
             core.a11y = s_a11yOn.load() && !a11yHost ? PageCore::A11yStart::Started : PageCore::A11yStart::Idle;
             shims = PageCore::Build(core);
@@ -13825,6 +13856,12 @@ float4 ps_straight(VSOut i) : SV_Target {
         std::lock_guard<PageThread::OwnedMutex> lk(s_viewsMutex);
         const MlView* v = FindViewLocked(view);
         return v && v->mainMenu && !v->destroyPending;
+    }
+
+    bool ReadFoldersUsable()
+    {
+        EnsureHostSettings();
+        return Files::Enabled();
     }
 
     bool ListChordUsable()
