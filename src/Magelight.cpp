@@ -22,6 +22,7 @@
 #include "PageRootCore.h"
 #include "PageStackCore.h"
 #include "A11yCore.h"
+#include "MainThreadCore.h"
 
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
@@ -363,7 +364,8 @@ namespace Magelight {
     // render thread, and skipping frames from any other thread, is the fix.
     static std::atomic<bool> s_worldReady{ false };
     static DWORD             s_ulThreadId = 0;    // thread Ultralight was created on
-    static DWORD             s_mainThreadId = 0;  // captured at plugin load (game main thread)
+    // The game's main thread: the plugin's load thread, corrected at kDataLoaded (ResolveMainThread, MainThreadCore.h).
+    static std::atomic<DWORD> s_mainThreadId{ 0 };
     // Stall watchdog (0.28.3): the present hook stamps every frame; a thread
     // notices when the stamps stop and samples the stuck thread's stack. See
     // StallWatchdog below. Magelight.json "stallWatchdog": false disables.
@@ -4275,7 +4277,8 @@ namespace Magelight {
             // No renderer = nothing to show: entering UI mode here would only
             // suspend the game's controls over an empty screen (field
             // 2026-09-03, the missed-kNewGame session). Refuse, loudly.
-            SKSE::log::warn("Magelight: UI mode refused — renderer not initialised yet (world not ready)");
+            SKSE::log::warn("Magelight: UI mode refused — renderer not initialised yet ({})",
+                            s_worldReady.load() ? "no in-game frame on the main thread yet" : "world not ready");
             Emit(HostEvent::UIModeRefused, uiView, 0, 0, "renderer not ready");
             return;
         }
@@ -5690,11 +5693,11 @@ namespace Magelight {
 
     bool PreloadRuntime()
     {
-        // SKSEPluginLoad runs on the game's MAIN thread — the same thread that
-        // presents gameplay frames (menus/loading present from a separate
-        // render thread). Recorded here so init can target it deterministically.
-        s_mainThreadId = GetCurrentThreadId();
-        SKSE::log::info("Magelight: main thread {}", s_mainThreadId);
+        // SKSEPluginLoad usually runs on the game's main thread, the one that presents gameplay frames (menus and
+        // loading screens present from a separate render thread). Where it does not, ResolveMainThread corrects
+        // this at kDataLoaded.
+        s_mainThreadId.store(GetCurrentThreadId());
+        SKSE::log::info("Magelight: main thread {}", s_mainThreadId.load());
 
         s_runtimeDir = GameRoot() / L"Data" / L"SKSE" / L"Plugins" / L"Magelight";
         // NAMESPACED runtime (coexistence with other Ultralight-based UI mods,
@@ -10334,8 +10337,7 @@ float4 ps_straight(VSOut i) : SV_Target {
 
         // Init on the MAIN thread only. Menus and loading screens present from
         // a separate render thread; gameplay presents from the game's main
-        // loop — in both field runs the in-game present TID equals the TID
-        // that loaded the plugin (11664 in 0.3.6, 16452 in 0.3.7). Heuristics
+        // loop (s_mainThreadId, ResolveMainThread). Heuristics
         // failed twice here: kPostLoadGame fires while the loading screen is
         // still presenting (0.3.6), and that loading screen presents many
         // SECONDS of stable frames, so a stability streak passes on the wrong
@@ -10343,6 +10345,18 @@ float4 ps_straight(VSOut i) : SV_Target {
         // Taken: this frame already passed the page fiber by, so the next one starts Ultralight, as after a refusal.
         const bool onMain = tid == s_mainThreadId;
         s_mainPresenting.store(onMain);
+        // Gameplay frames that never come from the main thread mean no page can open; the log says so once, since the
+        // gate below returns before the foreign-thread warning. The loading screen's thread and this one can present at
+        // once at the ends of a load: a frame that finds the run taken skips it.
+        if (!s_renderInit && !s_renderDead.load()) {
+            static std::mutex s_foreignRunLock;
+            static MainThread::ForeignRun s_foreignRun;
+            std::unique_lock runLock(s_foreignRunLock, std::try_to_lock);
+            if (runLock.owns_lock() &&
+                s_foreignRun.Note(onMain, s_worldReady.load(), s_loadingMenuOpen.load() || s_mainMenuOpen.load(), tid))
+                SKSE::log::warn("Magelight: no page can open - in-game frames come from thread {}, not the main thread {}, "
+                                "so Ultralight never starts", tid, s_mainThreadId.load());
+        }
         if (onMain && TakePageInitFailure()) return;
         // World-ready FALLBACK (0.17.9): SKSEVR never delivered kNewGame for
         // an Alternate Perspective new game (field 2026-09-03: SKSE dispatched
@@ -10410,7 +10424,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (!warned) {
                 warned = true;
                 SKSE::log::warn("Magelight: frame on foreign thread {} (owner {}) — skipping Ultralight work",
-                    tid, s_mainThreadId);
+                    tid, s_mainThreadId.load());
             }
             return;
         }
@@ -11980,6 +11994,34 @@ float4 ps_straight(VSOut i) : SV_Target {
 
     // ── Hook install (game thread, kDataLoaded) ─────────────────────────────
 
+    // Before the Present hook exists, so no frame reads the thread while it changes. The engine's answer is
+    // Main::threadID (0x28 flat, 0x20 VR: VR's Main has one event-sink base fewer); the window's answer is the thread
+    // that created the swapchain's window. Both name the thread that runs the game's main loop.
+    static void ResolveMainThread(IDXGISwapChain* sc)
+    {
+        const DWORD load = s_mainThreadId.load();
+        DWORD engine = 0;
+        if (auto* main = RE::Main::GetSingleton()) engine = REL::RelocateMember<std::uint32_t>(main, 0x28, 0x20);
+        DWORD window = 0;
+        DXGI_SWAP_CHAIN_DESC desc{};
+        if (SUCCEEDED(sc->GetDesc(&desc)) && desc.OutputWindow) window = GetWindowThreadProcessId(desc.OutputWindow, nullptr);
+        switch (MainThread::Decide(load, engine, window)) {
+        case MainThread::Verdict::kAdopt:
+            s_mainThreadId.store(engine);
+            SKSE::log::warn("Magelight: main thread is {}, not {} (the thread the plugin was loaded on): the engine "
+                            "and the game window both name it", engine, load);
+            break;
+        case MainThread::Verdict::kDisagree:
+            SKSE::log::info("Magelight: main thread kept at {} (the load thread); the engine names {}, the game "
+                            "window {}", load, engine, window);
+            break;
+        case MainThread::Verdict::kKeep:
+            if (engine == 0 || window == 0)
+                SKSE::log::info("Magelight: main thread kept at {} (engine {}, window {})", load, engine, window);
+            break;
+        }
+    }
+
     void InstallHook()
     {
         bool expected = false;
@@ -11996,6 +12038,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             SKSE::log::error("Magelight: no swapchain — hook not installed");
             return;
         }
+        ResolveMainThread(sc);
 
         void** vtbl = *reinterpret_cast<void***>(sc);
         constexpr int kPresentSlot = 8;
