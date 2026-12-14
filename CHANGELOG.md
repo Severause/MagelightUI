@@ -90,6 +90,24 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 - **The log names the toggle key you set.** `Magelight.log` said `Page Up toggles UI mode` whatever `toggleKey` held,
   so a working rebind looked as if it had been ignored. It now says `toggle key F6 (scancode 64)` once
   `Magelight.json` has been read, or the default when there is no file.
+- **The cursor keeps its speed over a page that shares the mouse with a game menu.** Over a page that sits on a game
+  menu (a RaceMenu interface, for one), the cursor Magelight draws got faster every time the page handed the mouse
+  to that menu and took it back, until it was too fast to use. It now moves at the same speed every time: the
+  game's own, which Magelight also learns while you move the cursor in the game's menus, so such a page no longer
+  starts with a slow cursor once you have used one.
+- **`Magelight.json` `"cursorScale"`** sets that speed yourself (0.1 to 10, larger is faster; `0`, the default,
+  uses the learned one). It applies while Magelight moves the cursor itself, which the log reports as
+  `MenuCursor stalled under mouse input`.
+
+### How it works
+
+- The learned cursor scale took the distance the game's cursor travelled while no page held the mouse as one mouse
+  event's movement, which hit the 10x cap and was blended in at every return to UI mode (1.00, 2.35, 3.50, 4.47
+  ...). The host now follows the game's cursor in the game's own menus too, and learns there. The first movement
+  after a page takes the mouse or gives it back is no sample, and neither is one outside 0.1 to 10 pixels per
+  count, one that ended on the picture's border, or one with an axis the edge held still. A takeover stands when
+  the mouse changes hands with the game's cursor still stopped. The rule is `src/CursorScaleCore.h`, with
+  `tools/cursorscale-test`.
 
 ### Fixed
 

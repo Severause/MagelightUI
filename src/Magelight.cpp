@@ -12,6 +12,7 @@
 #include "MagelightCursorArt.h"
 #include "MagelightFonts.h"
 #include "MagelightSysInfo.h"
+#include "CursorScaleCore.h"
 #include "HotkeyNames.h"
 #include "TooltipCore.h"
 #include "ImeCore.h"
@@ -147,6 +148,8 @@ namespace Magelight {
     //                             // page holds UI mode (see InstallPolledKeyFilter)
     //   "skipGameCursor": true    // 1.2.0: the game's cursor is not drawn while a page holds UI mode, flat only
     //                             // (see InstallGameCursorSkip)
+    //   "cursorScale": 0          // 1.11.1: pixels per mouse count while the host moves the cursor itself (0.1..10);
+    //                             // 0 = the scale learned from the game's menus (CursorScaleCore.h)
     //   "clipCursor": true        // 1.5.1: the Windows cursor stays inside the game window while a page holds the
     //                             // mouse, flat only (see ConfineCursor)
     //   "pinGameCursor": true     // 1.5.1: the game's Cursor Menu is not closed while a page holds UI mode
@@ -377,6 +380,7 @@ namespace Magelight {
     static bool                   s_blockPolledKeys = true;   // Magelight.json; read before InstallPolledKeyFilter
     static bool                   s_skipGameCursor = true;    // Magelight.json "skipGameCursor"; read before InstallGameCursorSkip
     static std::atomic<bool>      s_clipCursorCfg{ true };    // Magelight.json "clipCursor"
+    static std::atomic<float>     s_cursorScaleCfg{ 0.0f };   // Magelight.json "cursorScale"; 0 = learned
     static bool                   s_pinGameCursor = true;     // Magelight.json "pinGameCursor"; read before InstallCursorMenuPin
     static std::atomic<int>       s_stallThresholdMs{ 1500 };
     // Staggered view loading (0.31.0, MaterializeViews): "loadStagger" and "loadBudgetMs" in Magelight.json.
@@ -838,6 +842,12 @@ namespace Magelight {
                 s_blockPolledKeys = it->get<bool>();
             if (auto it = j.find("skipGameCursor"); it != j.end() && it->is_boolean())
                 s_skipGameCursor = it->get<bool>();
+            if (auto it = j.find("cursorScale"); it != j.end() && it->is_number()) {
+                s_cursorScaleCfg.store(CursorScale::ClampFixed(it->get<float>()));
+                if (s_cursorScaleCfg.load() > 0.0f)
+                    SKSE::log::info("Magelight: cursorScale {:.2f} - the drawn cursor moves at this many pixels per "
+                                    "mouse count while the game's cursor stands still", s_cursorScaleCfg.load());
+            }
             if (auto it = j.find("clipCursor"); it != j.end() && it->is_boolean())
                 s_clipCursorCfg.store(it->get<bool>());
             if (auto it = j.find("pinGameCursor"); it != j.end() && it->is_boolean())
@@ -12226,67 +12236,61 @@ float4 ps_straight(VSOut i) : SV_Target {
     // pixels) and mouse ButtonEvents map to synthetic WM_* entries in the same
     // queue the render thread already drains.
 
-    // Cursor position source. MenuCursor is authoritative while the engine
-    // drives it — but the engine stops updating it whenever a foreign engine
-    // menu without kDontHideCursorWhenTopmost is topmost (SA's item-carrier
-    // IMenu during the live mirror: field report 2026-09-01, cursor frozen on
-    // the Outfits page). The device deltas keep arriving at the input sink
-    // regardless, so: learn the engine's delta→pixel scale while MenuCursor
-    // moves, detect a stall (deltas without movement), and integrate the raw
-    // deltas ourselves until MenuCursor moves again. Input-sink thread only.
-    static int   s_ownCursorX = 0, s_ownCursorY = 0;
-    static int   s_lastMenuX = INT_MIN, s_lastMenuY = INT_MIN;
-    static int   s_stallEvents = 0;
-    static bool  s_integrating = false;
-    static float s_deltaScale = 1.0f;                 // engine px per raw count, learned
+    // Cursor position source (CursorScaleCore.h). MenuCursor is authoritative while the engine drives it, but the
+    // engine stops updating it whenever a foreign engine menu without kDontHideCursorWhenTopmost is topmost (an
+    // item-carrier IMenu, the RaceSex Menu under a page). The device deltas keep arriving at the input sink
+    // regardless, so the host learns the engine's delta-to-pixel scale while MenuCursor moves, detects a stall
+    // (deltas without movement), and integrates the raw deltas itself until MenuCursor moves again.
+    // Input-sink thread only.
+    static CursorScale::Tracker s_cursorTrack;
+    static bool                 s_cursorHeld = false;         // a page held the mouse at the last input batch
+
+    static bool MenuCursorPos(int& mx, int& my)
+    {
+        auto* mc = RE::MenuCursor::GetSingleton();
+        if (!mc) return false;
+        const auto& rd = mc->GetRuntimeData();
+        mx = static_cast<int>(rd.cursorPosX);
+        my = static_cast<int>(rd.cursorPosY);
+        return true;
+    }
 
     static LPARAM PackCursorPos(int dx = 0, int dy = 0)
     {
         int mx = 0, my = 0;
-        if (auto* mc = RE::MenuCursor::GetSingleton()) {
-            const auto& rd = mc->GetRuntimeData();
-            mx = static_cast<int>(rd.cursorPosX);
-            my = static_cast<int>(rd.cursorPosY);
-        }
-        const bool menuMoved = (mx != s_lastMenuX || my != s_lastMenuY);
-        if (menuMoved) {
-            // Learn the scale from real movement (both axes, EMA, clamped).
-            if (s_lastMenuX != INT_MIN && (dx != 0 || dy != 0)) {
-                const float rawLen  = std::sqrt(static_cast<float>(dx * dx + dy * dy));
-                const float menuLen = std::sqrt(static_cast<float>(
-                    (mx - s_lastMenuX) * (mx - s_lastMenuX) + (my - s_lastMenuY) * (my - s_lastMenuY)));
-                if (rawLen > 0.0f && menuLen > 0.0f) {
-                    const float r = std::clamp(menuLen / rawLen, 0.1f, 10.0f);
-                    s_deltaScale = 0.85f * s_deltaScale + 0.15f * r;
-                }
-            }
-            s_lastMenuX = mx;
-            s_lastMenuY = my;
-            s_stallEvents = 0;
-            if (s_integrating) {
-                s_integrating = false;
-                SKSE::log::info("Magelight: MenuCursor moving again — engine cursor authoritative");
-            }
-            s_ownCursorX = mx;
-            s_ownCursorY = my;
-        } else if (dx != 0 || dy != 0) {
-            if (!s_integrating && ++s_stallEvents >= 12) {
-                s_integrating = true;
-                SKSE::log::info("Magelight: MenuCursor stalled under mouse input — integrating raw deltas (scale {:.2f})",
-                    s_deltaScale);
-            }
-            if (s_integrating) {
-                const int bw = s_backbufferW.load(), bh = s_backbufferH.load();
-                s_ownCursorX = std::clamp(s_ownCursorX + static_cast<int>(std::lround(dx * s_deltaScale)),
-                                          0, std::max(0, bw - 1));
-                s_ownCursorY = std::clamp(s_ownCursorY + static_cast<int>(std::lround(dy * s_deltaScale)),
-                                          0, std::max(0, bh - 1));
-            }
+        MenuCursorPos(mx, my);
+        const float fixed = s_cursorScaleCfg.load();
+        switch (CursorScale::Step(s_cursorTrack, mx, my, dx, dy, s_backbufferW.load(), s_backbufferH.load(), fixed)) {
+        case CursorScale::Edge::Moving:
+            SKSE::log::info("Magelight: MenuCursor moving again — engine cursor authoritative");
+            break;
+        case CursorScale::Edge::Stalled:
+            SKSE::log::info("Magelight: MenuCursor stalled under mouse input — integrating raw deltas (scale {:.2f}{})",
+                CursorScale::InUse(s_cursorTrack, fixed), fixed > 0.0f ? ", set by cursorScale" : "");
+            break;
+        default:
+            break;
         }
         // Mirror for the render thread's own cursor sprite.
-        s_cursorPosX.store(s_ownCursorX);
-        s_cursorPosY.store(s_ownCursorY);
-        return MAKELPARAM(static_cast<WORD>(s_ownCursorX), static_cast<WORD>(s_ownCursorY));
+        s_cursorPosX.store(s_cursorTrack.ownX);
+        s_cursorPosY.store(s_cursorTrack.ownY);
+        return MAKELPARAM(static_cast<WORD>(s_cursorTrack.ownX), static_cast<WORD>(s_cursorTrack.ownY));
+    }
+
+    // InputSink's batch: when a page takes the mouse or gives it back, the game's cursor's next movement is no sample
+    // (CursorScale::Forget), or a distance it travelled with no mouse event seen would be read as one event's.
+    static void NoteCursorHolder(bool held)
+    {
+        if (held != s_cursorHeld) CursorScale::Forget(s_cursorTrack);
+        s_cursorHeld = held;
+    }
+
+    // A mouse movement while no page holds the mouse: the game's own menus teach the scale (CursorScale::Observe).
+    static void ObserveMenuCursor(int dx, int dy)
+    {
+        int mx = 0, my = 0;
+        if (MenuCursorPos(mx, my))
+            CursorScale::Observe(s_cursorTrack, mx, my, dx, dy, s_backbufferW.load(), s_backbufferH.load());
     }
 
     // ── Gamepad layer (1.6.0, GamepadCore.h) ─────────────────────────────────
@@ -12523,6 +12527,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             GameTask::Scope pumpScope;   // posts from here go through the pump (MagelightGameTask.h)
             if (!a_events) return RE::BSEventNotifyControl::kContinue;
             const bool focused = s_focused.load() && !s_renderDead.load();
+            NoteCursorHolder(focused && !VR::IsLive());
             // While UI mode is on, keyboard button events END here: the page
             // already received the key through the window proc, and every
             // sink registered after ours (other mods' hotkeys) would
@@ -12678,6 +12683,8 @@ float4 ps_straight(VSOut i) : SV_Target {
                     const auto* mm = e->AsMouseMoveEvent();
                     QueueInput(WM_MOUSEMOVE, 0,
                         PackCursorPos(mm ? mm->mouseInputX : 0, mm ? mm->mouseInputY : 0));
+                } else if (!focused && type == RE::INPUT_EVENT_TYPE::kMouseMove && !VR::IsLive()) {
+                    if (const auto* mm = e->AsMouseMoveEvent()) ObserveMenuCursor(mm->mouseInputX, mm->mouseInputY);
                 } else if (type == RE::INPUT_EVENT_TYPE::kThumbstick) {
                     if (const auto* ts = e->AsThumbstickEvent()) {
                         const int dev = static_cast<int>(ts->GetDevice());
