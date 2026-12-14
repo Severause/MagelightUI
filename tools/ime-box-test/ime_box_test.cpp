@@ -188,6 +188,13 @@ static int RunAtScale(const std::string& tool, const std::string& bridge, const 
         surface->bitmap()->WritePNG((out + "/scale" + (scale == 1.0 ? "1" : "15") + "_case" + std::to_string(n) + ".png").c_str());
         ed->CancelComposition();
         Pump(2);
+        // The backdrop probe adopts a style sheet for one elementsFromPoint call: one left behind would keep every
+        // pointer-events:none layer of the page catching the mouse.
+        const std::string sheets = Eval(*view, "String(document.adoptedStyleSheets.length)", exc);
+        if (sheets != "0") {
+            ++failed;
+            std::printf("FAIL  scale %.1f case %d  %s adopted style sheet(s) left on the page\n", scale, n, sheets.c_str());
+        }
     }
     return failed;
 }

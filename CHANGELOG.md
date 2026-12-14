@@ -98,6 +98,10 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 - **`Magelight.json` `"cursorScale"`** sets that speed yourself (0.1 to 10, larger is faster; `0`, the default,
   uses the learned one). It applies while Magelight moves the cursor itself, which the log reports as
   `MenuCursor stalled under mouse input`.
+- **Typing with an IME no longer leaves parts of a page deaf to the mouse.** After a composition (Chinese, Japanese
+  or Korean input), layers a page had marked click-through caught the mouse and blocked whatever lay under them:
+  no hover, click or wheel there until the page reloaded. Each composition left one more style sheet behind that
+  forced `pointer-events: auto` on every element. Found and fixed by simonlsp.
 
 ### How it works
 
@@ -111,7 +115,7 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 
 ### Fixed
 
-- **Main-menu pages now show behind swapchain wrappers, Streamline, and upscalers (Theo's Render Pipeline, Community Shaders Streamline / DLSS-G, Skyrim Upscaler).** Previously, `ChooseCompositeTarget` and `SyncOverlayMenu` bypassed the `MagelightOverlay` UI-pass carrier and end-of-frame fallback while the Main Menu was open, forcing main-menu pages to draw onto `IDXGISwapChain::GetBuffer(0)` at `Present`. Render pipelines that composite the game's UI pass separately (such as Theo's Render Pipeline's dedicated native UI texture, or Streamline frame generation) discarded those `Present`-time draws, leaving main-menu pages invisible even though in-game pages drew normally. Main-menu pages now follow the same UI-pass / end-of-frame composite path as in-game pages; if the page thread is refused at the Main Menu, the fallback task hides `MagelightOverlay` alongside ending UI mode.
+- **Main-menu pages now show on render pipelines that draw the game's UI on a target of their own (Theo's Render Pipeline).** Main-menu pages were drawn at `Present`, after the game's UI pass, and such a pipeline discards what is drawn there: a main-menu page stayed invisible while every in-game page showed. Main-menu pages now draw as in-game pages do: in the game's UI pass (the `MagelightOverlay` carrier, or the end-of-frame fallback behind a wrapper) wherever in-game pages draw there, and at `Present` on a plain swapchain. If the page thread is refused at the main menu, the carrier is hidden when UI mode ends. Contributed by heathbrownkeyworks.
 
 ## 1.11.0 - 2026-12-05
 
