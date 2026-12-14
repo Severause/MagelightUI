@@ -219,6 +219,12 @@ int main()
     Check(!MainMenuAskOpens(true, false, true, false), "ask: not away from the main menu");
     Check(!MainMenuAskOpens(true, true, false, false), "ask: not before the main thread takes over Present");
     Check(!MainMenuAskOpens(true, true, true, true), "ask: not on a dead overlay");
+    Check(InGameAskOpens(true, true, false, true, false), "in game: opens the page while the renderer comes up");
+    Check(!InGameAskOpens(false, true, false, true, false), "in game: not before the host is ready");
+    Check(!InGameAskOpens(true, false, false, true, false), "in game: not before the world is ready");
+    Check(!InGameAskOpens(true, true, true, true, false), "in game: not during a load");
+    Check(!InGameAskOpens(true, true, false, false, false), "in game: not before the main thread takes over Present");
+    Check(!InGameAskOpens(true, true, false, true, true), "in game: not on a dead overlay");
     Check(ViewShowsNow(false, true, true, false), "view: a main-menu page shows at the first main menu");
     Check(ViewShowsNow(false, true, true, true), "view: and on a return to it");
     Check(ViewShowsNow(false, true, false, false), "view: and through the load");
