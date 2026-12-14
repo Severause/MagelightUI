@@ -23,6 +23,9 @@ The backend stays its OWN dynamically-loaded DLL: the host (`Magelight.dll`) tal
 in `MagelightGpuApi.h`, loads it at runtime, and falls back to the CPU surface path when it is absent.
 
 Modifications vs the SDK reference driver (marked `// MG:` in source):
+- The optional `MgGpu_AsyncProfile` export enables developer timing on its first call and takes the peak
+  operation duration and upload bytes since the preceding call. It runs under the host's presentation lock.
+  Existing contract 5 callers and drivers can omit it.
 - The driver binds to the GAME's existing device and immediate context (no device creation, no swap chains, no
   window), and creating it touches no pipeline state. Skyrim owns the device; we render offscreen.
 - **The game's pipeline state is saved and restored around every command list** (`PipelineBackup`): IA

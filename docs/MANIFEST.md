@@ -196,6 +196,11 @@ const bytes = await magelight.files.read('SKSE/Plugins/MyTool/data/icon.png', { 
   (sorted by name, `truncated` when there were more), and a view may have 16 requests waiting. Text is UTF-8 (a byte
   order mark dropped, invalid bytes read as U+FFFD); anything else, read as `base64`. The reads run on a thread of
   their own, never the game's, so a slow disk does not stall the game.
+- **File delivery (1.12.1).** The 16 requests per document include replies waiting for JavaScript. Across all
+  documents the host allows 256 requests and 64 MiB of encoded replies, plus room for small refusals. A full
+  budget rejects with `busy`. Wait for outstanding reads before retrying. File replies have a separate queue
+  from ordinary messages. Each page frame delivers up to 1 MiB across views or one larger reply. Replacing
+  or hibernating the document discards its outstanding work.
 - **Links.** A folder link (a junction or symbolic link) inside a declared folder is refused, so a page cannot be led
   out of it; the declared folder itself and a file may be links (some mod managers deploy every file as one).
 - **Refusals** reject the promise with an `Error` whose `code` says why: `unavailable` (no host, or one older than

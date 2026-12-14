@@ -18,8 +18,36 @@ export interface MockOptions {
 }
 
 export function installMock(opts: MockOptions = {}): PageCore {
-  const subs: Record<string, Array<(arg: string) => void>> = {};
-  const buf: Record<string, string[]> = {};
+  const subs: Record<string, Array<(arg: string) => void>> = Object.create(null);
+  let queue: Array<{ channel: string; arg: string; size: number }> = [];
+  const latest = new Set<string>();
+  let units = 0;
+  let warned = false;
+  function overflow() {
+    if (!warned) console.warn('[magelight] replay buffer full, dropping messages');
+    warned = true;
+  }
+  function take(channel: string): string[] {
+    const found: string[] = [];
+    queue = queue.filter(m => {
+      if (m.channel !== channel) return true;
+      units -= m.size;
+      found.push(m.arg);
+      return false;
+    });
+    return found;
+  }
+  function buffer(channel: string, arg: string) {
+    const size = channel.length + arg.length;
+    if (size > 2097152) return overflow();
+    if (latest.has(channel)) take(channel);
+    while (queue.length >= 256 || units + size > 2097152) {
+      units -= queue.shift()!.size;
+      overflow();
+    }
+    queue.push({ channel, arg, size });
+    units += size;
+  }
   const sent: Array<{ channel: string; payload: string }> = [];
 
   const info: HostInfo = {
@@ -57,9 +85,8 @@ export function installMock(opts: MockOptions = {}): PageCore {
     },
     on(channel, fn) {
       (subs[channel] ??= []).push(fn);
-      const b = buf[channel];
-      if (b) {
-        delete buf[channel];
+      const b = take(channel);
+      if (b.length) {
         // Host parity: one throwing handler does not kill the rest of the
         // buffer or propagate into the subscribe call site.
         for (const arg of b) {
@@ -77,11 +104,12 @@ export function installMock(opts: MockOptions = {}): PageCore {
       if (!s) return;
       const i = s.indexOf(fn);
       if (i >= 0) s.splice(i, 1);
+      if (!s.length) delete subs[channel];
     },
     _dispatch(channel, arg) {
       const s = subs[channel];
       if (!s || !s.length) {
-        (buf[channel] ??= []).push(arg);
+        buffer(channel, arg);
         return;
       }
       for (const fn of s) {
@@ -93,7 +121,13 @@ export function installMock(opts: MockOptions = {}): PageCore {
       }
     },
     pending(channel) {
-      return (buf[channel] ?? []).length;
+      return queue.filter(m => m.channel === channel).length;
+    },
+    replayLatest(channel, on = true) {
+      if (!on) { latest.delete(channel); return; }
+      latest.add(channel);
+      const b = take(channel);
+      if (b.length) buffer(channel, b[b.length - 1]!);
     },
     // No VR keyboard or drawn cursor in a browser: record it as a send on the host's channel.
     hostTheme(theme) {

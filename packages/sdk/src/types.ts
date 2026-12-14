@@ -23,6 +23,8 @@ export interface PageCore {
   off(channel: string, fn: (arg: string) => void): void;
   _dispatch(channel: string, arg: string): void;
   pending(channel: string): number;
+  /** Retain only the latest unobserved value on this channel. Optional on older hosts. */
+  replayLatest?(channel: string, on?: boolean): void;
   /** 0.29.0: play a UI sound through the game's audio (absent on older hosts, where `host.sound` does nothing) */
   sound?(name: string): void;
   /** 0.31.9: this view's colours for the host's VR keyboard and drawn cursor; `null` clears both (see `HostTheme`) */

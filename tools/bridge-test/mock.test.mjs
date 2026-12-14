@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import { installMock, bridge } from '../../packages/sdk/dist/index.js';
+
+globalThis.window = {};
+const core = installMock({ panel: false });
+const values = [];
+for (let i = 0; i < 3600; ++i) core._dispatch('tick', String(i));
+assert.equal(bridge.pending('tick'), 256);
+bridge.onRaw('tick', x => values.push(x))();
+assert.deepEqual(values, Array.from({ length: 256 }, (_, i) => String(3344 + i)));
+core._dispatch('tick', 'a');
+assert.equal(bridge.replayLatest('tick'), true);
+core._dispatch('tick', 'b');
+assert.equal(bridge.pending('tick'), 1);
+bridge.onRaw('tick', x => values.push(x))();
+assert.equal(values.at(-1), 'b');
+bridge.replayLatest('tick', false);
+core._dispatch('tick', 'c');
+core._dispatch('tick', 'd');
+assert.equal(bridge.pending('tick'), 2);
+core._dispatch('a', 'x'.repeat(1200000));
+core._dispatch('b', 'y'.repeat(1200000));
+assert.equal(bridge.pending('a'), 0);
+assert.equal(bridge.pending('b'), 1);
+core._dispatch('__proto__', 'special');
+assert.equal(bridge.pending('__proto__'), 1);
+console.log('Mock replay checks passed');

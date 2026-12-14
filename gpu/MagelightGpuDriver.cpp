@@ -1781,6 +1781,17 @@ namespace mggpu {
             if (texture_id) QueueExternal(ExternalOp::Kind::Unregister, texture_id, nullptr);
         }
 
+        // MG: optional devMode timings, read and written only by the serialized presenting thread.
+        double TakeProfile(uint64_t& bytes)
+        {
+            profiling_ = true;
+            bytes = peakBytes_;
+            const auto ms = peakMs_;
+            peakMs_ = 0;
+            peakBytes_ = 0;
+            return ms;
+        }
+
         // Game thread. Runs queued frames in order until none is left or the budget is spent (0 = no limit); the
         // first operation of a call always runs, and a frame the budget cut short resumes at its next operation.
         // A frame's destroys are not metered: they follow its commands at once, so no frame is left done but for
@@ -1870,6 +1881,19 @@ namespace mggpu {
             }
         }
 
+        template <typename F>
+        void RunOp(uint64_t bytes, F&& op)
+        {
+            if (!profiling_) return op();
+            const auto start = std::chrono::steady_clock::now();
+            op();
+            const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            if (ms > peakMs_) {
+                peakMs_ = ms;
+                peakBytes_ = bytes;
+            }
+        }
+
         bool RunCurrent(Budget& budget)
         {
             using Action = platform::GPUResourceAction;
@@ -1883,26 +1907,28 @@ namespace mggpu {
                         const auto& op = textures[index_];
                         if ((op.action == Action::Destroy) != destroys) continue;
                         if (!destroys && !budget.Allow(op.pixels.size)) return false;
-                        ApplyTexture(op);
+                        RunOp(destroys ? 0 : op.pixels.size, [&] { ApplyTexture(op); });
                     }
                 } else if (stage_ == kRenderBuffers || stage_ == kDestroyRenderBuffers) {
                     for (; index_ < buffers.size(); ++index_) {
                         const auto& op = buffers[index_];
                         if ((op.action == Action::Destroy) != destroys) continue;
                         if (!destroys && !budget.Allow(0)) return false;
-                        if (destroys) sync_->DestroyRenderBuffer(op.id);
-                        else sync_->CreateRenderBuffer(op.id, op.desc);
+                        RunOp(0, [&] {
+                            if (destroys) sync_->DestroyRenderBuffer(op.id);
+                            else sync_->CreateRenderBuffer(op.id, op.desc);
+                        });
                     }
                 } else if (stage_ == kGeometry || stage_ == kDestroyGeometry) {
                     for (; index_ < geometry.size(); ++index_) {
                         const auto& op = geometry[index_];
                         if ((op.action == Action::Destroy) != destroys) continue;
                         if (!destroys && !budget.Allow(op.vertices.size + op.indices.size)) return false;
-                        ApplyGeometry(op);
+                        RunOp(destroys ? 0 : op.vertices.size + op.indices.size, [&] { ApplyGeometry(op); });
                     }
                 } else if (index_ == 0 && !current_.commands().empty()) {
                     if (!budget.Allow(0)) return false;
-                    sync_->DrawCommands(current_.commands().data(), current_.commands().size());
+                    RunOp(0, [&] { sync_->DrawCommands(current_.commands().data(), current_.commands().size()); });
                 }
             }
             return true;
@@ -1949,6 +1975,9 @@ namespace mggpu {
             sync_->WriteGeometryRange(op.id, true, op.index_offset, op.indices.data(), op.indices.size);
         }
 
+        bool                                     profiling_ = false;
+        double                                   peakMs_ = 0;
+        uint64_t                                 peakBytes_ = 0;
         GPUDriverD3D11*                          sync_;
         std::unique_ptr<platform::GPUDriverAsync> recorder_;
         platform::GPUFrame                       current_;   // game thread: the frame being run, across calls
@@ -2113,6 +2142,12 @@ extern "C" {
         s.size = n;
         std::memcpy(out, &s, n);
         return 1;
+    }
+
+    double MgGpu_AsyncProfile(void* handle, std::uint64_t* uploadBytes)
+    {
+        auto* h = static_cast<MgGpuHandle*>(handle);
+        return h && h->async && uploadBytes ? h->async->TakeProfile(*uploadBytes) : 0.0;
     }
 
     int MgGpu_AsyncPurge(void* handle)

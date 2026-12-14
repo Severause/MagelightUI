@@ -37,6 +37,10 @@ for %%P in ("%~dp0pages\mixed.html" "%ROOT%\tools\desktop-harness\pages\transluc
   )
 )
 echo.
+echo == external texture retirement
+for %%M in (immediate thread async) do (
+    "%EXE%" "%UL%" "%~dp0pages\mixed.html" --gpu "%BUILD%" --mode %%M --case external || (echo FAIL: external, %%M& set /a FAILS+=1)
+)
 echo == WARP, mixed.html, msaa 4
 "%EXE%" "%UL%" "%~dp0pages\mixed.html" --gpu "%BUILD%" --mode immediate --msaa 4 --warp --out "%OUT%\a.raw" || (echo FAIL: WARP immediate run& set /a FAILS+=1)
 "%EXE%" "%UL%" "%~dp0pages\mixed.html" --gpu "%BUILD%" --mode thread --msaa 4 --warp --out "%OUT%\b.raw" || (echo FAIL: WARP thread run& set /a FAILS+=1)

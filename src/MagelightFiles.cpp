@@ -21,7 +21,6 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
-#include <map>
 #include <mutex>
 #include <set>
 #include <string>
@@ -33,6 +32,7 @@ namespace Magelight::Files {
     namespace fs = std::filesystem;
     namespace RF = Magelight::ReadFolders;
 
+    static_assert(RF::kMaxInFlight == PageCore::kFilesMaxInFlight);
     static_assert(RF::kMaxRequestBytes == PageCore::kFilesMaxRequestBytes,
                   "the page core refuses what the host would drop unanswered");
 
@@ -44,7 +44,7 @@ namespace Magelight::Files {
         std::set<std::string> s_deniedLogged;
 
         struct Job {
-            ViewId view = 0;
+            std::weak_ptr<Mailbox> replies;
             std::int64_t q = 0;
             std::string op;   // "list", "stat" or "read"
             bool base64 = false;
@@ -52,25 +52,27 @@ namespace Magelight::Files {
             fs::path folder;  // the declared folder that holds it
         };
 
-        // The reader thread's queue and each view's count of requests not yet answered. Leaf: nothing is called
-        // with it held.
+        // Leaf lock, never held over reads or delivery.
         std::mutex s_queueMutex;
         std::condition_variable s_queueCv;
         std::deque<Job> s_jobs;
-        std::map<ViewId, std::size_t> s_inFlight;
         bool s_readerStarted = false;
 
-        void Reply(ViewId view, std::int64_t q, const std::string& op, nlohmann::json body)
+        void Reply(const Job& job, nlohmann::json body)
         {
-            body["q"] = q;
-            body["op"] = op;
-            // Invalid UTF-8 in a file read as text becomes U+FFFD rather than failing the whole reply.
-            Magelight::InteropCall(view, "__files", body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+            body["q"] = job.q;
+            body["op"] = job.op;
+            auto text = body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+            if (auto box = job.replies.lock(); box && !box->Post(std::move(text))) {
+                nlohmann::json busy = { { "q", job.q }, { "op", job.op }, { "ok", false },
+                                        { "code", "busy" }, { "message", "file reply budget exhausted" } };
+                box->Post(busy.dump(), true);
+            }
         }
 
-        void Fail(ViewId view, std::int64_t q, const std::string& op, const char* code, const std::string& message)
+        void Fail(const Job& job, const char* code, const std::string& message)
         {
-            Reply(view, q, op, { { "ok", false }, { "code", code }, { "message", message } });
+            Reply(job, { { "ok", false }, { "code", code }, { "message", message } });
         }
 
         // MSVC's file_clock counts FILETIME ticks (100 ns since 1601). Converted by hand: clock_cast goes through the
@@ -121,12 +123,12 @@ namespace Magelight::Files {
             const fs::path full = data / job.rel;
             std::string message;
             if (const char* code = CheckFolders(data, job.folder, job.rel, message))
-                return Fail(job.view, job.q, job.op, code, message);
+                return Fail(job, code, message);
             const DWORD attrs = ::GetFileAttributesW(full.c_str());
-            if (attrs == INVALID_FILE_ATTRIBUTES) return Fail(job.view, job.q, job.op, "not-found", "no such file or folder");
+            if (attrs == INVALID_FILE_ATTRIBUTES) return Fail(job, "not-found", "no such file or folder");
             const bool isDir = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
             if (isDir && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) && !Same(job.rel, job.folder))
-                return Fail(job.view, job.q, job.op, "link", "the folder is a link, which a page may not follow");
+                return Fail(job, "link", "the folder is a link, which a page may not follow");
 
             std::error_code ec;
             if (job.op == "stat") {
@@ -135,10 +137,10 @@ namespace Magelight::Files {
                 st["size"] = isDir ? 0 : SizeOr0(fs::file_size(full, sizeEc), sizeEc);
                 const auto mt = fs::last_write_time(full, timeEc);
                 st["modified"] = timeEc ? 0 : UnixMs(mt);
-                return Reply(job.view, job.q, job.op, { { "ok", true }, { "stat", std::move(st) } });
+                return Reply(job, { { "ok", true }, { "stat", std::move(st) } });
             }
             if (job.op == "list") {
-                if (!isDir) return Fail(job.view, job.q, job.op, "not-a-folder", "the path names a file");
+                if (!isDir) return Fail(job, "not-a-folder", "the path names a file");
                 // Every entry up to kMaxScanned is read and sorted before the cut, so a cut listing is the first
                 // kMaxEntries by name whatever order the file system enumerates in.
                 nlohmann::json entries = nlohmann::json::array();
@@ -154,7 +156,7 @@ namespace Magelight::Files {
                     row["modified"] = timeEc ? 0 : UnixMs(mt);
                     entries.push_back(std::move(row));
                 }
-                if (ec) return Fail(job.view, job.q, job.op, "io", "the folder could not be read: " + ec.message());
+                if (ec) return Fail(job, "io", "the folder could not be read: " + ec.message());
                 std::sort(entries.begin(), entries.end(), [](const nlohmann::json& a, const nlohmann::json& b) {
                     return a["name"].get_ref<const std::string&>() < b["name"].get_ref<const std::string&>();
                 });
@@ -162,23 +164,23 @@ namespace Magelight::Files {
                     entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(RF::kMaxEntries), entries.end());
                     truncated = true;
                 }
-                return Reply(job.view, job.q, job.op,
+                return Reply(job,
                              { { "ok", true }, { "entries", std::move(entries) }, { "truncated", truncated } });
             }
             // read
-            if (isDir) return Fail(job.view, job.q, job.op, "not-a-file", "the path names a folder");
+            if (isDir) return Fail(job, "not-a-file", "the path names a folder");
             const std::uintmax_t size = fs::file_size(full, ec);
-            if (ec) return Fail(job.view, job.q, job.op, "io", "the file could not be read: " + ec.message());
+            if (ec) return Fail(job, "io", "the file could not be read: " + ec.message());
             if (size > RF::kMaxReadBytes)
-                return Fail(job.view, job.q, job.op, "too-large",
+                return Fail(job, "too-large",
                             "the file is " + std::to_string(size) + " bytes; a read takes at most " +
                                 std::to_string(RF::kMaxReadBytes));
             std::string bytes(static_cast<std::size_t>(size), '\0');
             std::ifstream in(full, std::ios::binary);
             if (!in || !in.read(bytes.data(), static_cast<std::streamsize>(bytes.size())))
-                return Fail(job.view, job.q, job.op, "io", "the file could not be read");
-            if (job.base64) return Reply(job.view, job.q, job.op, { { "ok", true }, { "data", RF::Base64(bytes) } });
-            return Reply(job.view, job.q, job.op, { { "ok", true }, { "data", std::string(RF::WithoutBom(bytes)) } });
+                return Fail(job, "io", "the file could not be read");
+            if (job.base64) return Reply(job, { { "ok", true }, { "data", RF::Base64(bytes) } });
+            return Reply(job, { { "ok", true }, { "data", std::string(RF::WithoutBom(bytes)) } });
         }
 
         void ReaderLoop()
@@ -191,13 +193,12 @@ namespace Magelight::Files {
                     job = std::move(s_jobs.front());
                     s_jobs.pop_front();
                 }
+                if (job.replies.expired()) continue;
                 try {
                     Run(job);
                 } catch (const std::exception& e) {
-                    Fail(job.view, job.q, job.op, "io", std::string("the read failed: ") + e.what());
+                    Fail(job, "io", std::string("the read failed: ") + e.what());
                 }
-                std::lock_guard lk(s_queueMutex);
-                if (auto it = s_inFlight.find(job.view); it != s_inFlight.end() && --it->second == 0) s_inFlight.erase(it);
             }
         }
 
@@ -225,63 +226,65 @@ namespace Magelight::Files {
 
     bool Enabled() { return s_enabled.load(); }
 
-    // Runs inside a JavaScript callback on the page thread, so nothing here may throw: every key is read through
-    // Text(), never json::value, which throws on a key of another type.
-    void OnPageRequest(ViewId view, const std::string& arg)
+    static void Submit(ViewId view, Job& job, const nlohmann::json& j)
     {
-        // The page core refuses a longer request itself; a hand-made one has no q to be answered by.
-        if (arg.size() > RF::kMaxRequestBytes) return;
-        const auto j = nlohmann::json::parse(arg, nullptr, false);
-        if (!j.is_object()) return;
-        const auto qi = j.find("q");
-        if (qi == j.end() || !qi->is_number_integer()) return;
-        const std::int64_t q = qi->get<std::int64_t>();
         const auto Text = [&](const char* key) {
             const auto it = j.find(key);
             return it != j.end() && it->is_string() ? it->get<std::string>() : std::string();
         };
-        const std::string op = Text("op");
+        const std::string& op = job.op = Text("op");
         if (op != "list" && op != "stat" && op != "read")
-            return Fail(view, q, op, "bad-request", "op must be \"list\", \"stat\" or \"read\"");
-        if (!Enabled()) return Fail(view, q, op, "off", "the player turned page reads off");
+            return Fail(job, "bad-request", "op must be \"list\", \"stat\" or \"read\"");
+        if (!Enabled()) return Fail(job, "off", "the player turned page reads off");
 
         std::string modId;
         std::vector<fs::path> folders;
         if (!Api4::ReadFoldersOfView(view, modId, folders))
-            return Fail(view, q, op, "not-declared", "this page's mod declares no readFolders in its manifest");
-        if (Denied(modId)) return Fail(view, q, op, "denied", "the player turned this mod's file reads off");
+            return Fail(job, "not-declared", "this page's mod declares no readFolders in its manifest");
+        if (Denied(modId)) return Fail(job, "denied", "the player turned this mod's file reads off");
 
         const std::string text = Text("path");
-        if (text.size() > RF::kMaxPathBytes) return Fail(view, q, op, "bad-path", "the path is too long");
+        if (text.size() > RF::kMaxPathBytes) return Fail(job, "bad-path", "the path is too long");
         fs::path rel;
         if (const char* why = RF::Clean(Magelight::PathText::FromUtf8(text).native(), rel))
-            return Fail(view, q, op, "bad-path", why);
+            return Fail(job, "bad-path", why);
         const int k = RF::FolderOf(folders, rel);
-        if (k < 0) return Fail(view, q, op, "outside", "the path is not inside a folder the mod's readFolders names");
+        if (k < 0) return Fail(job, "outside", "the path is not inside a folder the mod's readFolders names");
 
-        Job job;
-        job.view = view;
-        job.q = q;
-        job.op = op;
         job.base64 = Text("as") == "base64";
         job.rel = std::move(rel);
         job.folder = folders[static_cast<std::size_t>(k)];
-        bool busy = false;
         {
             std::lock_guard lk(s_queueMutex);
-            std::size_t& n = s_inFlight[view];
-            busy = n >= RF::kMaxInFlight;
-            if (!busy) {
-                ++n;
-                s_jobs.push_back(std::move(job));
-                if (!s_readerStarted) {
-                    s_readerStarted = true;
-                    std::thread(&ReaderLoop).detach();   // lives for the process
-                }
+            if (!s_readerStarted) {
+                std::thread(&ReaderLoop).detach();
+                s_readerStarted = true;
             }
+            if (s_jobs.size() >= Mailbox::kMaxPending)
+                std::erase_if(s_jobs, [](const Job& queued) { return queued.replies.expired(); });
+            s_jobs.push_back(std::move(job));
         }
-        if (busy) return Fail(view, q, op, "busy", "too many requests not yet answered; wait for some");
         s_queueCv.notify_one();
+    }
+
+    bool OnPageRequest(ViewId view, const std::string& arg, const std::shared_ptr<Mailbox>& replies) noexcept
+    {
+        if (arg.size() > RF::kMaxRequestBytes || !replies->Reserve()) return false;
+        try {
+            const auto j = nlohmann::json::parse(arg, nullptr, false);
+            const auto qi = j.find("q");
+            if (j.is_object() && qi != j.end() && qi->is_number_integer()) {
+                Job job;
+                job.replies = replies;
+                job.q = qi->get<std::int64_t>();
+                Submit(view, job, j);
+                return true;
+            }
+        } catch (...) {
+            // Thread startup, parsing and allocation failures must not cross the JS callback.
+        }
+        replies->Cancel();
+        return false;
     }
 
 }  // namespace Magelight::Files

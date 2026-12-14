@@ -88,6 +88,13 @@ to the plugin, the page uses `window.magelight.send(name, arg)` and
 `v4()->InvokeJS(view, "window.foo(...)")` or the typed `EvalJS`, and receive
 with `v4()->RegisterJSListenerEx(view, "name", cb, user)`.
 
+Use `InteropCall` to send data as a string. From 1.12.1 the host passes the channel and payload directly
+to JavaScript. The [page replay limits](SDK.md#the-page-contract-host-side) apply until a listener subscribes.
+
+For a changing texture, register once and use `UpdateTextureImage` or `InvalidateImage`. Detach every page
+reference before `UnregisterImage`. From 1.12.1 the host releases the image on its render thread and the
+async driver retires it after earlier recorded work. Previously returned URL pointers stay valid.
+
 ## The rules that bite
 
 - **Names and handles.** `modId` (`ModDesc::modId`, a manifest's `modId`, the page's `__MAGELIGHT__.modId`) is

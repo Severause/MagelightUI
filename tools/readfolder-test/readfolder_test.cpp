@@ -1,6 +1,7 @@
 // Read folders (src/ReadFolderCore.h): the path rules for a manifest's "readFolders" and a page's requests, which
 // declared folder a request reads, the player's deny list and base64. Exit 0 when every check passes.
 #include "ReadFolderCore.h"
+#include "FileReplies.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -99,6 +100,52 @@ int main()
               RF::Base64("foob") == "Zm9vYg==" && RF::Base64("fooba") == "Zm9vYmE=" && RF::Base64("foobar") == "Zm9vYmFy",
           "base64 matches RFC 4648's vectors");
     Check(RF::Base64(std::string("\xff\x00\xfe", 3)) == "/wD+", "base64 of bytes above 127 and a zero");
+
+    // The page owns reservations until delivery, even after the reader finishes.
+    using Box = Magelight::Files::Mailbox;
+    {
+        auto box = std::make_shared<Box>();
+        std::weak_ptr<Box> old = box;
+        for (std::size_t i = 0; i < RF::kMaxInFlight; ++i)
+            Check(box->Reserve() && box->Post(std::to_string(i)), "accepted and queued");
+        Check(!box->Reserve() && *box->Front() == "0", "queued replies still count against admission");
+        box->Delivered();
+        Check(box->Reserve() && *box->Front() == "1", "delivery frees exactly one slot, FIFO");
+        box->Cancel();
+        box = std::make_shared<Box>();
+        Check(old.expired() && !box->Front(), "replacing the document cancels queued and outstanding replies");
+        Check(box->Reserve() && box->Post(std::string(Box::kMaxBytes, 'x')), "encoded budget inclusive");
+        Box other;
+        Check(other.Reserve() && !other.Post("x") && other.Post("busy", true), "full budget still allows refusal");
+        other.Delivered();
+        box.reset();
+        Check(other.Reserve() && other.Post("next"), "destroying a document returns its budget");
+        other.Delivered();
+    }
+    {
+        std::vector<Box> boxes(Box::kMaxPending / RF::kMaxInFlight + 1);
+        std::size_t accepted = 0;
+        for (auto& box : boxes)
+            while (box.Reserve()) ++accepted;
+        Check(accepted == Box::kMaxPending, "bounded across documents");
+    }
+
+    {
+        Box box;
+        for (int i = 0; i < 3; ++i) {
+            box.Reserve();
+            box.Post(std::string(i == 2 ? Box::kFrameBytes + 1 : 1, 'x'));
+        }
+        std::size_t used = 0;
+        int calls = 0;
+        const auto deliver = [&](const std::string&) { ++calls; return true; };
+        Check(!box.Drain(used, deliver) && calls == 2 && used == 2, "small replies share a frame");
+        used = 0;
+        box.Drain(used, [](const std::string&) { return false; });
+        Check(!used && box.Front(), "a temporarily unavailable context keeps its reply");
+        Check(box.Drain(used, deliver) && used > Box::kFrameBytes && calls == 3 && !box.Front(),
+              "a single oversized reply makes progress");
+    }
 
     // Text.
     Check(RF::WithoutBom("\xEF\xBB\xBFhi") == "hi" && RF::WithoutBom("hi") == "hi" && RF::WithoutBom("\xEF\xBB") == "\xEF\xBB",

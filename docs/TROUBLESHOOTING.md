@@ -6,7 +6,7 @@ Everything below starts in **`Magelight.log`**, in `Documents\My Games\<game>\SK
 `OneDrive\Documents\My Games\...`. The host logs one line per view it creates, per manifest it
 reads, per page that fails to load, and per hotkey press. Read it before anything else, and copy
 it before you start the game again: each launch overwrites it. Line one names the running
-version (`Magelight v1.9.2 loading`); the lines after it name the game (SE, AE or VR, its version and
+version (`Magelight v1.12.1 loading`); the lines after it name the game (SE, AE or VR, its version and
 SKSE's), Windows (or the Wine under Proton), the CPU and RAM, and, once the game's data has loaded,
 every graphics adapter with its driver version, the one the game renders on marked. Paths in the
 log show your user folder as `%USERPROFILE%`. Each line starts with the date and time, a level
@@ -257,11 +257,15 @@ console output in a loop, costs frame time; strip console logging from release b
 By default since 1.7.0 (flat only; `"pageThread": false` turns it off) a page's script, layout, loading, prepaints
 and painting run on Magelight's own page thread instead, beside the game: the game thread only runs the GPU work the page recorded and
 draws it, and a page shows each frame one game frame later (the cursor does not lag). The log's cost line every 2 s
-then comes in two: `present cost over N frames - prelude ..., execute ..., composite ..., total avg ...` is all the
-game thread spends on pages, and `page thread over N frames - page work ..., ul.update ..., ul.render ..., total avg
-..., R frames/s` is the pages' own time, off the game's frame (a script's `requestAnimationFrame` work counts in
-`ul.render`). A page slower than the game shows as fewer page frames, never as a slower game. `tools/load-test`
-measures a page both ways.
+then comes in two. `present cost` covers the game thread's work in Magelight's timed Present section.
+`page thread` covers the page work, Update and Render, including animation callbacks inside Render.
+A busy page thread can reuse the previous page packet for several Presents. See `tools/load-test`.
+
+With `devMode` on, 1.12.1 also reports CPU p95/p99 timings by stage, covering the most recent 512 samples
+per reporting interval. The deferred UI pass has a separate draw timer. Packet age runs from the end of
+recording to the end of the timed Present section for drawn packets, including reused ones. The async queue
+snapshot follows replay. Starting with the second reporting interval the slowest async operation includes
+its upload byte count. One draw list counts as one operation. These CPU measurements exclude GPU completion.
 
 Since 1.5.0 (Ultralight 2.0, Free edition) a page animates and repaints at most 60 times a second, whatever the
 game's frame rate: its `requestAnimationFrame` callbacks, CSS animations and transitions, smooth scrolling and the

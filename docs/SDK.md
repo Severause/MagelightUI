@@ -17,18 +17,26 @@ At window-object-ready, before any page script, the host installs:
 
 ```js
 window.__MAGELIGHT__ = { version, versionNumber, viewId, modId, viewName, capabilities, dev, runtimeUrl }
-window.magelight     = { send(channel, payload), on(channel, fn) → off, off(channel, fn), pending(channel), sound(name),
+window.magelight     = { send(channel, payload), on(channel, fn) → off, off(channel, fn), pending(channel), replayLatest(channel, on), sound(name),
                          hostTheme(theme), gamepad, a11y }
 ```
 
 - **Host → page**: `InteropCall(view, channel, text)` calls `window.<channel>(text)` if the page
   defined one (the classic shim), otherwise routes into `magelight._dispatch(channel, text)`,
-  which **buffers until someone subscribes**. Nothing is lost to a late mount. So a channel named
+  which buffers messages until someone subscribes, subject to the replay limits below. A channel named
   after a function on `window` never reaches `magelight.on(channel)`: the function is called
   instead. That holds whoever put it there: the page, a library it loads, or the host, which
   installs `window.<name>` for each listener a mod registers (`RegisterJSListener`, Papyrus
   `RegisterListener`). One name cannot be both a listener and a channel to the page: sent to the
   page it runs the listener's shim, and the text comes back to the mod.
+- **Replay limits (1.12.1).** All unobserved channels share a FIFO of 256 messages and 4 MiB per
+  document, counting channel and payload as UTF-16. The oldest messages leave first. A single message
+  larger than the limit is discarded. The console warns once per document. Active subscribers receive
+  messages directly. Subscribe before starting a stream if every event matters.
+- **State updates.** Call `magelight.replayLatest?.('stats')` to retain only the newest unobserved
+  value, including values already waiting. Pass `false` as the second argument to resume FIFO replay.
+  The SDK equivalent `bridge.replayLatest('stats')` returns false if the host lacks this option.
+  The browser mock follows the same limits.
 - **One script for every host.** The Skyrim host and the Cyberpunk host build it with the same
   function (`src/PageCoreScript.h`). A host leaves a part out only when it has nothing to drive it
   (`docs/CYBERPUNK.md` lists what MagelightCP lacks); `sound` and `hostTheme` are then still there

@@ -40,6 +40,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - run: node tools/bridge-test/mock.test.mjs
       - name: pack smoke (each tarball must build + contain dist)
         run: |
           for p in sdk react vite-plugin create-magelight-view; do
@@ -121,6 +122,14 @@ jobs:
       - name: Build + stage (build.ps1 → C:\b\mgl)
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File build.ps1
+
+      - name: Host logic and JavaScript bridge
+        shell: pwsh
+        run: |
+          foreach ($name in 'mainthread','readfolder','lowmemory','focusshare','hittest','pagecore','bridge') {
+            & ".\tools\$name-test\build.bat" "$env:RUNNER_TEMP\mg-$name"
+            if ($LASTEXITCODE) { throw "$name failed ($LASTEXITCODE)" }
+          }
 
       - name: Prune vcpkg archives the build did not use
         shell: pwsh

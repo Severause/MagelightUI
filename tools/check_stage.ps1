@@ -142,7 +142,7 @@ if (Test-Path $gpuDll) {
                     "MgGpu_DrawCommandList", "MgGpu_GetTextureSRV", "MgGpu_SetSampleCount",
                     "MgGpu_RegisterExternalTexture", "MgGpu_SetExternalTextureSRV", "MgGpu_UnregisterExternalTexture",
                     "MgGpu_GetStats", "MgGpu_TakeCommandList", "MgGpu_CreateAsync", "MgGpu_AsyncDrain", "MgGpu_AsyncGetState",
-                    "MgGpu_AsyncPurge")
+                    "MgGpu_AsyncPurge", "MgGpu_AsyncProfile")
         $missing = @($wanted | Where-Object { $exports -notcontains $_ })
         if ($missing.Count -eq 0) { Pass ("GPU driver exports all {0} MgGpu_* functions the host resolves" -f $wanted.Count) }
         else { Fail ("MagelightGPU.dll lacks export(s): " + ($missing -join ", ") + " (stale driver build?)") }

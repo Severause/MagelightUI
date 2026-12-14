@@ -13,6 +13,7 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 
 | Added | Gate | Feature |
 |---|---|---|
+| 1.12.1 | 11201 | *magelight.replayLatest(channel, on)* for state updates, bounded pre-mount replay and independent file replies |
 | 1.12.0 | 11200 | Reading files: a manifest's `"readFolders"` names folders inside Data that its pages list and read with `magelight.files` (`list`, `stat`, `read` as text or base64; promises; read-only, 8 MB a read, 4096 entries a listing); `Magelight.json` `"readFolders"` (`false`, or `{ "deny": [modId] }`); `QueryCapability("readFolders")`; SDK `host.files` and the mock's `files` |
 | 1.11.1 | 11101 | Main-menu pages draw in the game's UI pass (`MagelightOverlay` / end-of-frame fallback) behind swapchain wrappers, Streamline and upscalers instead of bypassing to `Present` |
 | 1.11.0 | 11100 | The mod list: a manifest view's `"launcher"` (`true`, or `{ "title", "icon" }`) lists it in a page of the host's own that the toggle key opens while no page holds UI mode; a pick opens the view as its hotkey would; `Magelight.json` `"launcher"` (`enabled`, `hide`); `QueryCapability("launcher")` (0 when the list is off or nothing opens it). `SetViewLauncherEntry(view, desc)` lists a view a plugin created, opened by the host or by the plugin's own `open` callback; Papyrus `SetLauncherEntry` / `ClearLauncherEntry` and the `Magelight_LauncherOpen` ModEvent do the same for a script. `Magelight.json` `launcher.vrChord` / `launcher.padChord` open the list from a VR controller or a gamepad; over the main menu the list shows main-menu pages. A manifest whose `modId` is `Magelight`, the host's own, is refused |
@@ -77,6 +78,18 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 | 0.12.0 | — | `BindHotkey` registry; manifest `hotkey` |
 | 0.11.0 | — | Sessions / manifest docs |
 | 0.10.0 | — | API v4 (`MagelightApi4`): per-mod registration, texture images, UI mode, events |
+
+## 1.12.1 - Unreleased
+
+- Skyrim passes messages to JavaScript as strings. Large file replies avoid generating and evaluating a script.
+- File responses have their own queue for each document. They survive an ordinary message burst and expire with
+  the document. A full request or reply budget rejects the request with `busy`.
+- The page core and SDK mock retain up to 256 messages or 4 MiB of UTF-16 channel and payload text per document
+  before subscription. Use `magelight.replayLatest('stats')` for state that supersedes older updates.
+- After the caller detaches a texture image, unregistering it retires its GPU resources and preserves the URL.
+  Hidden prepaints wait while the async recorder is full.
+- Developer mode logs stage percentiles, packet age, UI-pass cost and the slowest async replay operation.
+  The existing async backlog reading now follows replay.
 
 ## 1.12.0 - Unreleased
 

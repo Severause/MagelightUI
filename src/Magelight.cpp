@@ -25,6 +25,7 @@
 #include "PageStackCore.h"
 #include "A11yCore.h"
 #include "MainThreadCore.h"
+#include "StageTimings.h"
 
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
@@ -1013,6 +1014,7 @@ namespace Magelight {
     static MgGpuStatsFn    s_gpuStats = nullptr;
     static MgGpuTakeListFn s_gpuTakeList = nullptr;   // contract 3: the parts a deferred recording split at flushes
     static MgGpuCreateAsyncFn s_gpuCreateAsync = nullptr;
+    static decltype(&MgGpu_AsyncProfile) s_gpuAsyncProfile = nullptr;   // optional driver telemetry
     static MgGpuAsyncDrainFn  s_gpuAsyncDrain = nullptr;   // the presenting thread, under s_presentMutex (1.10.0: the loading screen's too)
     static MgGpuAsyncStateFn  s_gpuAsyncState = nullptr;   // any thread
     static MgGpuAsyncPurgeFn  s_gpuAsyncPurge = nullptr;   // Ultralight's thread (the recorder's)
@@ -1063,9 +1065,7 @@ namespace Magelight {
     // C++ -> JS: InteropCall queues {fn, arg} on the view; the render thread
     // drains per frame and calls window.fn(arg) through JavaScriptCore with
     // the payload as a REAL string argument when the page has such a function.
-    // Otherwise (every reserved host channel: no page may define a '__' name)
-    // it runs window.magelight._dispatch(fn, arg) as the named script
-    // magelight:dispatch, with both JSON-quoted (MlJsonQuote) into its source.
+    // Otherwise JsBridge::Dispatch passes the channel and payload directly to magelight._dispatch.
     // raw: fn is a script, a mod's (InvokeJS, run unnamed) or the devMode banner (quiet: an exception it throws is not
     // reported, since that report would queue another banner). The host's own pushes go on reserved channels as
     // InteropCalls, so they take that _dispatch path.
@@ -1225,6 +1225,7 @@ namespace Magelight {
         ultralight::EditableState edit{};
         bool editNumber = false;        // its focused field is an <input type=number> (DrainEditableStates)
         ThemeLogRate themeLog;          // 0.31.9: this page's hostTheme log lines (OnPageHostTheme)
+        std::shared_ptr<Files::Mailbox> fileReplies;   // current document only, lazy
         bool outboundDropLogged = false;   // the outbound cap's one warning for this view (QueueOutboundLocked)
         bool tooltipText = false;       // 1.2.0: the page was last sent a non-empty title (DrainTooltips)
         // 1.6.0 gamepad layer (GamepadCore.h): the opt-in (SetViewGamepad, kept across reloads), the mode the input
@@ -1388,32 +1389,27 @@ namespace Magelight {
     // Registered from ANY thread (RegisterTextureImage queues intent); the
     // render thread materializes (driver id + ImageSource + provider entry)
     // and drains invalidations each frame (MaterializeImages), exactly like the view registry.
-    // Entries are never erased (an unregistered image is tombstoned) so
-    // ImageUrl's pointer and the driver id stay valid for pages that still
-    // reference them.
+    // Only URL strings have session lifetime (the ABI returns their c_str pointers). An
+    // unregister retires its GPU resources on the render thread before the next Update.
     struct MlImage {
         ImageId id = 0;
         std::string name;
         std::uint32_t w = 0, h = 0;
-        ID3D11ShaderResourceView* srv = nullptr;         // our own AddRef'd ref
-        ID3D11ShaderResourceView* pendingSrv = nullptr;  // UpdateTextureImage, applied on the render thread
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv, pendingSrv;
         bool dirty = false;
         bool unregister = false;
-        bool removed = false;
-        std::string url;
-        // Render-thread-owned:
         std::uint32_t texId = 0;
         ultralight::RefPtr<ultralight::ImageSource> src;
     };
-    static PageThread::OwnedMutex s_imagesMutex;   // an OwnedMutex for the same reason as s_viewsMutex
-    static std::vector<std::unique_ptr<MlImage>> s_images;
+    static PageThread::OwnedMutex s_imagesMutex;
+    static std::map<ImageId, std::string> s_imageUrls;
+    static std::map<ImageId, std::unique_ptr<MlImage>> s_images;
     static std::atomic<std::uint32_t> s_nextImageId{ 1 };
 
     static MlImage* FindImageLocked(ImageId id)
     {
-        for (auto& i : s_images)
-            if (i->id == id) return i.get();
-        return nullptr;
+        auto it = s_images.find(id);
+        return it == s_images.end() || it->second->unregister ? nullptr : it->second.get();
     }
 
     // Resolve the anchored position against the current backbuffer size.
@@ -1810,8 +1806,17 @@ namespace Magelight {
             return JSValueMakeUndefined(ctx);
         }
         if (name == "__files") {   // 1.12.0: magelight.files, a manifest mod's readFolders (MagelightFiles.h)
-            Files::OnPageRequest(id, arg);
-            return JSValueMakeUndefined(ctx);
+            std::shared_ptr<Files::Mailbox> replies;
+            try {
+                std::lock_guard<PageThread::OwnedMutex> lk(s_viewsMutex);
+                if (auto* v = FindViewLocked(id); v && v->ul && !v->destroyPending) {
+                    if (!v->fileReplies) v->fileReplies = std::make_shared<Files::Mailbox>();
+                    replies = v->fileReplies;
+                }
+            } catch (...) {
+                return JSValueMakeBoolean(ctx, false);
+            }
+            return JSValueMakeBoolean(ctx, replies && Files::OnPageRequest(id, arg, replies));
         }
 
         MlView::Listener l;
@@ -2189,6 +2194,7 @@ namespace Magelight {
                 std::lock_guard<PageThread::OwnedMutex> lk(s_viewsMutex);
                 v = FindViewByUlLocked(caller);
                 if (v && newDoc) {
+                    v->fileReplies.reset();
                     ForgetEditStateLocked(*v);
                     v->hostLoad.pending = false;   // the page is gone: a failure now is the new document's
                     v->gamepadPage.clear();        // the pad waits for the new document's helper to say ready
@@ -2310,10 +2316,18 @@ namespace Magelight {
         std::vector<OutWork> work;
         struct EvalWork { ultralight::RefPtr<ultralight::View> ul; ViewId id; std::vector<PendingEval> evals; };
         std::vector<EvalWork> evalWork;
+        struct FileWork {
+            MlView* view;
+            std::shared_ptr<Files::Mailbox> box;
+        };
+        std::vector<FileWork> files;
         {
             std::lock_guard<PageThread::OwnedMutex> lk(s_viewsMutex);
             for (auto& v : s_views) {
                 if (!v->ul || !v->domReady) continue;   // held until the page can take them
+                if (v->fileReplies) {
+                    if (v->fileReplies->Front()) files.push_back({ v.get(), v->fileReplies });
+                }
                 if (!v->outbound.empty()) {
                     work.push_back(OutWork{ v->ul, v->id, std::move(v->outbound) });
                     v->outbound.clear();
@@ -2354,35 +2368,33 @@ namespace Magelight {
                     if (c.raw) {   // fn is the script: a mod's runs unnamed, as EvalJS's (OutboundCall)
                         if (!JsBridge::Evaluate(ctx, c.fn, nullptr, ignored, err) && !c.quiet)
                             threw = "InvokeJS";
-                    } else {
-                        JSObjectRef global = JSContextGetGlobalObject(ctx);
-                        JSStringRef fnName = JSStringCreateWithUTF8CString(c.fn.c_str());
-                        JSValueRef fnVal = JSObjectGetProperty(ctx, global, fnName, nullptr);
-                        JSStringRelease(fnName);
-                        JSObjectRef fnObj = (fnVal && JSValueIsObject(ctx, fnVal))
-                            ? JSValueToObject(ctx, fnVal, nullptr) : nullptr;
-                        if (!fnObj || !JSObjectIsFunction(ctx, fnObj)) {
-                            // No window shim for this channel: hand it to the page core, which buffers until someone
-                            // subscribes (and reports a subscriber that throws to the console itself).
-                            if (!JsBridge::Evaluate(ctx, "window.magelight&&window.magelight._dispatch(" +
-                                    MlJsonQuote(c.fn) + "," + MlJsonQuote(c.arg) + ");", "magelight:dispatch", ignored, err))
-                                threw = "InteropCall('" + CapLogText(c.fn, 128) + "')";
-                        } else {
-                            JSStringRef argStr = JSStringCreateWithUTF8CString(c.arg.c_str());
-                            JSValueRef argVal = JSValueMakeString(ctx, argStr);
-                            JSStringRelease(argStr);
-                            JSValueRef exc = nullptr;
-                            JSObjectCallAsFunction(ctx, fnObj, nullptr, 1, &argVal, &exc);
-                            if (exc) {
-                                err = JsBridge::Describe(ctx, exc);
-                                threw = "InteropCall('" + CapLogText(c.fn, 128) + "')";
-                            }
-                        }
+                    } else if (!JsBridge::Dispatch(ctx, c.fn, c.arg, err)) {
+                        threw = "InteropCall('" + CapLogText(c.fn, 128) + "')";
                     }
                 }
                 if (!threw.empty()) ReportScriptError(w.id, threw, err, true);
             }
         }
+        // Rotate views so large reads cannot starve another mod. Only this thread replaces
+        // the mailbox or releases the View. LockJSContext may install a new document.
+        static std::size_t first = 0;
+        std::size_t used = 0;
+        for (std::size_t n = 0; n < files.size(); ++n) {
+            auto& f = files[(first + n) % files.size()];
+            const bool room = f.box->Drain(used, [&](const std::string& reply) {
+                JsBridge::ErrorInfo err;
+                bool ok = false;
+                {
+                    auto scope = f.view->ul->LockJSContext();
+                    if (!scope || f.box != f.view->fileReplies) return false;
+                    ok = JsBridge::Dispatch(*scope, "__mlFileReply", reply, err);
+                }
+                if (!ok) ReportScriptError(f.view->id, "InteropCall('__files')", err, true);
+                return true;
+            });
+            if (!room) break;
+        }
+        if (!files.empty()) first = (first + 1) % files.size();
     }
 
     // ── Milestone-4 demo handlers (the playground page) ─────────────────────
@@ -4160,7 +4172,7 @@ namespace Magelight {
             } else {
                 s_freeCamCopyTaken.fetch_and(~taken);   // given back here
             }
-            const auto stored = rt.storedControls.underlying();
+            const auto stored = static_cast<ControlBits>(rt.storedControls.underlying());
             const bool intoCopy = stored != std::to_underlying(UEFlag::kInvalid) && stored != s_storedAtHold;
             cm->ToggleControls(static_cast<UEFlag>(taken), true, intoCopy);
         }
@@ -5815,6 +5827,7 @@ namespace Magelight {
             s_gpuStats     = reinterpret_cast<MgGpuStatsFn>(GetProcAddress(gpu, "MgGpu_GetStats"));
             s_gpuTakeList  = reinterpret_cast<MgGpuTakeListFn>(GetProcAddress(gpu, "MgGpu_TakeCommandList"));
             s_gpuCreateAsync = reinterpret_cast<MgGpuCreateAsyncFn>(GetProcAddress(gpu, "MgGpu_CreateAsync"));
+            s_gpuAsyncProfile = reinterpret_cast<decltype(s_gpuAsyncProfile)>(GetProcAddress(gpu, "MgGpu_AsyncProfile"));
             s_gpuAsyncDrain  = reinterpret_cast<MgGpuAsyncDrainFn>(GetProcAddress(gpu, "MgGpu_AsyncDrain"));
             s_gpuAsyncState  = reinterpret_cast<MgGpuAsyncStateFn>(GetProcAddress(gpu, "MgGpu_AsyncGetState"));
             s_gpuAsyncPurge  = reinterpret_cast<MgGpuAsyncPurgeFn>(GetProcAddress(gpu, "MgGpu_AsyncPurge"));
@@ -7666,6 +7679,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (v.tex) { v.tex->Release(); v.tex = nullptr; }
         v.texW = v.texH = 0;
         v.dormant = true;
+        v.fileReplies.reset();
         v.domReady = false;
         v.docDomReady = false;
         v.hostLoad.pending = false;
@@ -9381,48 +9395,45 @@ float4 ps_straight(VSOut i) : SV_Target {
     // ── Texture-backed images: render-thread materialization ────────────────
     // Runs every frame right before Renderer::Update(): registers pending
     // images with the driver + ImageSourceProvider, applies SRV re-points,
-    // tombstones unregistered ones, and Invalidate()s dirty ones (Ultralight
+    // retires unregistered ones, and Invalidate()s dirty ones (Ultralight
     // only repaints an image that was invalidated).
     static void MaterializeImages()
     {
         if (!s_gpuActive || !s_gpuRegExt) return;
         std::lock_guard<PageThread::OwnedMutex> lk(s_imagesMutex);
-        for (auto& ip : s_images) {
-            MlImage& im = *ip;
-            if (im.removed) continue;
+        for (auto it = s_images.begin(); it != s_images.end();) {
+            MlImage& im = *it->second;
+            if (im.unregister) {
+                // Callers detach the image from their pages first. The async driver orders this
+                // after older recorded frames. Deferred lists own their bound resources already.
+                if (im.texId) {
+                    ultralight::ImageSourceProvider::instance().RemoveImageSource(im.name.c_str());
+                    im.src = nullptr;
+                    s_gpuUnregExt(s_gpu, im.texId);
+                }
+                SKSE::log::info("Magelight: image '{}' unregistered", im.name);
+                it = s_images.erase(it);   // releases both host SRVs, even before first materialization
+                continue;
+            }
             if (!im.texId) {
-                im.texId = s_gpuRegExt(s_gpu, im.srv);
+                im.texId = s_gpuRegExt(s_gpu, im.srv.Get());
                 if (!im.texId) {
                     SKSE::log::error("Magelight: image '{}' — driver refused the external texture", im.name);
-                    im.removed = true;
+                    it = s_images.erase(it);
                     continue;
                 }
                 im.src = ultralight::ImageSource::CreateFromTexture(
                     im.w, im.h, im.texId, ultralight::Rect{ 0.0f, 0.0f, 1.0f, 1.0f });
                 ultralight::ImageSourceProvider::instance().AddImageSource(im.name.c_str(), im.src);
                 SKSE::log::info("Magelight: image '{}' registered (driver texture {}, {}x{}) -> {}",
-                    im.name, im.texId, im.w, im.h, im.url);
+                    im.name, im.texId, im.w, im.h, s_imageUrls.at(im.id));
             }
             if (im.pendingSrv) {
-                if (s_gpuSetExtSrv(s_gpu, im.texId, im.pendingSrv)) {
-                    im.srv->Release();
-                    im.srv = im.pendingSrv;
-                } else {
-                    im.pendingSrv->Release();
-                }
-                im.pendingSrv = nullptr;
+                if (s_gpuSetExtSrv(s_gpu, im.texId, im.pendingSrv.Get())) im.srv = std::move(im.pendingSrv);
+                else im.pendingSrv.Reset();
                 im.dirty = true;
             }
-            if (im.unregister) {
-                ultralight::ImageSourceProvider::instance().RemoveImageSource(im.name.c_str());
-                im.src = nullptr;
-                // Tombstone: the driver entry and our SRV ref stay — a page
-                // element may still resolve to this id, and a missing id leaves
-                // whatever SRV was last bound in place.
-                im.removed = true;
-                SKSE::log::info("Magelight: image '{}' unregistered", im.name);
-                continue;
-            }
+            ++it;
             if (im.dirty && im.src) {
                 im.src->Invalidate();
                 im.dirty = false;
@@ -9926,7 +9937,7 @@ float4 ps_straight(VSOut i) : SV_Target {
     }
 
     // ── FrameWork in parts ───────────────────────────────────────────────────
-    // In the frame (the default) FrameWork runs them in this order on the game's main thread, on the page fiber.
+    // In VR or with the page thread off, FrameWork runs them in this order on the game's main thread, on the page fiber.
 
     // Page work before the paint: fullscreen views follow the back buffer, then the low-memory guard, hibernation,
     // rebuilds, materialization, resizes, hot reload, the inspector, lifecycle, listener shims, the first visibility
@@ -10333,7 +10344,8 @@ float4 ps_straight(VSOut i) : SV_Target {
     // Update and what must sit around it, from `t0` taken just before it (both frame paths, Ultralight's thread).
     // Returns the hidden view this frame's Render paints, shown, or null; sets the next frame's load-queue budget
     // (s_lastUlUpdateMs, MaterializeViews).
-    static ultralight::View* UpdatePages(std::chrono::steady_clock::time_point t0, ViewId& preId, bool& preAgain)
+    static ultralight::View* UpdatePages(std::chrono::steady_clock::time_point t0, ViewId& preId, bool& preAgain,
+                                          bool* backlog = nullptr)
     {
         s_ulRenderer->Update();
         // Shows and hides made by the input, the bridge drains and this Update (the VR keyboard on a text focus, a JS
@@ -10345,7 +10357,14 @@ float4 ps_straight(VSOut i) : SV_Target {
         SyncViewVisibility();
         // A hidden view this frame's Render paints (SetViewPrepaint: its prepaint or its settle repaint), shown here
         // for the same reason and hidden again right after Render.
-        ultralight::View* pre = TakePrepaintView(preId, preAgain, MsBetween(t0, std::chrono::steady_clock::now()));
+        // Leave both prepaint flags intact when the recorder is full. The page thread
+        // will retry after the game has caught up.
+        MgGpuAsyncState state{};
+        state.size = sizeof(state);
+        const bool full = backlog && s_pageAsync.load() && s_gpuAsyncState(s_gpu, &state) &&
+                          state.framesInFlight >= kAsyncBacklogFrames;
+        if (backlog) *backlog = full;
+        ultralight::View* pre = full ? nullptr : TakePrepaintView(preId, preAgain, MsBetween(t0, std::chrono::steady_clock::now()));
         if (pre) pre->set_visible(true);
         // 1.4 pump contract: requestAnimationFrame, CSS animations/transitions
         // and smooth scrolling are driven per-display by RefreshDisplay —
@@ -10600,6 +10619,11 @@ float4 ps_straight(VSOut i) : SV_Target {
         VR::SubmitFrame(frame, s_focused.load(), static_cast<ViewId>(s_uiModeView.load()));
         const auto stageEnd = ClockT::now();
 
+        static StageTimings<4> timings;
+        if (s_devMode.load())
+            timings.Add({ stageMs(stageT0, stageAfterUpdate), frameUlRender,
+                          (std::max)(0.0, stageMs(stageAfterUpdate, stageBeforeVR) - frameUlRender),
+                          stageMs(stageBeforeVR, stageEnd) });
         s_acc.ulUpdate  += stageMs(stageT0, stageAfterUpdate);
         // Subtract THIS frame's render, not the running accumulator — the
         // latter grew every frame and drove the reported composite deeply
@@ -10620,6 +10644,8 @@ float4 ps_straight(VSOut i) : SV_Target {
                 s_acc.vrSubmit / n,
                 (s_acc.ulUpdate + s_acc.ulRender + s_acc.composite + s_acc.vrSubmit) / n,
                 s_acc.worst, s_focused.load(), frame.size());
+            if (s_devMode.load())
+                SKSE::log::info("Magelight: in-frame {}", timings.Report({ "update", "render", "composite", "VR" }));
             s_acc = StageAcc{};
             s_acc.lastReport = stageEnd;
         }
@@ -10647,6 +10673,9 @@ float4 ps_straight(VSOut i) : SV_Target {
         // 1.10.0): this pass draws nothing. Never held by this thread here: the UI pass is the engine's, not Present's.
         std::unique_lock<PageThread::OwnedMutex> present(s_presentMutex, std::try_to_lock);
         if (!present.owns_lock()) return;
+        using Clock = std::chrono::steady_clock;
+        const bool profile = s_devMode.load();
+        const auto start = profile ? Clock::now() : Clock::time_point{};
         std::vector<QueuedQuad> quads;
         float backW = 0, backH = 0;
         {
@@ -10699,6 +10728,16 @@ float4 ps_straight(VSOut i) : SV_Target {
         }
         backup.Restore(s_context);
         ReleaseQuads(quads);
+        if (profile) {
+            static StageTimings<1> timings;
+            static auto since = start;
+            const auto end = Clock::now();
+            timings.Add({ MsBetween(start, end) });
+            if (end - since >= std::chrono::seconds(2)) {
+                SKSE::log::info("Magelight: UI pass {}", timings.Report({ "draw" }));
+                since = end;
+            }
+        }
     }
 
     static void UiPassComposite(bool endOfFrameFallback)
@@ -10792,7 +10831,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (auto* views = new (std::nothrow) std::vector<std::unique_ptr<MlView>>()) views->swap(s_views);
         if (auto* sessions = new (std::nothrow) std::map<std::string, ultralight::RefPtr<ultralight::Session>>())
             sessions->swap(s_sessions);
-        if (auto* images = new (std::nothrow) std::vector<std::unique_ptr<MlImage>>()) images->swap(s_images);
+        if (auto* images = new (std::nothrow) decltype(s_images)()) images->swap(s_images);
     }
 
     // ── The page thread (1.7.0, "pageThread") ────────────────────────────────
@@ -10820,6 +10859,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         // pageGpu async: the last frame recorded when this page frame ended. Its views name textures (textureId) that
         // are current once that frame has run on the game thread; there are no lists.
         std::uint64_t                   frameId = 0;
+        std::chrono::steady_clock::time_point recorded{};
         PagePacket() = default;
         PagePacket(const PagePacket&) = delete;
         PagePacket& operator=(const PagePacket&) = delete;
@@ -10867,22 +10907,16 @@ float4 ps_straight(VSOut i) : SV_Target {
         s_pageStage.store("Renderer::Update");
         ViewId preId = 0;
         bool preAgain = false;
-        ultralight::View* pre = UpdatePages(tWork, preId, preAgain);
+        bool backlog = false;
+        ultralight::View* pre = UpdatePages(tWork, preId, preAgain, &backlog);
         const auto tUpdated = ClockT::now();
-        auto packet = std::make_unique<PagePacket>();
+        auto packet = backlog ? nullptr : std::make_unique<PagePacket>();
         bool rendered = false;
         const bool async = s_pageAsync.load();
-        // pageGpu async: with kAsyncBacklogFrames recorded frames waiting (a game thread held far behind), this frame
-        // records nothing more and sends no packet: what changed stays dirty for the next Render and the last packet
-        // stays on screen. Never for a prepaint, whose view must be hidden again after its Render.
-        MgGpuAsyncState recorder{};
-        recorder.size = sizeof(recorder);
-        const bool backlog = async && !pre && s_gpuAsyncState(s_gpu, &recorder) && recorder.framesInFlight >= kAsyncBacklogFrames;
+        // A backlogged frame ran Update but records nothing. Dirty views wait until the next Render.
         s_pageStage.store("Renderer::Render");
         bool anyShown = false;
-        if (backlog) {
-            packet.reset();
-        } else if ((anyShown = AnyViewVisible()) || pre) {
+        if (!backlog && ((anyShown = AnyViewVisible()) || pre)) {
             SampleDrawnViews();
             s_ulRenderer->Render();
             rendered = true;
@@ -10894,7 +10928,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 PresentedView pv;
                 if (CollectView(*vp, bw, bh, s_pageContext, true, pv)) packet->views.push_back(std::move(pv));
             }
-        } else {
+        } else if (!backlog) {
             // Nothing shown: Render at least once a second all the same (invariant 22), as FrameWork does.
             static ClockT::time_point s_lastIdleRender{};
             if (tUpdated - s_lastIdleRender >= std::chrono::seconds(1)) {
@@ -10926,6 +10960,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         // pageGpu async: the packet names the last frame the recorder queued. Otherwise only Render, the driver's draws
         // and the views' uploads record into the deferred context: a frame without them recorded nothing.
         if (rendered && async) {
+            MgGpuAsyncState recorder{};
             recorder.size = sizeof(recorder);
             if (s_gpuAsyncState(s_gpu, &recorder)) packet->frameId = recorder.lastQueued;
         } else if (rendered) {
@@ -10945,7 +10980,10 @@ float4 ps_straight(VSOut i) : SV_Target {
         const auto tEnd = ClockT::now();
         s_pageStage.store("its memory report");
         TickMemoryReport();
-        if (packet) s_pageHandoff->Push(std::move(packet));
+        if (packet) {
+            packet->recorded = tEnd;
+            s_pageHandoff->Push(std::move(packet));
+        }
         s_pageFrames.fetch_add(1);
         s_pageFrameSinceMs.store(0);
         s_pageStage.store("");
@@ -10956,6 +10994,8 @@ float4 ps_straight(VSOut i) : SV_Target {
             ClockT::time_point last{};
         };
         static Acc acc;
+        static StageTimings<3> timings;
+        if (s_devMode.load()) timings.Add({ MsBetween(t0, tWork), MsBetween(tWork, tUpdated), MsBetween(tUpdated, tEnd) });
         acc.work += MsBetween(t0, tWork);
         acc.update += MsBetween(tWork, tUpdated);
         acc.render += MsBetween(tUpdated, tEnd);
@@ -10968,6 +11008,8 @@ float4 ps_straight(VSOut i) : SV_Target {
                             "{:.2f}ms, total avg {:.2f}ms, WORST {:.2f}ms, {:.0f} frames/s",
                             acc.frames, acc.work / n, acc.update / n, acc.render / n,
                             (acc.work + acc.update + acc.render) / n, acc.worst, n * 1000.0 / MsBetween(acc.last, tEnd));
+            if (s_devMode.load())
+                SKSE::log::info("Magelight: page {}", timings.Report({ "work", "update", "render" }));
             acc = Acc{};
             acc.last = tEnd;
         }
@@ -11369,7 +11411,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         std::vector<QueuedQuad> queued;
         const EmitFn emit = MakeEmit(sc, target, queued);
         const auto tPrelude = ClockT::now();
-        const PageFramesRun run =
+        PageFramesRun run =
             RunPageFrames(packets, anyVisible, s_wanted, emit, [&] { EmitCursor(anyVisible, bw, bh, emit); });
         const auto tExecuted = run.executed;
         const std::size_t drawn = run.drawn;   // the cost line's views, as the in-frame line's: drawn this frame, not held
@@ -11385,6 +11427,12 @@ float4 ps_straight(VSOut i) : SV_Target {
             ClockT::time_point last{};
         };
         static Acc acc;
+        static StageTimings<3> timings;
+        static StageTimings<1> ages;
+        if (s_devMode.load()) {
+            timings.Add({ MsBetween(t0, tPrelude), MsBetween(tPrelude, tExecuted), MsBetween(tExecuted, tEnd) });
+            if (drawn && s_heldPacket) ages.Add({ MsBetween(s_heldPacket->recorded, tEnd) });
+        }
         acc.prelude += MsBetween(t0, tPrelude);
         acc.execute += MsBetween(tPrelude, tExecuted);
         acc.composite += MsBetween(tExecuted, tEnd);
@@ -11397,6 +11445,20 @@ float4 ps_straight(VSOut i) : SV_Target {
         }
         if (tEnd - acc.last >= std::chrono::seconds(2)) {
             const double n = static_cast<double>(acc.frames);
+            if (s_devMode.load()) {
+                SKSE::log::info("Magelight: Present {} {}", timings.Report({ "prelude", "execute", "composite" }),
+                                ages.Report({ "packet-age" }));
+                if (async && s_gpuAsyncProfile) {
+                    static bool started = false;
+                    std::uint64_t bytes = 0;
+                    const double peak = s_gpuAsyncProfile(s_gpu, &bytes);
+                    if (started)
+                        SKSE::log::info("Magelight: slowest async operation {:.3f}ms ({} upload bytes)", peak, bytes);
+                    started = true;
+                }
+            }
+            // Sample once after replay for the log. The earlier snapshot decides whether to drain.
+            if (async) s_gpuAsyncState(s_gpu, &run.recorder);
             const std::uint64_t pageFrames = s_pageFrames.load();
             SKSE::log::info("Magelight: present cost over {} frames - prelude {:.2f}ms, execute {:.2f}ms, composite "
                             "{:.2f}ms, total avg {:.2f}ms, WORST {:.2f}ms (uiMode={}, views={}, page thread: {} frames, "
@@ -14135,18 +14197,18 @@ float4 ps_straight(VSOut i) : SV_Target {
             }
             f << "IMGSRC-V1\n" << n;
         }
-        srv->AddRef();
         auto im = std::make_unique<MlImage>();
         im->id = s_nextImageId.fetch_add(1);
         im->name = n;
         im->w = width;
         im->h = height;
         im->srv = srv;
-        im->url = PathToFileUrl(file);
+        auto url = PathToFileUrl(file);
         const ImageId id = im->id;
         {
             std::lock_guard<PageThread::OwnedMutex> lk(s_imagesMutex);
-            s_images.push_back(std::move(im));
+            s_imageUrls.emplace(id, std::move(url));
+            s_images.emplace(id, std::move(im));
         }
         SKSE::log::info("Magelight: image '{}' queued as image {} ({}x{})", n, id, width, height);
         return id;
@@ -14157,9 +14219,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (!srv) return;
         std::lock_guard<PageThread::OwnedMutex> lk(s_imagesMutex);
         MlImage* im = FindImageLocked(image);
-        if (!im || im->removed) return;
-        srv->AddRef();
-        if (im->pendingSrv) im->pendingSrv->Release();
+        if (!im) return;
         im->pendingSrv = srv;
     }
 
@@ -14178,8 +14238,8 @@ float4 ps_straight(VSOut i) : SV_Target {
     const char* ImageUrl(ImageId image)
     {
         std::lock_guard<PageThread::OwnedMutex> lk(s_imagesMutex);
-        MlImage* im = FindImageLocked(image);
-        return im ? im->url.c_str() : "";
+        const auto it = s_imageUrls.find(image);
+        return it != s_imageUrls.end() ? it->second.c_str() : "";
     }
 
 }  // namespace Magelight
