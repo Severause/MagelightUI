@@ -79,6 +79,15 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 | 0.11.0 | — | Sessions / manifest docs |
 | 0.10.0 | — | API v4 (`MagelightApi4`): per-mod registration, texture images, UI mode, events |
 
+## 1.12.3 - Unreleased
+
+- The staggered loader reserves up to three slots for hidden pages awaiting DOM ready. A slot
+  expires after two seconds so a missing callback cannot hold up the queue indefinitely.
+  Opening a page still bypasses the queue. Large batches may take longer to finish.
+- The page thread reports the slowest setup, load, lifecycle, input, bridge and image work
+  together for the frame with the highest pre-update cost in each interval above 8 ms.
+- Prepaint timing and behavior are unchanged.
+
 ## 1.12.2 - Unreleased
 
 - After the first second of staggered loading, Skyrim starts at most two hidden pages per frame.

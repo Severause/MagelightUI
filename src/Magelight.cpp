@@ -1157,6 +1157,7 @@ namespace Magelight {
         HostLoad hostLoad;
         bool loadNow = false;           // shown before its first load: skips the load queue (MaterializeViews)
         bool loadFailed = false;        // main frame failed to load since its last load (the load queue's settle test)
+        PageThread::HiddenInit hiddenInit;   // guarded by s_viewsMutex, only for staggered first loads
         bool loadOnShow = false;        // 0.31.0 SetViewLoadOnShow: no first load until the view is shown
         bool mainMenu = false;          // 1.7.1 loads and shows at the main menu: SetViewMainMenu, or UI mode asked there
         bool loadingScreen = false;     // 1.10.0 loads ahead of the world and draws on loading screens: SetViewLoadingScreen
@@ -2218,6 +2219,7 @@ namespace Magelight {
                     id = v->id;
                     cb = v->onDomReady;
                     v->domReady = true;   // outbound calls held during the load flow now
+                    v->hiddenInit.Finish();
                     v->hitEmpty = false;   // a new document has answered nothing yet (invariant 31)
                     v->docDomReady = true;
                     v->hostLoad.pending = false;
@@ -2253,6 +2255,7 @@ namespace Magelight {
                 if (MlView* v = FindViewByUlLocked(caller)) {
                     id = v->id;
                     v->loadFailed = true;
+                    v->hiddenInit.Finish();
                     // A host load that failed: the page it would have replaced stays and takes calls again. Its text
                     // focus stays too, unless the View had no window object (ApplyPendingLifecycle).
                     if (v->hostLoad.pending) {
@@ -7520,6 +7523,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         std::chrono::steady_clock::time_point lastLoadAt{};   // epoch = nothing loaded yet (never waits)
         bool   batch = false;            // views have been waiting since batchStart
         int    batchQueued = 0, batchAtOnce = 0, batchFrames = 0, peakHidden = 0;
+        int    peakPending = 0, blockedFrames = 0, expired = 0;
         double batchWorstUpdateMs = 0.0;
         std::chrono::steady_clock::time_point batchStart{};
     };
@@ -7582,8 +7586,10 @@ float4 ps_straight(VSOut i) : SV_Target {
         const auto nowT = std::chrono::steady_clock::now();
         std::vector<MlView*> queued;
         int atOnce = 0;
+        int pending = 0, expired = 0;
         for (auto& vp : s_views) {
             MlView& v = *vp;
+            if (v.ul && !v.destroyPending && v.hiddenInit.Pending(nowT, expired)) ++pending;
             if (v.ul || v.w <= 0 || v.h <= 0 || v.destroyPending) continue;
             if (!v.mainMenu && !LoadingPage(v) && !s_viewsReleased.load()) continue;   // loads at the first in-game frame
             if ((v.dormant || v.loadOnShow) && !v.visible) continue;   // wakes / first loads on ShowView(true)
@@ -7613,10 +7619,13 @@ float4 ps_straight(VSOut i) : SV_Target {
             s_stagger.batchAtOnce = 0;
             s_stagger.batchFrames = 0;
             s_stagger.peakHidden = 0;
+            s_stagger.peakPending = s_stagger.blockedFrames = s_stagger.expired = 0;
             s_stagger.batchWorstUpdateMs = 0.0;
             s_stagger.batchStart = nowT;
         }
         ++s_stagger.batchFrames;
+        s_stagger.expired += expired;
+        s_stagger.peakPending = std::max(s_stagger.peakPending, pending);
         s_stagger.batchAtOnce += atOnce;
         s_stagger.batchWorstUpdateMs = std::max(s_stagger.batchWorstUpdateMs, s_lastUlUpdateMs);
         const auto msSince = [&](std::chrono::steady_clock::time_point t) {
@@ -7627,27 +7636,36 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (MlView* prev = FindViewLocked(s_stagger.last))
                 settled = prev->domReady || prev->loadFailed || !prev->ul || prev->destroyPending;
             const int limit = PageThread::HiddenLoadLimit(msSince(s_stagger.batchStart), msSince(s_stagger.lastLoadAt),
-                                                          settled, s_lastUlUpdateMs, s_loadBudgetMs.load(), atOnce != 0);
-            if (!limit) return;
+                                                          settled, s_lastUlUpdateMs, s_loadBudgetMs.load(), atOnce != 0, pending);
+            if (!limit) {
+                if (!atOnce && pending >= PageThread::kHiddenSlots) ++s_stagger.blockedFrames;
+                return;
+            }
             std::sort(queued.begin(), queued.end(), [](const MlView* a, const MlView* b) { return a->id < b->id; });
             int started = 0;
             for (MlView* v : queued) {
                 // Recheck memory after each allocation. A failed view stays eligible for the next frame.
                 if (JudgeLoad(*v, lowMemory) != LoadVerdict::Go || !LoadViewLocked(*v)) continue;
+                if (!v->domReady && !v->loadFailed) {
+                    v->hiddenInit.Start(nowT);
+                    ++pending;
+                }
                 s_stagger.last = v->id;
                 s_stagger.lastLoadAt = nowT;
                 if (++started == limit) break;
             }
             s_stagger.peakHidden = std::max(s_stagger.peakHidden, started);
+            s_stagger.peakPending = std::max(s_stagger.peakPending, pending);
             s_stagger.batchQueued += started;
             if (static_cast<std::size_t>(started) < queued.size()) return;
         }
         const int views = s_stagger.batchQueued + s_stagger.batchAtOnce;
         if (views > 1)
             SKSE::log::info("Magelight: staggered load - {} views over {} frames in {:.0f} ms ({} immediate, "
-                            "peak {} hidden starts/frame; worst Update {:.1f} ms)",
+                            "peak {} hidden starts/frame, peak {}/{} pending, {} frames at limit, {} expired; worst Update {:.1f} ms)",
                 views, s_stagger.batchFrames, msSince(s_stagger.batchStart), s_stagger.batchAtOnce,
-                s_stagger.peakHidden, s_stagger.batchWorstUpdateMs);
+                s_stagger.peakHidden, s_stagger.peakPending, PageThread::kHiddenSlots, s_stagger.blockedFrames,
+                s_stagger.expired, s_stagger.batchWorstUpdateMs);
         s_stagger.batch = false;
     }
 
@@ -7664,6 +7682,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (v.tex) { v.tex->Release(); v.tex = nullptr; }
         v.texW = v.texH = 0;
         v.dormant = true;
+        v.hiddenInit.Finish();
         v.fileReplies.reset();
         v.domReady = false;
         v.docDomReady = false;
@@ -9924,10 +9943,16 @@ float4 ps_straight(VSOut i) : SV_Target {
     // ── FrameWork in parts ───────────────────────────────────────────────────
     // In VR or with the page thread off, FrameWork runs them in this order on the game's main thread, on the page fiber.
 
+    // The threaded path takes five timestamps without allocating, logging or locking per stage.
+    struct WorkMarks {
+        using Clock = std::chrono::steady_clock;
+        Clock::time_point setup, loads, lifecycle, input, bridge;
+    };
+
     // Page work before the paint: fullscreen views follow the back buffer, then the low-memory guard, hibernation,
     // rebuilds, materialization, resizes, hot reload, the inspector, lifecycle, listener shims, the first visibility
     // sync and the input, edit-state, tooltip and bridge drains. Ultralight's thread.
-    static void PageWorkBegin(float bw, float bh)
+    static void PageWorkBegin(float bw, float bh, WorkMarks* marks = nullptr)
     {
         if (!s_pendingSettles.empty()) {
             std::lock_guard<PageThread::OwnedMutex> lk(s_viewsMutex);
@@ -9967,7 +9992,9 @@ float4 ps_straight(VSOut i) : SV_Target {
             s_purgeReason = nullptr;
         }
         ApplyPendingRebuilds();
+        if (marks) marks->setup = WorkMarks::Clock::now();
         MaterializeViews();
+        if (marks) marks->loads = WorkMarks::Clock::now();
         ApplyPendingResizes();
         Dev::Tick();                 // hot reload: queues ReloadView for changed folders
         ProcessInspectorRequest();   // inspector toggle (unbound for now)
@@ -9992,11 +10019,14 @@ float4 ps_straight(VSOut i) : SV_Target {
         // Shows and hides made since the last frame: the UI-mode page is visible when its input arrives, and its
         // visibilitychange handler runs in this frame's Update.
         SyncViewVisibility();
+        if (marks) marks->lifecycle = WorkMarks::Clock::now();
         DrainInputQueue(bw, bh);
         DrainEditableStates();   // before the bridge drain and the second sync: a keyboard raised here shows this frame
         NoteEditorComposition();   // the Escape guard's view of the field's composition (window thread reads it)
         DrainTooltips(bh);
+        if (marks) marks->input = WorkMarks::Clock::now();
         DrainBridgeQueues();
+        if (marks) marks->bridge = WorkMarks::Clock::now();
     }
 
     // Game thread, once a second: the process's video memory against DXGI's budget for it (IDXGIAdapter3, Windows 10;
@@ -10886,7 +10916,8 @@ float4 ps_straight(VSOut i) : SV_Target {
             s_lastH = static_cast<int>(bh);
         }
         s_pageStage.store("its page work (input, bridge, lifecycle)");
-        PageWorkBegin(bw, bh);
+        WorkMarks marks;
+        PageWorkBegin(bw, bh, &marks);
         MaterializeImages();
         const auto tWork = ClockT::now();
         s_pageStage.store("Renderer::Update");
@@ -10976,6 +11007,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         struct Acc {
             double work = 0, update = 0, render = 0;
             PageThread::PagePeak peak;
+            PageThread::WorkPeak workPeak;
             int    frames = 0;
             ClockT::time_point last{};
         };
@@ -10989,6 +11021,9 @@ float4 ps_straight(VSOut i) : SV_Target {
         acc.update += update;
         acc.render += render;
         acc.peak.Observe(work, update, render, preId, backlog);
+        if (work > acc.workPeak.total)
+            acc.workPeak.Observe(work, MsBetween(t0, marks.setup), MsBetween(t0, marks.loads),
+                                 MsBetween(t0, marks.lifecycle), MsBetween(t0, marks.input), MsBetween(t0, marks.bridge));
         ++acc.frames;
         if (acc.last == ClockT::time_point{}) acc.last = tEnd;
         if (tEnd - acc.last >= std::chrono::seconds(2)) {
@@ -11003,6 +11038,11 @@ float4 ps_straight(VSOut i) : SV_Target {
                                 "render {:.2f}ms (prepaint view={}, backlog={})",
                                 acc.peak.total, acc.peak.work, acc.peak.update, acc.peak.render,
                                 acc.peak.prepaint, acc.peak.backlog);
+            const auto& w = acc.workPeak;
+            if (w.total >= 8.0)
+                SKSE::log::info("Magelight: slowest page work {:.2f}ms - setup {:.2f}ms, loads {:.2f}ms, "
+                                "lifecycle {:.2f}ms, input {:.2f}ms, bridge {:.2f}ms, images {:.2f}ms",
+                                w.total, w.setup, w.loads, w.lifecycle, w.input, w.bridge, w.images);
             if (s_devMode.load())
                 SKSE::log::info("Magelight: page {}", timings.Report({ "work", "update", "render" }));
             acc = Acc{};

@@ -160,6 +160,37 @@ int main()
     Check(HiddenLoadLimit(1112, 20, false, 1, 8, false) == 1, "load: no pair until settled");
     Check(HiddenLoadLimit(1112, 20, true, 131, 8, false) == 1, "load: no pair after a costly update");
     Check(HiddenLoadLimit(1112, 100, true, 1, 8, true) == 0, "load: show takes priority even in catch-up");
+    Check(HiddenLoadLimit(1112, 100, true, 1, 8, false, 2) == 1, "load: a pair cannot exceed the available slots");
+    Check(HiddenLoadLimit(1112, 100, true, 1, 8, false, 3) == 0, "load: catch-up respects pending pages");
+    Check(HiddenLoadLimit(800, 500, false, 40, 8, false, 3) == 0, "load: 100 ms fallback respects pending pages");
+    {
+        int expired = 0;
+        const auto t = Clock::time_point{};
+        HiddenInit a, b;
+        Check(!a.Pending(t, expired), "load: a new view takes no slot");
+        a.Start(t);
+        b.Start(t + std::chrono::milliseconds(500));
+        Check(a.Pending(t + std::chrono::milliseconds(1999), expired), "load: an earlier page can still be pending");
+        b.Finish();
+        Check(!b.Pending(t + std::chrono::milliseconds(750), expired) && expired == 0,
+              "load: DOM ready, failure or release returns a slot immediately");
+        Check(!a.Pending(t + std::chrono::seconds(2), expired) && expired == 1,
+              "load: timeout frees a slot even without DOM ready");
+        Check(!a.Pending(t + std::chrono::seconds(3), expired) && expired == 1, "load: timeout is counted only once");
+        a.Start(t + std::chrono::seconds(3));
+        Check(a.Pending(t + std::chrono::seconds(4), expired), "load: a rebuilt view has its own deadline");
+    }
+    {
+        WorkPeak work;
+        work.Observe(52, 1, 3, 7, 9, 51);
+        work.Observe(18, 1, 2, 3, 15, 16);
+        Check(work.total == 52 && work.setup == 1 && work.loads == 2 && work.lifecycle == 4 &&
+              work.input == 2 && work.bridge == 42 && work.images == 1, "work: stages belong to the same slow sample");
+        work.Observe(60, 1, 1, 1, 60, 60);
+        Check(work.input == 59 && work.bridge == 0 && work.images == 0, "work: replace the sample, including zeros");
+        work = {};
+        Check(work.total == 0 && work.input == 0, "work: interval reset clears timings");
+    }
     {
         int pending = 17, frames = 0;
         while (pending > 0 && frames < 18) {

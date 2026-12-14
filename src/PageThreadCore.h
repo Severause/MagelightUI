@@ -16,6 +16,7 @@
 #include <d3d11.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cwctype>
@@ -31,13 +32,46 @@ namespace Magelight::PageThread {
     // After a second keep making progress even on slow frames, without starting the
     // whole remaining batch together. Only pair loads when the last update was cheap.
     inline constexpr double kCatchUpMs = 1000.0;
+    inline constexpr int kHiddenSlots = 3;
+
+    // Only queued first loads hold a slot. Expiry lets the queue progress even if a
+    // page never signals DOM ready or failure. It does not cancel the page.
+    struct HiddenInit {
+        using Clock = std::chrono::steady_clock;
+        Clock::time_point deadline{};
+
+        void Start(Clock::time_point now) { deadline = now + std::chrono::seconds(2); }
+        void Finish() { deadline = {}; }
+        bool Pending(Clock::time_point now, int& expired)
+        {
+            if (deadline == Clock::time_point{}) return false;
+            if (now < deadline) return true;
+            Finish();
+            ++expired;
+            return false;
+        }
+    };
+
     inline constexpr int HiddenLoadLimit(double batchMs, double sinceLoadMs, bool settled,
-                                         double updateMs, double budgetMs, bool immediate)
+                                         double updateMs, double budgetMs, bool immediate, int pending = 0)
     {
-        if (immediate) return 0;
-        if (batchMs >= kCatchUpMs) return settled && updateMs < budgetMs ? 2 : 1;
+        if (immediate || pending >= kHiddenSlots) return 0;
+        if (batchMs >= kCatchUpMs) return settled && updateMs < budgetMs && pending + 1 < kHiddenSlots ? 2 : 1;
         return sinceLoadMs >= 100.0 || (settled && updateMs < budgetMs) ? 1 : 0;
     }
+
+    // Independent of PagePeak: the largest pre-update cost can be hidden by a
+    // different frame with a particularly expensive Update or Render.
+    struct WorkPeak {
+        double total = 0, setup = 0, loads = 0, lifecycle = 0, input = 0, bridge = 0, images = 0;
+
+        void Observe(double ms, double setupEnd, double loadsEnd, double lifecycleEnd, double inputEnd, double bridgeEnd)
+        {
+            if (ms > total)
+                *this = { ms, setupEnd, loadsEnd - setupEnd, lifecycleEnd - loadsEnd, inputEnd - lifecycleEnd,
+                          bridgeEnd - inputEnd, ms - bridgeEnd };
+        }
+    };
 
     struct PagePeak {
         double total = 0, work = 0, update = 0, render = 0;

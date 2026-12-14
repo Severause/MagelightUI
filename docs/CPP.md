@@ -561,7 +561,10 @@ run otherwise land in the same few frames after a save loads):
   under `loadBudgetMs` (default 8 ms), or until 100 ms have elapsed since the last start.
   From 1.12.2, after one second an eligible frame starts one page, or two if the previous
   page settled and the update was under budget. Immediate starts take priority over the
-  queue. The `staggered load` line summarizes each batch and its peak hidden starts per frame.
+  queue. From 1.12.3, at most three queued first loads hold slots at a time. A page releases
+  its slot at DOM ready, failure, release or destruction. After two seconds it can keep
+  loading without holding a slot. Immediate loads bypass this limit. The `staggered load`
+  line records peak slot use, frames blocked by the limit and timeouts during the batch.
 - Calls made before DOM ready (`RegisterJSListenerEx`, `InteropCall`,
   `InvokeJS`, `EvalJS`) stay queued on the view and are delivered after it, as
   for any view created before the world loaded. A consumer that waits for DOM
