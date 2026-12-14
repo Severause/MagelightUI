@@ -79,6 +79,13 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 | 0.11.0 | — | Sessions / manifest docs |
 | 0.10.0 | — | API v4 (`MagelightApi4`): per-mod registration, texture images, UI mode, events |
 
+## 1.12.4 - Unreleased
+
+- The page thread breaks down slow input by event type, hit testing, editing and tooltips.
+  Reports count consecutive moves already merged by the queue. Pointer routing is unchanged.
+- Async replay reports peak drain time, queue depth before replay and the slowest operation,
+  including its name, upload bytes and draw command count. The replay budget is unchanged.
+
 ## 1.12.3 - Unreleased
 
 - The staggered loader reserves up to three slots for hidden pages awaiting DOM ready. A slot

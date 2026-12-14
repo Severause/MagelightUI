@@ -1434,6 +1434,26 @@ static void QueueTest()
     const std::uint8_t M = In::kPointerMouse, H0 = In::kPointerHand0;
     auto N = [](std::size_t n) { return std::to_string(n); };
     {
+        In::DispatchCost sample;
+        sample.Event(WM_MOUSEMOVE, 1);
+        sample.Event(WM_MOUSEMOVE, 2);
+        sample.Event(WM_LBUTTONDBLCLK, 4);
+        sample.Event(WM_XBUTTONUP, 8);
+        sample.Event(WM_MOUSEWHEEL, 16);
+        sample.Event(WM_SYSKEYDOWN, 32);
+        sample.Event(WM_CHAR, 64);
+        sample.Event(0, 128);
+        sample.hits.Add(0.5);
+        Expect("profile: moves and nested hit tests", sample.moves.ms == 3 && sample.moves.count == 2 &&
+               sample.hits.ms == 0.5 && sample.hits.count == 1 ? "yes" : "no", "yes");
+        Expect("profile: press, release and wheel", sample.buttons.ms == 12 && sample.buttons.count == 2 &&
+               sample.scroll.ms == 16 ? "yes" : "no", "yes");
+        Expect("profile: keys, chars and markers", sample.keys.ms == 96 && sample.keys.count == 2 &&
+               sample.other.ms == 128 ? "yes" : "no", "yes");
+        sample = {};
+        Expect("profile: reset", N(sample.moves.count + sample.hits.count + sample.other.count), "0");
+    }
+    {
         std::vector<QMsg> q;
         for (int i = 0; i < 3; ++i) QPush(q, WM_MOUSEMOVE, M);
         Expect("queue: three moves of the mouse are one", N(q.size()), "1");

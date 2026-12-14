@@ -6,7 +6,7 @@ Everything below starts in **`Magelight.log`**, in `Documents\My Games\<game>\SK
 `OneDrive\Documents\My Games\...`. The host logs one line per view it creates, per manifest it
 reads, per page that fails to load, and per hotkey press. Read it before anything else, and copy
 it before you start the game again: each launch overwrites it. Line one names the running
-version (`Magelight v1.12.3 loading`). The lines after it name the game (SE, AE or VR, its version and
+version (`Magelight v1.12.4 loading`). The lines after it name the game (SE, AE or VR, its version and
 SKSE's), Windows (or the Wine under Proton), the CPU and RAM, and, once the game's data has loaded,
 every graphics adapter with its driver version, the one the game renders on marked. Paths in the
 log show your user folder as `%USERPROFILE%`. Each line starts with the date and time, a level
@@ -272,11 +272,28 @@ resizes, listener setup and visibility changes. Input includes editing and toolt
 includes queued calls, script evaluation and file replies. Images covers texture registration
 and updates. The timings include time waiting for locks and callbacks.
 
-With `devMode` on, 1.12.1 also reports CPU p95/p99 timings by stage, covering the most recent 512 samples
+From 1.12.4, `slowest input` describes one page frame per two-second interval when input
+takes at least 4 ms. Each pair gives total milliseconds and the number of messages in
+that frame. Queue time includes setup, routing, focus changes and synchronous page handlers.
+Hit tests are already included in pointer timings. The merged count covers adjacent moves
+from the same pointer replaced before this drain. Key values and entered text are omitted.
+Editing and IME updates follow the queue, then tooltips. This frame can differ from the
+one with the most total page work.
+
+The matching 1.12.4 GPU driver reports `async replay peaks` when a drain takes at least
+1.5 ms, a timed Present takes at least 4 ms or at least four frames are waiting before
+replay. The longest drain, greatest queue depth and slowest operation are independent
+peaks in the interval. An individual draw list counts as one operation. Its command
+count and the number of bytes in an upload describe the slowest operation only.
+The replay budget is checked between operations. A single expensive operation can
+exceed it. These CPU timings exclude GPU completion.
+
+With `devMode` on, both lines also appear below their thresholds. From 1.12.1 the host
+also reports CPU p95/p99 timings by stage in this mode, covering the most recent 512 samples
 per reporting interval. The deferred UI pass has a separate draw timer. Packet age runs from the end of
 recording to the end of the timed Present section for drawn packets, including reused ones. The async queue
-snapshot follows replay. Starting with the second reporting interval the slowest async operation includes
-its upload byte count. One draw list counts as one operation. These CPU measurements exclude GPU completion.
+snapshot in `present cost` follows replay. Older drivers with the original profiling
+export provide only the peak time and upload bytes from the second interval onward.
 
 Since 1.5.0 (Ultralight 2.0, Free edition) a page animates and repaints at most 60 times a second, whatever the
 game's frame rate: its `requestAnimationFrame` callbacks, CSS animations and transitions, smooth scrolling and the

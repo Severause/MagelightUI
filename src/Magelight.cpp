@@ -1015,6 +1015,7 @@ namespace Magelight {
     static MgGpuTakeListFn s_gpuTakeList = nullptr;   // contract 3: the parts a deferred recording split at flushes
     static MgGpuCreateAsyncFn s_gpuCreateAsync = nullptr;
     static decltype(&MgGpu_AsyncProfile) s_gpuAsyncProfile = nullptr;   // optional driver telemetry
+    static decltype(&MgGpu_AsyncTakePeak) s_gpuAsyncTakePeak = nullptr;
     static MgGpuAsyncDrainFn  s_gpuAsyncDrain = nullptr;   // the presenting thread, under s_presentMutex (1.10.0: the loading screen's too)
     static MgGpuAsyncStateFn  s_gpuAsyncState = nullptr;   // any thread
     static MgGpuAsyncPurgeFn  s_gpuAsyncPurge = nullptr;   // Ultralight's thread (the recorder's)
@@ -2474,6 +2475,7 @@ namespace Magelight {
     static std::atomic<bool>     s_focused{ false };
     static std::mutex            s_inputMutex;
     static std::vector<InputMsg> s_inputQueue;
+    static unsigned s_mergedMoves = 0;   // same lock and drain as s_inputQueue
     // Edits that are not keys, queued in order with the keys and run by DrainInputQueue on the UI-mode view's
     // Editor: the IME's composition (the window thread turns each IME message into an op), text the VR keyboards
     // typed (QueueTypedText) and the keyboard page's edit buttons. An InputMsg of kEditOpMsg carries its index here.
@@ -3307,7 +3309,10 @@ namespace Magelight {
                               s_inputQueue.back().source == source;
         switch (Input::QueueRule(s_inputQueue.size(), tailMove, msg, msg == 0 || msg == kKeyReleaseMsg)) {
         case Input::QueueStep::Append: s_inputQueue.push_back({ msg, w, l, bits, source, view }); break;
-        case Input::QueueStep::ReplaceTail: s_inputQueue.back() = { msg, w, l, bits, source, view }; break;
+        case Input::QueueStep::ReplaceTail:
+            s_inputQueue.back() = { msg, w, l, bits, source, view };
+            ++s_mergedMoves;
+            break;
         case Input::QueueStep::Drop: break;
         }
     }
@@ -5832,6 +5837,7 @@ namespace Magelight {
             s_gpuTakeList  = reinterpret_cast<MgGpuTakeListFn>(GetProcAddress(gpu, "MgGpu_TakeCommandList"));
             s_gpuCreateAsync = reinterpret_cast<MgGpuCreateAsyncFn>(GetProcAddress(gpu, "MgGpu_CreateAsync"));
             s_gpuAsyncProfile = reinterpret_cast<decltype(s_gpuAsyncProfile)>(GetProcAddress(gpu, "MgGpu_AsyncProfile"));
+            s_gpuAsyncTakePeak = reinterpret_cast<decltype(s_gpuAsyncTakePeak)>(GetProcAddress(gpu, "MgGpu_AsyncTakePeak"));
             s_gpuAsyncDrain  = reinterpret_cast<MgGpuAsyncDrainFn>(GetProcAddress(gpu, "MgGpu_AsyncDrain"));
             s_gpuAsyncState  = reinterpret_cast<MgGpuAsyncStateFn>(GetProcAddress(gpu, "MgGpu_AsyncGetState"));
             s_gpuAsyncPurge  = reinterpret_cast<MgGpuAsyncPurgeFn>(GetProcAddress(gpu, "MgGpu_AsyncPurge"));
@@ -8161,13 +8167,19 @@ float4 ps_straight(VSOut i) : SV_Target {
     // at the point (a content-mode view only where its page has an element, invariant 31), else the UI-mode view (a
     // point no view takes reaches it as a move outside its page, or over its own empty part). The wheel always goes
     // where it points.
-    static void DrainInputQueue(float bw, float bh)
+    static void DrainInputQueue(float bw, float bh, Input::DispatchCost* cost)
     {
+        using Timer = std::chrono::steady_clock;
+        const auto elapsed = [](Timer::time_point start) {
+            return std::chrono::duration<double, std::milli>(Timer::now() - start).count();
+        };
         std::vector<InputMsg> msgs;
         std::vector<EditOp> editOps;
         {
             std::lock_guard<std::mutex> lk(s_inputMutex);
             msgs.swap(s_inputQueue);
+            if (cost) cost->merged = s_mergedMoves;
+            s_mergedMoves = 0;
             editOps.swap(s_editOps);
         }
         // A shared keyboard is checked every frame, input or not, so a view hidden or destroyed while it has it gives
@@ -8313,7 +8325,11 @@ float4 ps_straight(VSOut i) : SV_Target {
         // Where a message points: the view it names, else the view at its point.
         auto pointed = [&](const InputMsg& e, int mx, int my) {
             PointerTarget t = named(e.view);
-            return t.ul ? t : hitTest(mx, my, e.source == Input::kPointerMouse);
+            if (t.ul) return t;
+            const auto start = cost ? Timer::now() : Timer::time_point{};
+            auto target = hitTest(mx, my, e.source == Input::kPointerMouse);
+            if (cost) cost->hits.Add(elapsed(start));
+            return target;
         };
         // The view `src`'s held buttons were pressed on, while it keeps its page; otherwise that hold is over.
         auto captured = [&](unsigned src) {
@@ -8466,6 +8482,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (settleTo) moveKeyboard(settleTo, settleTo);   // the share no longer holds: back to the UI-mode view
 
         for (const auto& e : msgs) {
+            const auto start = cost ? Timer::now() : Timer::time_point{};
             switch (e.msg) {
             case kEditOpMsg: {   // the editor of the page that has the keyboard
                 if (e.wparam >= editOps.size()) break;
@@ -8699,6 +8716,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             default:
                 break;
             }
+            if (cost) cost->Event(e.msg == kPadScrollMsg ? WM_MOUSEWHEEL : e.msg, elapsed(start));
         }
         for (const FocusNote& n : focusNotes)
             Emit(n.type, n.view, static_cast<int>(n.other), 0, std::to_string(n.other).c_str());
@@ -9943,10 +9961,11 @@ float4 ps_straight(VSOut i) : SV_Target {
     // ── FrameWork in parts ───────────────────────────────────────────────────
     // In VR or with the page thread off, FrameWork runs them in this order on the game's main thread, on the page fiber.
 
-    // The threaded path takes five timestamps without allocating, logging or locking per stage.
+    // The threaded path takes timestamps without allocating, logging or locking per stage.
     struct WorkMarks {
         using Clock = std::chrono::steady_clock;
         Clock::time_point setup, loads, lifecycle, input, bridge;
+        Input::DispatchCost dispatch;
     };
 
     // Page work before the paint: fullscreen views follow the back buffer, then the low-memory guard, hibernation,
@@ -10020,11 +10039,19 @@ float4 ps_straight(VSOut i) : SV_Target {
         // visibilitychange handler runs in this frame's Update.
         SyncViewVisibility();
         if (marks) marks->lifecycle = WorkMarks::Clock::now();
-        DrainInputQueue(bw, bh);
+        DrainInputQueue(bw, bh, marks ? &marks->dispatch : nullptr);
+        const auto drained = marks ? WorkMarks::Clock::now() : WorkMarks::Clock::time_point{};
         DrainEditableStates();   // before the bridge drain and the second sync: a keyboard raised here shows this frame
         NoteEditorComposition();   // the Escape guard's view of the field's composition (window thread reads it)
+        const auto edited = marks ? WorkMarks::Clock::now() : WorkMarks::Clock::time_point{};
         DrainTooltips(bh);
-        if (marks) marks->input = WorkMarks::Clock::now();
+        if (marks) {
+            marks->input = WorkMarks::Clock::now();
+            marks->dispatch.total = MsBetween(marks->lifecycle, marks->input);
+            marks->dispatch.queue = MsBetween(marks->lifecycle, drained);
+            marks->dispatch.edit = MsBetween(drained, edited);
+            marks->dispatch.tips = MsBetween(edited, marks->input);
+        }
         DrainBridgeQueues();
         if (marks) marks->bridge = WorkMarks::Clock::now();
     }
@@ -11008,6 +11035,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             double work = 0, update = 0, render = 0;
             PageThread::PagePeak peak;
             PageThread::WorkPeak workPeak;
+            Input::DispatchCost inputPeak;
             int    frames = 0;
             ClockT::time_point last{};
         };
@@ -11021,6 +11049,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         acc.update += update;
         acc.render += render;
         acc.peak.Observe(work, update, render, preId, backlog);
+        if (marks.dispatch.total > acc.inputPeak.total) acc.inputPeak = marks.dispatch;
         if (work > acc.workPeak.total)
             acc.workPeak.Observe(work, MsBetween(t0, marks.setup), MsBetween(t0, marks.loads),
                                  MsBetween(t0, marks.lifecycle), MsBetween(t0, marks.input), MsBetween(t0, marks.bridge));
@@ -11043,6 +11072,14 @@ float4 ps_straight(VSOut i) : SV_Target {
                 SKSE::log::info("Magelight: slowest page work {:.2f}ms - setup {:.2f}ms, loads {:.2f}ms, "
                                 "lifecycle {:.2f}ms, input {:.2f}ms, bridge {:.2f}ms, images {:.2f}ms",
                                 w.total, w.setup, w.loads, w.lifecycle, w.input, w.bridge, w.images);
+            const auto& i = acc.inputPeak;
+            if (i.total >= 4.0 || (s_devMode.load() && i.total > 0))
+                SKSE::log::info("Magelight: slowest input {:.2f}ms - queue {:.2f}ms (ms/count: moves {:.2f}/{}, "
+                                "{} merged, buttons {:.2f}/{}, scroll {:.2f}/{}, keys {:.2f}/{}, other {:.2f}/{}, "
+                                "including hit tests {:.2f}/{}), editing+IME {:.2f}ms, tooltips {:.2f}ms",
+                                i.total, i.queue, i.moves.ms, i.moves.count, i.merged, i.buttons.ms, i.buttons.count,
+                                i.scroll.ms, i.scroll.count, i.keys.ms, i.keys.count, i.other.ms, i.other.count,
+                                i.hits.ms, i.hits.count, i.edit, i.tips);
             if (s_devMode.load())
                 SKSE::log::info("Magelight: page {}", timings.Report({ "work", "update", "render" }));
             acc = Acc{};
@@ -11229,7 +11266,14 @@ float4 ps_straight(VSOut i) : SV_Target {
                 stepAside("MagelightGPU.dll");
             else if ((s_gpu = s_gpuCreateAsync(s_device, s_context, s_msaa, &GpuLogBridge)) == nullptr)
                 SKSE::log::warn("Magelight: the async GPU driver could not be made - using a deferred context");
-            else async = true;
+            else {
+                async = true;
+                if (s_gpuAsyncTakePeak) {
+                    MgGpuAsyncPeak initial{};
+                    initial.size = sizeof(initial);
+                    s_gpuAsyncTakePeak(s_gpu, &initial);   // start before the first drain
+                }
+            }
         }
         ID3D11DeviceContext* deferred = nullptr;
         const bool deferredOk = async || (SUCCEEDED(s_device->CreateDeferredContext(0, &deferred)) && deferred);
@@ -11316,6 +11360,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         std::size_t                           drawn = 0;   // views drawn this frame, not held
         bool                                  async = false;
         MgGpuAsyncState                       recorder{};  // pageGpu async: as read before this frame's replay
+        double                                drainMs = 0;
         std::chrono::steady_clock::time_point executed{};  // when the recorded work had run
     };
 
@@ -11358,7 +11403,10 @@ float4 ps_straight(VSOut i) : SV_Target {
             backup.Capture(s_context);
             if (replay) {
                 // The recorded frames in order, within the budget: a frame cut short goes on at the next Present.
-                adopt(s_gpuAsyncDrain(s_gpu, s_asyncBudgetMs, s_asyncBudgetBytes));
+                const auto start = ClockT::now();
+                const auto ran = s_gpuAsyncDrain(s_gpu, s_asyncBudgetMs, s_asyncBudgetBytes);
+                run.drainMs = MsBetween(start, ClockT::now());
+                adopt(ran);
                 newest = s_heldPacket;
             }
             // Each list with the game's whole state saved and put back around it (PageThread::RunRecordedList), and the
@@ -11458,6 +11506,8 @@ float4 ps_straight(VSOut i) : SV_Target {
         struct Acc {
             double prelude = 0, execute = 0, composite = 0, worst = 0;
             int    frames = 0, withoutNew = 0;
+            double worstDrain = 0;
+            std::uint32_t peakWaiting = 0;
             std::uint64_t pageFramesAtLast = 0;
             ClockT::time_point last{};
         };
@@ -11474,6 +11524,10 @@ float4 ps_straight(VSOut i) : SV_Target {
         acc.worst = (std::max)(acc.worst, MsBetween(t0, tEnd));
         ++acc.frames;
         if (!gotNew) ++acc.withoutNew;
+        if (async) {
+            acc.worstDrain = (std::max)(acc.worstDrain, run.drainMs);
+            acc.peakWaiting = (std::max)(acc.peakWaiting, recorder.framesInFlight);
+        }
         if (acc.last == ClockT::time_point{}) {
             acc.last = tEnd;
             acc.pageFramesAtLast = s_pageFrames.load();
@@ -11483,7 +11537,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (s_devMode.load()) {
                 SKSE::log::info("Magelight: Present {} {}", timings.Report({ "prelude", "execute", "composite" }),
                                 ages.Report({ "packet-age" }));
-                if (async && s_gpuAsyncProfile) {
+                if (async && !s_gpuAsyncTakePeak && s_gpuAsyncProfile) {
                     static bool started = false;
                     std::uint64_t bytes = 0;
                     const double peak = s_gpuAsyncProfile(s_gpu, &bytes);
@@ -11491,6 +11545,17 @@ float4 ps_straight(VSOut i) : SV_Target {
                         SKSE::log::info("Magelight: slowest async operation {:.3f}ms ({} upload bytes)", peak, bytes);
                     started = true;
                 }
+            }
+            if (async && s_gpuAsyncTakePeak) {
+                MgGpuAsyncPeak peak{};
+                peak.size = sizeof(peak);
+                // Independent maxima in the interval. A slow Present can also be outside the drain.
+                if (s_gpuAsyncTakePeak(s_gpu, &peak) &&
+                    (s_devMode.load() || acc.worstDrain >= 1.5 || acc.worst >= 4.0 || acc.peakWaiting >= 4))
+                    SKSE::log::info("Magelight: async replay peaks - drain {:.3f}ms, {} frames before replay, "
+                                    "slowest operation {} {:.3f}ms ({} upload bytes, {} commands)",
+                                    acc.worstDrain, acc.peakWaiting, peak.operation ? peak.operation : "none",
+                                    peak.ms, peak.uploadBytes, peak.commands);
             }
             // Sample once after replay for the log. The earlier snapshot decides whether to drain.
             if (async) s_gpuAsyncState(s_gpu, &run.recorder);

@@ -106,6 +106,7 @@ namespace
     }
 
     decltype(&MgGpu_AsyncProfile) g_profile = nullptr;
+    decltype(&MgGpu_AsyncTakePeak) g_takePeak = nullptr;
     decltype(&MgGpu_RegisterExternalTexture) g_register = nullptr;
     decltype(&MgGpu_UnregisterExternalTexture) g_unregister = nullptr;
     decltype(&MgGpu_SetExternalTextureSRV) g_repoint = nullptr;
@@ -123,7 +124,8 @@ namespace
             return false;
         }
         g_profile = reinterpret_cast<decltype(g_profile)>(GetProcAddress(gpu, "MgGpu_AsyncProfile"));
-        if (!g_profile) return false;
+        g_takePeak = reinterpret_cast<decltype(g_takePeak)>(GetProcAddress(gpu, "MgGpu_AsyncTakePeak"));
+        if (!g_profile || !g_takePeak) return false;
         g_register = reinterpret_cast<decltype(g_register)>(GetProcAddress(gpu, "MgGpu_RegisterExternalTexture"));
         g_unregister = reinterpret_cast<decltype(g_unregister)>(GetProcAddress(gpu, "MgGpu_UnregisterExternalTexture"));
         g_repoint = reinterpret_cast<decltype(g_repoint)>(GetProcAddress(gpu, "MgGpu_SetExternalTextureSRV"));
@@ -732,14 +734,21 @@ namespace
         if (!g_mg) { std::printf("MgGpu_CreateAsync refused the context\n"); return 2; }
         std::printf("  MSAA asked %d, got %d; budget %.2f ms, %llu bytes\n", g_msaa, g_mgSamples(g_mg, g_msaa), g_budgetMs,
                     static_cast<unsigned long long>(g_budgetBytes));
+        MgGpuAsyncPeak peak{};
+        peak.size = sizeof(peak);
+        if (!g_takePeak(g_mg, &peak) || peak.operation || peak.ms != 0) return 1;
         if (g_case == "upload") {
             std::uint64_t bytes = 0;
-            if (g_profile(g_mg, &bytes) != 0.0) return 1;
             HANDLE u = CreateThread(nullptr, 0, AsyncUploadThread, nullptr, 0, nullptr);
             if (!u) return 2;
             WaitForSingleObject(u, INFINITE);
             while (g_mgDrain(g_mg, g_budgetMs, g_budgetBytes) < AsyncState().lastQueued) {}
-            if (g_profile(g_mg, &bytes) <= 0.0 || !bytes || g_profile(g_mg, &bytes) != 0.0 || bytes) {
+            peak.size = sizeof(peak) - 1;
+            if (g_takePeak(g_mg, &peak) || g_takePeak(g_mg, nullptr)) return 1;
+            peak.size = sizeof(peak);
+            if (!g_takePeak(g_mg, &peak) || !peak.operation || peak.ms <= 0 || !peak.uploadBytes || peak.commands ||
+                (std::string(peak.operation) != "create texture" && std::string(peak.operation) != "update texture") ||
+                g_profile(g_mg, &bytes) != 0.0 || bytes) {
                 std::printf("FAIL: peak operation size, duration or reset\n");
                 return 1;
             }
@@ -781,6 +790,12 @@ namespace
         WaitForSingleObject(t, INFINITE);
         if (!g_ready) { std::printf("the page never loaded\n"); return 2; }
         while (drain() < newest.frameId) {}
+        std::uint64_t bytes = 0;
+        if (g_profile(g_mg, &bytes) <= 0 || !g_takePeak(g_mg, &peak) || peak.operation || peak.ms || peak.commands ||
+            peak.uploadBytes) {
+            std::printf("FAIL: legacy and detailed profiling must consume the same interval\n");
+            return 1;
+        }
         const MgGpuAsyncState st = AsyncState();
         std::printf("  frames recorded %llu, run %llu; %llu drains, %llu stopped inside a frame by the budget\n",
                     static_cast<unsigned long long>(st.lastQueued), static_cast<unsigned long long>(st.lastExecuted),
