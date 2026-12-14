@@ -8167,7 +8167,7 @@ float4 ps_straight(VSOut i) : SV_Target {
     // at the point (a content-mode view only where its page has an element, invariant 31), else the UI-mode view (a
     // point no view takes reaches it as a move outside its page, or over its own empty part). The wheel always goes
     // where it points.
-    static void DrainInputQueue(float bw, float bh, Input::DispatchCost* cost)
+    static void DrainInputQueue(float bw, float bh, Input::DispatchCost* cost, Input::ButtonReport* buttons)
     {
         using Timer = std::chrono::steady_clock;
         const auto elapsed = [](Timer::time_point start) {
@@ -8246,7 +8246,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             int tx = 0, ty = 0;
             float ds = 1.f;
             int step = 40;
-            bool inside = false;
+            bool inside = false, viaCapture = false;
             int X(int mx) const { return static_cast<int>((mx - tx) / ds); }
             int Y(int my) const { return static_cast<int>((my - ty) / ds); }
         };
@@ -8345,6 +8345,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         };
         auto pointerTarget = [&](const InputMsg& e, int mx, int my) {
             PointerTarget t = captured(e.source);
+            t.viaCapture = true;
             return t.ul ? t : pointed(e, mx, my);
         };
         // `src`'s pointer went to view `id`. The view it left hides its tooltip and gets a move outside itself (its
@@ -8483,6 +8484,19 @@ float4 ps_straight(VSOut i) : SV_Target {
 
         for (const auto& e : msgs) {
             const auto start = cost ? Timer::now() : Timer::time_point{};
+            Input::ButtonReport::Sample button;
+            const auto fireButton = [&](const PointerTarget& target, const UL& evt) {
+                if (!buttons) {
+                    target.ul->FireMouseEvent(evt);
+                    return;
+                }
+                button.view = target.id;
+                button.up = evt.type == UL::kType_MouseUp;
+                button.captured = target.viaCapture;
+                const auto before = Timer::now();
+                target.ul->FireMouseEvent(evt);
+                button.fire = elapsed(before);
+            };
             switch (e.msg) {
             case kEditOpMsg: {   // the editor of the page that has the keyboard
                 if (e.wparam >= editOps.size()) break;
@@ -8621,7 +8635,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                     if (to) moveKeyboard(to, holder);
                 }
                 UL evt{ UL::kType_MouseDown, t.X(mx), t.Y(my), btn };
-                t.ul->FireMouseEvent(evt);
+                fireButton(t, evt);
                 // A press on the field that already has the focus reports nothing: DrainEditableStates looks for it.
                 if (btn == UL::kButton_Left && t.inside && t.id == uiId && s_uiClicks.size() < 16)
                     s_uiClicks.push_back({ static_cast<float>(evt.x), static_cast<float>(evt.y) });
@@ -8635,7 +8649,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 const UL evt{ UL::kType_MouseUp, t.X(mx), t.Y(my), btn };
                 if (t.ul) {
                     if (Input::ArmsMenuGuard(e.msg, e.wparam)) ArmMenuGuard(t.ul.get());
-                    t.ul->FireMouseEvent(evt);
+                    fireButton(t, evt);
                 }
                 s_pointer.Release(e.source, t.ul ? t.id : 0, btn, evt.x, evt.y);
                 break;
@@ -8716,7 +8730,11 @@ float4 ps_straight(VSOut i) : SV_Target {
             default:
                 break;
             }
-            if (cost) cost->Event(e.msg == kPadScrollMsg ? WM_MOUSEWHEEL : e.msg, elapsed(start));
+            if (cost) {
+                const double ms = elapsed(start);
+                cost->Event(e.msg == kPadScrollMsg ? WM_MOUSEWHEEL : e.msg, ms);
+                if (buttons && button.view) buttons->Observe(button, ms);
+            }
         }
         for (const FocusNote& n : focusNotes)
             Emit(n.type, n.view, static_cast<int>(n.other), 0, std::to_string(n.other).c_str());
@@ -9966,6 +9984,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         using Clock = std::chrono::steady_clock;
         Clock::time_point setup, loads, lifecycle, input, bridge;
         Input::DispatchCost dispatch;
+        Input::ButtonReport* buttons = nullptr;
     };
 
     // Page work before the paint: fullscreen views follow the back buffer, then the low-memory guard, hibernation,
@@ -10039,7 +10058,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         // visibilitychange handler runs in this frame's Update.
         SyncViewVisibility();
         if (marks) marks->lifecycle = WorkMarks::Clock::now();
-        DrainInputQueue(bw, bh, marks ? &marks->dispatch : nullptr);
+        DrainInputQueue(bw, bh, marks ? &marks->dispatch : nullptr, marks ? marks->buttons : nullptr);
         const auto drained = marks ? WorkMarks::Clock::now() : WorkMarks::Clock::time_point{};
         DrainEditableStates();   // before the bridge drain and the second sync: a keyboard raised here shows this frame
         NoteEditorComposition();   // the Escape guard's view of the field's composition (window thread reads it)
@@ -10943,7 +10962,9 @@ float4 ps_straight(VSOut i) : SV_Target {
             s_lastH = static_cast<int>(bh);
         }
         s_pageStage.store("its page work (input, bridge, lifecycle)");
+        static Input::ButtonReport buttons;
         WorkMarks marks;
+        marks.buttons = &buttons;
         PageWorkBegin(bw, bh, &marks);
         MaterializeImages();
         const auto tWork = ClockT::now();
@@ -11080,6 +11101,17 @@ float4 ps_straight(VSOut i) : SV_Target {
                                 i.total, i.queue, i.moves.ms, i.moves.count, i.merged, i.buttons.ms, i.buttons.count,
                                 i.scroll.ms, i.scroll.count, i.keys.ms, i.keys.count, i.other.ms, i.other.count,
                                 i.hits.ms, i.hits.count, i.edit, i.tips);
+            const auto reportButton = [](const Input::ButtonReport::Sample& b) {
+                SKSE::log::info("Magelight: slow button {} {:.3f}ms - view={}, captured={}, "
+                                "FireMouseEvent {:.3f}ms, outside {:.3f}ms",
+                                b.up ? "up" : "down", b.total, b.view, b.captured, b.fire, b.Outside());
+            };
+            for (unsigned j = 0; j < buttons.count; ++j) reportButton(buttons.slow[j]);
+            if (buttons.overflow) {
+                SKSE::log::info("Magelight: {} additional slow button events, slowest follows", buttons.overflow);
+                reportButton(buttons.overflowPeak);
+            }
+            buttons = {};
             if (s_devMode.load())
                 SKSE::log::info("Magelight: page {}", timings.Report({ "work", "update", "render" }));
             acc = Acc{};

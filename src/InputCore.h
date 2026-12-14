@@ -462,6 +462,31 @@ namespace Magelight::Input {
     // lost focus). Dropping those once the queue filled left a page that came back holding a press, a modifier and key
     // focus outside UI mode. tailIsMoveOfSource: the last message queued is a WM_MOUSEMOVE of this message's source.
     inline constexpr std::size_t kQueueSoftCap = 512, kQueueHardCap = 4096;
+    // One reporting interval. Keep the first few slow deliveries and the worst of any overflow.
+    // Only the view ID survives dispatch. A page may destroy its view from an event handler.
+    struct ButtonReport {
+        struct Sample {
+            std::uint64_t view = 0;
+            bool up = false, captured = false;
+            double fire = 0, total = 0;
+            double Outside() const { return total > fire ? total - fire : 0; }
+        };
+        static constexpr unsigned capacity = 8;
+        Sample slow[capacity]{}, overflowPeak{};
+        unsigned count = 0, overflow = 0;
+
+        void Observe(Sample event, double elapsed)
+        {
+            if (!event.view || elapsed < 4.0) return;
+            event.total = elapsed;
+            if (count < capacity) slow[count++] = event;
+            else {
+                ++overflow;
+                if (elapsed > overflowPeak.total) overflowPeak = event;
+            }
+        }
+    };
+
     // One page frame, no payloads. Hit testing is nested in pointer dispatch.
     struct DispatchCost {
         struct Bucket {

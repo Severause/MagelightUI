@@ -6,7 +6,7 @@ Everything below starts in **`Magelight.log`**, in `Documents\My Games\<game>\SK
 `OneDrive\Documents\My Games\...`. The host logs one line per view it creates, per manifest it
 reads, per page that fails to load, and per hotkey press. Read it before anything else, and copy
 it before you start the game again: each launch overwrites it. Line one names the running
-version (`Magelight v1.12.4 loading`). The lines after it name the game (SE, AE or VR, its version and
+version (`Magelight v1.12.5 loading`). The lines after it name the game (SE, AE or VR, its version and
 SKSE's), Windows (or the Wine under Proton), the CPU and RAM, and, once the game's data has loaded,
 every graphics adapter with its driver version, the one the game renders on marked. Paths in the
 log show your user folder as `%USERPROFILE%`. Each line starts with the date and time, a level
@@ -280,7 +280,16 @@ from the same pointer replaced before this drain. Key values and entered text ar
 Editing and IME updates follow the queue, then tooltips. This frame can differ from the
 one with the most total page work.
 
-The matching 1.12.4 GPU driver reports `async replay peaks` when a drain takes at least
+From 1.12.5, `slow button down` and `slow button up` identify individual deliveries
+that took at least 4 ms anywhere in the interval. Match `view` to its registration
+line. A captured pointer follows the held view even if focus or hover changed.
+`FireMouseEvent` includes synchronous browser work and any page handlers it runs.
+`outside` covers the rest of that message, including routing and any focus or menu
+guard work. Neither value measures work deferred to later frames. The first eight
+slow events are shown in order, followed by the count and slowest of any additional
+events. These timings overlap the input totals. No coordinates or page data are logged.
+
+The 1.12.4 GPU driver reports `async replay peaks` when a drain takes at least
 1.5 ms, a timed Present takes at least 4 ms or at least four frames are waiting before
 replay. The longest drain, greatest queue depth and slowest operation are independent
 peaks in the interval. An individual draw list counts as one operation. Its command

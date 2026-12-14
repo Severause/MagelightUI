@@ -1454,6 +1454,28 @@ static void QueueTest()
         Expect("profile: reset", N(sample.moves.count + sample.hits.count + sample.other.count), "0");
     }
     {
+        In::ButtonReport report;
+        report.Observe({}, 10);
+        report.Observe({ 1, false, false, 3 }, 3.99);
+        Expect("buttons: skip undelivered and fast", N(report.count), "0");
+        report.Observe({ 3, false, false, 1.5 }, 4);
+        report.Observe({ 7, true, true, 20 }, 21);
+        const auto& down = report.slow[0];
+        const auto& up = report.slow[1];
+        Expect("buttons: press at threshold", report.count == 2 && down.view == 3 && !down.up &&
+               !down.captured && down.Outside() == 2.5 ? "yes" : "no", "yes");
+        Expect("buttons: captured release", up.view == 7 && up.up && up.captured && up.fire == 20 &&
+               up.Outside() == 1 ? "yes" : "no", "yes");
+        for (unsigned j = 2; j < report.capacity; ++j) report.Observe({ 2 }, 4);
+        report.Observe({ 9, true, false, 51 }, 51);
+        report.Observe({ 1 }, 8);
+        Expect("buttons: bounded and keeps worst overflow", report.count == report.capacity &&
+               report.overflow == 2 && report.overflowPeak.view == 9 && report.overflowPeak.Outside() == 0 &&
+               up.view == 7 ? "yes" : "no", "yes");
+        report = {};
+        Expect("buttons: interval reset", N(report.count + report.overflow + report.overflowPeak.view), "0");
+    }
+    {
         std::vector<QMsg> q;
         for (int i = 0; i < 3; ++i) QPush(q, WM_MOUSEMOVE, M);
         Expect("queue: three moves of the mouse are one", N(q.size()), "1");
