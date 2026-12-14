@@ -928,7 +928,17 @@ namespace Magelight {
     // would answer from the defaults, and a bridge stepping aside on it would leave a player who turned it off with none).
     // Never reach it with Api4's s_mutex or s_viewsMutex held: LoadHostSettings takes s_mutex (SetHotkeyOverride).
     static std::once_flag s_hostSettingsOnce;
-    static void EnsureHostSettings() { std::call_once(s_hostSettingsOnce, LoadHostSettings); }
+    // The toggle key line follows every way LoadHostSettings can return (no file, an unreadable one), since a player
+    // checking a rebind reads this line.
+    static void EnsureHostSettings()
+    {
+        std::call_once(s_hostSettingsOnce, [] {
+            LoadHostSettings();
+            const std::uint32_t key = s_toggleKey.load();
+            if (key == 0) SKSE::log::info("Magelight: toggle key none (toggleKey 0)");
+            else SKSE::log::info("Magelight: toggle key {} (scancode {})", HotkeyNames::Name(key), key);
+        });
+    }
 
     // ── GPU backend (MagelightGPU.dll — optional; CPU surface is the fallback)
     // Resolved via GetProcAddress after the runtime preload. See
@@ -13088,7 +13098,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             mgr->AddEventSink(InputSink::GetSingleton());
             mgr->PrependEventSink(GamepadSink::GetSingleton());   // ahead of MenuControls and PlayerControls
             s_registered = true;
-            SKSE::log::info("Magelight: input sink registered (Page Up toggles UI mode)");
+            SKSE::log::info("Magelight: input sink registered");
         }
         if (auto* ui = RE::UI::GetSingleton()) {
             ui->AddEventSink(MenuSink::GetSingleton());
