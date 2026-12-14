@@ -156,7 +156,7 @@ namespace Magelight {
     //                             // mouse, flat only (see ConfineCursor)
     //   "pinGameCursor": true     // 1.5.1: the game's Cursor Menu is not closed while a page holds UI mode
     //                             // (see InstallCursorMenuPin)
-    //   "loadStagger": true, "loadBudgetMs": 8   // 0.31.0: hidden views start their first load one per frame
+    //   "loadStagger": true, "loadBudgetMs": 8   // 0.31.0: hidden views start one per frame, up to two after 1 s
     //                                            // (see MaterializeViews); false = all in one frame (1-100)
     //   "cursorFile": "", "cursorHeight": 24, "cursorHotspotX": 0, "cursorHotspotY": 0   // the host cursor
     //   "cursorForce": false, "modCursors": true   // 0.31.0: the player's say over mod cursors (Per-view cursors)
@@ -5474,6 +5474,17 @@ namespace Magelight {
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
+    // Format only on the watchdog thread, after any suspended thread has resumed.
+    // One write keeps a trace together and avoids a logger flush for every stack frame.
+    static void AppendStack(std::string& report, const char* label, void* const* frames, int first, int count)
+    {
+        for (int k = first; k < count; ++k) {
+            char path[MAX_PATH]; std::uintptr_t off = 0;
+            const char* base = ModuleOffsetOf(frames[k], path, off);
+            report += std::format("\nMagelight {}:   #{:02} {}+0x{:X}", label, k, base, off);
+        }
+    }
+
     // The watchdog thread's half: finds CrashLogger's image once it is loaded, then writes every ready slot not
     // yet logged. A crash usually still leaves time for it (CrashLogger writes its report first).
     static void DrainFaultReports()
@@ -5487,7 +5498,6 @@ namespace Magelight {
                 s_crashLoggerBase.store(base, std::memory_order_release);
             }
         }
-        static bool s_explained = false;
         const int seen = (std::min)(s_seenFaultCount.load(std::memory_order_acquire), kMaxSeenFaults);
         for (int i = 0; i < seen; ++i) {
             SeenFault& f = s_seenFaults[i];
@@ -5497,21 +5507,15 @@ namespace Magelight {
             char modPath[MAX_PATH]; std::uintptr_t offset = 0;
             const char* modName = ModuleOffsetOf(addr, modPath, offset);
             if (_stricmp(modName, "CrashLogger.dll") == 0) continue;   // before its range was known
-            if (!s_explained) {
-                s_explained = true;
-                SKSE::log::info("Magelight VEH: each line below is the first time a severe exception was raised at "
-                                "that address, whoever raised it. Most are handled by the mod that raised them and "
-                                "are not crashes; a crash is in CrashLogger's report. Magelight only records them.");
-            }
-            SKSE::log::error("Magelight VEH: exception 0x{:08X}{} at {} (module {} +0x{:X}) on thread {}",
-                             f.code.load(std::memory_order_relaxed), f.overflow ? " (stack overflow)" : "",
-                             addr, modName, offset, f.tid);
-            // Frame 0 is the faulting address, on the line above, except after a call through null (its caller).
-            for (int k = f.callerFirst ? 0 : 1; k < f.frameCount; ++k) {
-                char path[MAX_PATH]; std::uintptr_t off = 0;
-                const char* base = ModuleOffsetOf(f.frames[k], path, off);
-                SKSE::log::error("Magelight VEH:   #{:02} {}+0x{:X}", k, base, off);
-            }
+            const auto code = f.code.load(std::memory_order_relaxed);
+            auto report = std::format("Magelight VEH: exception 0x{:08X}{} at {} (module {} +0x{:X}) on thread {} "
+                                      "[first chance, process-wide, may be handled]",
+                                      code, f.overflow ? " (stack overflow)" : "", addr, modName, offset, f.tid);
+            // Frame 0 is the faulting address above, except after a call through null (its caller).
+            AppendStack(report, "VEH", f.frames, f.callerFirst ? 0 : 1, f.frameCount);
+            // Application-defined exception codes have the customer bit set. Keep system faults at error.
+            if (code & 0x20000000u) SKSE::log::warn("{}", report);
+            else SKSE::log::error("{}", report);
         }
         static bool s_fullLogged = false;
         if (!s_fullLogged && s_seenFaultsFull.load(std::memory_order_relaxed)) {
@@ -5647,13 +5651,10 @@ namespace Magelight {
             SKSE::log::warn("Magelight stall: no stack for {} thread {} (code {})", label, tid, n);
             return;
         }
-        SKSE::log::warn("Magelight stall: {} for {} ms — {} thread {} stack ({} frames):",
-                        pageFrame ? "page frame running" : "no frame presented", gapMs, label, tid, n);
-        for (int i = 0; i < n; ++i) {
-            char path[MAX_PATH]; std::uintptr_t off = 0;
-            const char* base = ModuleOffsetOf(frames[i], path, off);
-            SKSE::log::warn("Magelight stall:   #{:02} {}+0x{:X}", i, base, off);
-        }
+        auto report = std::format("Magelight stall: {} for {} ms — {} thread {} stack ({} frames):",
+                                  pageFrame ? "page frame running" : "no frame presented", gapMs, label, tid, n);
+        AppendStack(report, "stall", frames, 0, n);
+        SKSE::log::info("{}", report);
     }
 
     // At most 64 threads, 24 frames each; the watchdog's own thread is skipped.
@@ -5676,7 +5677,7 @@ namespace Magelight {
             ++logged;
         }
         CloseHandle(snap);
-        SKSE::log::warn("Magelight stall: {} other thread(s) sampled", logged);
+        SKSE::log::info("Magelight stall: {} other thread(s) sampled", logged);
     }
 
     static void CheckPageThreadStall();   // fwd (the page thread)
@@ -5734,8 +5735,8 @@ namespace Magelight {
             ++reports;
             const DWORD presentTid = s_lastPresentTid.load();
             const DWORD mainTid    = s_mainThreadId;
-            SKSE::log::warn("Magelight stall: sample {} — uiMode={} view={} (present thread {}, main thread {})",
-                            reports, s_focused.load(), s_uiModeView.load(), presentTid, mainTid);
+            SKSE::log::warn("Magelight stall: sample {} — no frame presented for {} ms, uiMode={} view={} (present thread {}, main thread {})",
+                            reports, gap, s_focused.load(), s_uiModeView.load(), presentTid, mainTid);
             if (presentTid) LogThreadStack(presentTid, "present", gap);
             if (mainTid && mainTid != presentTid) LogThreadStack(mainTid, "main", gap);
             // Once per session: every other thread too. A frame stuck on a lock names the waiter; these name the
@@ -7511,20 +7512,14 @@ float4 ps_straight(VSOut i) : SV_Target {
         return true;
     }
 
-    // Staggered first loads (render thread only). A page's parse and first script run land in the following frames'
-    // Renderer::Update, so loading every registered view at world ready stacked them all into the first frames after a
-    // save loads. The queue starts one waiting view per frame, and the next only once the previous one reached DOM
-    // ready or failed (or kStaggerMaxWaitMs passed) and the last frame's Update ran under loadBudgetMs. Both caps are
-    // wall time, not frames, so a slow post-load frame rate cannot stretch the queue: a batch older than
-    // kStaggerBatchMaxMs starts everything still waiting, which keeps consumers that wait for DOM ready before they
-    // show a view (SeverActions' popups and wheel) close to the 0.30.x readiness.
-    static constexpr double kStaggerMaxWaitMs = 100.0;
-    static constexpr double kStaggerBatchMaxMs = 1000.0;
+    // A page parses and runs its first scripts in subsequent Updates. Pace hidden loads
+    // even after the initial second. Consumers that wait for DOM ready before showing
+    // their views still need those views to load without a show request.
     struct LoadStagger {
         ViewId last = 0;                 // the latest view loaded; the queue waits for it to settle
         std::chrono::steady_clock::time_point lastLoadAt{};   // epoch = nothing loaded yet (never waits)
         bool   batch = false;            // views have been waiting since batchStart
-        int    batchQueued = 0, batchAtOnce = 0, batchFrames = 0, batchAtCap = 0;
+        int    batchQueued = 0, batchAtOnce = 0, batchFrames = 0, peakHidden = 0;
         double batchWorstUpdateMs = 0.0;
         std::chrono::steady_clock::time_point batchStart{};
     };
@@ -7575,7 +7570,7 @@ float4 ps_straight(VSOut i) : SV_Target {
     // Render thread: give every view that should have a page its View. Without staggering (Magelight.json
     // "loadStagger": false) every waiting view loads in this frame, as before 0.31.0. With it, a view loads at once
     // when it is shown before its load (startVisible or ShowView(true)), is the UI-mode target or wakes from
-    // hibernation; the others wait in a queue in registration order, at most kStaggerBatchMaxMs. Hibernated and
+    // hibernation; the others wait in a queue in registration order. Hibernated and
     // load-on-show views wait for ShowView(true). Pre-load calls (listeners, InteropCall, EvalJS, InvokeJS) stay queued on the view and
     // are delivered after its DOM ready, exactly as for a view created before the world loaded.
     static void MaterializeViews()
@@ -7617,7 +7612,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             s_stagger.batchQueued = 0;
             s_stagger.batchAtOnce = 0;
             s_stagger.batchFrames = 0;
-            s_stagger.batchAtCap = 0;
+            s_stagger.peakHidden = 0;
             s_stagger.batchWorstUpdateMs = 0.0;
             s_stagger.batchStart = nowT;
         }
@@ -7627,42 +7622,32 @@ float4 ps_straight(VSOut i) : SV_Target {
         const auto msSince = [&](std::chrono::steady_clock::time_point t) {
             return std::chrono::duration<double, std::milli>(nowT - t).count();
         };
-        if (!queued.empty() && msSince(s_stagger.batchStart) >= kStaggerBatchMaxMs) {
-            // The batch ran past its wall-time cap: start everything still waiting now.
-            std::vector<MlView*> retry;
-            for (MlView* v : queued) {
-                // Out of budget (the loads before it in this pass took it), or CreateView failed: a later frame.
-                if (JudgeLoad(*v, lowMemory) != LoadVerdict::Go || !LoadViewLocked(*v)) { retry.push_back(v); continue; }
-                ++s_stagger.batchAtCap;
-                s_stagger.last = v->id;
-                s_stagger.lastLoadAt = nowT;
-            }
-            queued.swap(retry);
-        } else if (!queued.empty() && atOnce == 0) {
-            bool settled = true;   // the latest load reached DOM ready or failed, or its view is gone or released
+        if (!queued.empty()) {
+            bool settled = true;
             if (MlView* prev = FindViewLocked(s_stagger.last))
                 settled = prev->domReady || prev->loadFailed || !prev->ul || prev->destroyPending;
-            const bool due = msSince(s_stagger.lastLoadAt) >= kStaggerMaxWaitMs;
-            if (due || (settled && s_lastUlUpdateMs < static_cast<double>(s_loadBudgetMs.load()))) {
-                std::sort(queued.begin(), queued.end(), [](const MlView* a, const MlView* b) { return a->id < b->id; });
-                for (auto it = queued.begin(); it != queued.end(); ++it) {
-                    // Out of budget, or CreateView failed: retried on a later frame, the next goes now.
-                    if (JudgeLoad(**it, lowMemory) != LoadVerdict::Go || !LoadViewLocked(**it)) continue;
-                    ++s_stagger.batchQueued;
-                    s_stagger.last = (*it)->id;
-                    s_stagger.lastLoadAt = nowT;
-                    queued.erase(it);
-                    break;
-                }
+            const int limit = PageThread::HiddenLoadLimit(msSince(s_stagger.batchStart), msSince(s_stagger.lastLoadAt),
+                                                          settled, s_lastUlUpdateMs, s_loadBudgetMs.load(), atOnce != 0);
+            if (!limit) return;
+            std::sort(queued.begin(), queued.end(), [](const MlView* a, const MlView* b) { return a->id < b->id; });
+            int started = 0;
+            for (MlView* v : queued) {
+                // Recheck memory after each allocation. A failed view stays eligible for the next frame.
+                if (JudgeLoad(*v, lowMemory) != LoadVerdict::Go || !LoadViewLocked(*v)) continue;
+                s_stagger.last = v->id;
+                s_stagger.lastLoadAt = nowT;
+                if (++started == limit) break;
             }
+            s_stagger.peakHidden = std::max(s_stagger.peakHidden, started);
+            s_stagger.batchQueued += started;
+            if (static_cast<std::size_t>(started) < queued.size()) return;
         }
-        if (!queued.empty()) return;
-        const int views = s_stagger.batchQueued + s_stagger.batchAtOnce + s_stagger.batchAtCap;
+        const int views = s_stagger.batchQueued + s_stagger.batchAtOnce;
         if (views > 1)
-            SKSE::log::info("Magelight: staggered load - {} views over {} frames in {:.0f} ms ({} at once for a show or "
-                            "UI mode, {} together at the {:.0f} ms cap; worst Update {:.1f} ms)",
+            SKSE::log::info("Magelight: staggered load - {} views over {} frames in {:.0f} ms ({} immediate, "
+                            "peak {} hidden starts/frame; worst Update {:.1f} ms)",
                 views, s_stagger.batchFrames, msSince(s_stagger.batchStart), s_stagger.batchAtOnce,
-                s_stagger.batchAtCap, kStaggerBatchMaxMs, s_stagger.batchWorstUpdateMs);
+                s_stagger.peakHidden, s_stagger.batchWorstUpdateMs);
         s_stagger.batch = false;
     }
 
@@ -10989,17 +10974,21 @@ float4 ps_straight(VSOut i) : SV_Target {
         s_pageStage.store("");
 
         struct Acc {
-            double work = 0, update = 0, render = 0, worst = 0;
+            double work = 0, update = 0, render = 0;
+            PageThread::PagePeak peak;
             int    frames = 0;
             ClockT::time_point last{};
         };
         static Acc acc;
         static StageTimings<3> timings;
-        if (s_devMode.load()) timings.Add({ MsBetween(t0, tWork), MsBetween(tWork, tUpdated), MsBetween(tUpdated, tEnd) });
-        acc.work += MsBetween(t0, tWork);
-        acc.update += MsBetween(tWork, tUpdated);
-        acc.render += MsBetween(tUpdated, tEnd);
-        acc.worst = (std::max)(acc.worst, MsBetween(t0, tEnd));
+        const double work = MsBetween(t0, tWork);
+        const double update = MsBetween(tWork, tUpdated);
+        const double render = MsBetween(tUpdated, tEnd);
+        if (s_devMode.load()) timings.Add({ work, update, render });
+        acc.work += work;
+        acc.update += update;
+        acc.render += render;
+        acc.peak.Observe(work, update, render, preId, backlog);
         ++acc.frames;
         if (acc.last == ClockT::time_point{}) acc.last = tEnd;
         if (tEnd - acc.last >= std::chrono::seconds(2)) {
@@ -11007,7 +10996,13 @@ float4 ps_straight(VSOut i) : SV_Target {
             SKSE::log::info("Magelight: page thread over {} frames - page work {:.2f}ms, ul.update {:.2f}ms, ul.render "
                             "{:.2f}ms, total avg {:.2f}ms, WORST {:.2f}ms, {:.0f} frames/s",
                             acc.frames, acc.work / n, acc.update / n, acc.render / n,
-                            (acc.work + acc.update + acc.render) / n, acc.worst, n * 1000.0 / MsBetween(acc.last, tEnd));
+                            (acc.work + acc.update + acc.render) / n, acc.peak.total, n * 1000.0 / MsBetween(acc.last, tEnd));
+            // All three costs belong to the same frame. Only report a slow peak once per interval.
+            if (acc.peak.total > 1000.0 / 60.0)
+                SKSE::log::info("Magelight: slowest page frame {:.2f}ms - work {:.2f}ms, update {:.2f}ms, "
+                                "render {:.2f}ms (prepaint view={}, backlog={})",
+                                acc.peak.total, acc.peak.work, acc.peak.update, acc.peak.render,
+                                acc.peak.prepaint, acc.peak.backlog);
             if (s_devMode.load())
                 SKSE::log::info("Magelight: page {}", timings.Report({ "work", "update", "render" }));
             acc = Acc{};

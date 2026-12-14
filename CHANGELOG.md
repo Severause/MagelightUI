@@ -79,6 +79,14 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 | 0.11.0 | — | Sessions / manifest docs |
 | 0.10.0 | — | API v4 (`MagelightApi4`): per-mod registration, texture images, UI mode, events |
 
+## 1.12.2 - Unreleased
+
+- After the first second of staggered loading, Skyrim starts at most two hidden pages per frame.
+  Large batches can take longer to reach DOM ready. Showing a page still skips the queue.
+- The log breaks down the slowest page frame in each two-second interval if it exceeds 16.67 ms.
+- Process-wide first-chance exceptions get one entry per captured stack. Application-defined
+  codes appear as warnings. Stall reports include the gap and group stack details by thread.
+
 ## 1.12.1 - Unreleased
 
 - Skyrim passes messages to JavaScript as strings. Large file replies avoid generating and evaluating a script.

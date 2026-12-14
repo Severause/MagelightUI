@@ -17,6 +17,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <cwctype>
 #include <memory>
 #include <mutex>
@@ -25,6 +26,30 @@
 #include <vector>
 
 namespace Magelight::PageThread {
+
+    // Hidden first loads on either frame path. A show always gets the frame to itself.
+    // After a second keep making progress even on slow frames, without starting the
+    // whole remaining batch together. Only pair loads when the last update was cheap.
+    inline constexpr double kCatchUpMs = 1000.0;
+    inline constexpr int HiddenLoadLimit(double batchMs, double sinceLoadMs, bool settled,
+                                         double updateMs, double budgetMs, bool immediate)
+    {
+        if (immediate) return 0;
+        if (batchMs >= kCatchUpMs) return settled && updateMs < budgetMs ? 2 : 1;
+        return sinceLoadMs >= 100.0 || (settled && updateMs < budgetMs) ? 1 : 0;
+    }
+
+    struct PagePeak {
+        double total = 0, work = 0, update = 0, render = 0;
+        std::uint64_t prepaint = 0;
+        bool backlog = false;
+
+        void Observe(double w, double u, double r, std::uint64_t pre, bool full)
+        {
+            const double ms = w + u + r;
+            if (ms > total) *this = { ms, w, u, r, pre, full };
+        }
+    };
 
     // Magelight.json "pageThread": Off (the in-frame path), Wanted (the default, not yet checked against the device),
     // On (running). VR never asks for it (the setting is ignored there when it is read).

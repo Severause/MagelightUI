@@ -151,6 +151,36 @@ static bool ReachesGuard(void (*fn)(const char*))
 
 int main()
 {
+    // Hidden starts are paced on both frame paths. Replay the 17-view tail seen at 1112 ms.
+    Check(HiddenLoadLimit(999, 99, false, 1, 8, false) == 0, "load: wait for DOM ready");
+    Check(HiddenLoadLimit(999, 99, true, 8, 8, false) == 0, "load: wait at the update budget");
+    Check(HiddenLoadLimit(999, 99, true, 7, 8, false) == 1, "load: one settled page under budget");
+    Check(HiddenLoadLimit(999, 100, false, 20, 8, false) == 1, "load: progress after 100 ms");
+    Check(HiddenLoadLimit(1000, 20, true, 7, 8, false) == 2, "load: a settled frame can catch up");
+    Check(HiddenLoadLimit(1112, 20, false, 1, 8, false) == 1, "load: no pair until settled");
+    Check(HiddenLoadLimit(1112, 20, true, 131, 8, false) == 1, "load: no pair after a costly update");
+    Check(HiddenLoadLimit(1112, 100, true, 1, 8, true) == 0, "load: show takes priority even in catch-up");
+    {
+        int pending = 17, frames = 0;
+        while (pending > 0 && frames < 18) {
+            const int limit = HiddenLoadLimit(1112 + frames * 20, 20, true, frames == 0 ? 131 : 1, 8, false);
+            pending -= (std::min)(pending, limit);
+            ++frames;
+        }
+        Check(pending == 0 && frames == 9, "load: the 17-view tail drains in nine frames with cheap follow-ups");
+    }
+    {
+        PagePeak peak;
+        peak.Observe(3, 1, 25, 26, false);
+        peak.Observe(8, 4, 2, 0, true);
+        Check(peak.total == 29 && peak.work == 3 && peak.update == 1 && peak.render == 25 &&
+              peak.prepaint == 26 && !peak.backlog, "peak: costs and prepaint belong to one frame");
+        peak.Observe(1, 60, 0, 0, true);
+        Check(peak.total == 61 && !peak.prepaint && peak.backlog, "peak: a larger sample replaces all fields");
+        peak = {};
+        Check(peak.total == 0 && !peak.backlog, "peak: no stale sample in the next interval");
+    }
+
     // ---- CxxThrow ----------------------------------------------------------------------------------------------------
     void (*volatile fn)(const char*) = &ThrowsRuntime;
     Check(!ReachesGuard(fn), "throw: a std::exception stops at the call");

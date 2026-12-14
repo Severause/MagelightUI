@@ -556,18 +556,17 @@ run otherwise land in the same few frames after a save loads):
 - A view loads at once when it is visible at creation (`startVisible`) or is
   shown (`ShowView(true)` or UI-mode entry) before its page has loaded, so an
   open never waits behind other views.
-- The others wait in a queue in the order they were created. One starts per
-  frame, and the next only once the previous page reached DOM ready or failed
-  (or 100 ms passed) and the frame's Ultralight update ran under the player's
-  `loadBudgetMs` (default 8 ms). A batch lasts at most about a second;
-  whatever is still waiting then starts together. The log line
-  `staggered load - N views over F frames in T ms` sums each batch.
+- Other pages queue in creation order. During the first second, at most one starts per
+  frame. It waits for the previous page to settle and the last Ultralight update to run
+  under `loadBudgetMs` (default 8 ms), or until 100 ms have elapsed since the last start.
+  From 1.12.2, after one second an eligible frame starts one page, or two if the previous
+  page settled and the update was under budget. Immediate starts take priority over the
+  queue. The `staggered load` line summarizes each batch and its peak hidden starts per frame.
 - Calls made before DOM ready (`RegisterJSListenerEx`, `InteropCall`,
   `InvokeJS`, `EvalJS`) stay queued on the view and are delivered after it, as
   for any view created before the world loaded. A consumer that waits for DOM
   ready before it shows a view (or refuses to show it until then) waits for
-  the queue as well, up to about a second after a load plus its page's own
-  load. Show the view instead: showing it loads it at once.
+  the queue as well. Large batches can take longer than a second. Showing a view skips the queue.
 - `QueryCapability("loadstagger")` is 1 while staggering is on; the player
   turns it off with `"loadStagger": false` in `Magelight.json` (every waiting
   view then loads in one frame, as before 0.31.0).

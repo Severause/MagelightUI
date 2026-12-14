@@ -133,8 +133,8 @@ Seven behavioral differences to design around:
 3. **Failures name themselves.** `GetLastErrorMessage(mod)`, load-failure events with the
    resolved path, page console in `Magelight.log` — instead of a blank view with nothing in
    the log.
-4. **A hidden page is ready a little later** (0.31.0). Pages load one per frame after a save
-   loads, so a hidden view's DOM ready can come up to about a second later than before; showing
+4. **Hidden pages load in batches.** A hidden view can wait longer than a second for DOM
+   ready after a save loads. Showing
    the view (or giving it UI mode) loads it at once, and calls made before DOM ready are
    delivered after it. Never gate an open on DOM ready: a bridge that refuses to show its view
    until DOM ready waits for the whole queue. `SetViewLoadOnShow` holds a rarely used panel's load until
