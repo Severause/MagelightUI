@@ -1,12 +1,12 @@
 # Magelight on Cyberpunk 2077 — design and engine notes
 
-The code is `cyberpunk/` (MagelightCP, a RED4ext plugin for game 2.5); its README says how to build it and what a mod
+The code is `cyberpunk/` (MagelightCP, a RED4ext plugin for game 2.5 and 2.51); its README says how to build it and what a mod
 author writes. This file is why it is built the way it is: the engine points it uses, how a page reaches the screen,
 how input and scripts reach a page, and what was checked.
 
 **Status, 2026-11-27:** manifest mods load and draw in game; redscript, CET and C++ mods drive their views and hear
 what pages send; hotkeys, the mouse, clicks and typing were tried by hand in game. Not built: gamepad, hiding views
-over the game's own menus, HDR conversion, the GPU path (§7). Addresses and hashes are game 2.5's.
+over the game's own menus, HDR conversion, the GPU path (§7). Addresses and hashes are game 2.5's; 2.51 is §2.1.
 
 ---
 
@@ -50,6 +50,23 @@ through RED4ext's address library, never by a raw address; a hash is the Adler-3
 
 The RED4ext SDK already gives the D3D12 device and direct queue (`GpuApi::GetDeviceData()`) and the swapchain
 (`GpuApi::SSwapChainData`), so nothing hooks `ExecuteCommandLists` to find the queue.
+
+### 2.1 Game 2.51
+
+One build runs 2.5 and 2.51 (3.0.5832351, RED4ext's 2.5.1). RED4ext matches one exact runtime, so `Query` declares
+none (`RED4EXT_V1_RUNTIME_VERSION_INDEPENDENT`) and `Main` refuses any patch but 2.5.0 and 2.5.1, logged.
+
+- **The five hashes we hook** (Present, MessageProc and the three `gsm` session states above) are all in 2.51's
+  address list.
+- **The SDK's layouts hold:** `SDeviceData`'s `swapChains` (`+0xCEBF30`, slots from `+0x18`, `0xB0` each, index id-1),
+  `SSwapChainData::swapChain` (`+0x00`), `device` (`+0x14104A8`) and `directCommandQueue` (`+0x14104D0`) were compared
+  in both builds' Present (static, 2026-12-16), and `g_DeviceData` resolves on both.
+- **24 of the SDK's 129 hashes are gone** from 2.51's list (it inlined them), and the SDK's resolver ends the game on a
+  hash it cannot find: `CGlobalFunction::Create`, `CString`'s constructor, the vault's free and `CStackFrame`'s
+  destructor among them, all reached at load. `src/AddressResolver.cpp` is the SDK's `AddressResolverOverride`, forced
+  into every file (`/FI`): RED4ext answers first, so 2.5 is unchanged; on 2.51 a missing hash answers from a table of
+  2.51's own bodies and RVAs, read in 2.51's disassembly. The table is NightCityNet's
+  (`native/src/rtti/system/AddressResolver.cpp`), on the same SDK pin. A hash in neither ends the game with it named.
 
 ---
 
@@ -354,6 +371,9 @@ Open before release: does Ultralight's Free licence cover a Cyberpunk mod the wa
   - the game quits cleanly;
   - the C++ export from another plugin (a chat box drawn as a page): it found the DLL, read its file version and API
     level, opened and closed UI mode, sent lines to the page and heard its answers.
+- **In game on 2.51, 2026-12-16** (3840x2160, backbuffer format 28): RED4ext loads it, the five hooks attach and the
+  14 natives register; NightCityNet's chat, card and preview pages load, send `__ready` once the save is up, and keep
+  working through a second load.
 - **Installed half way, the game does not start:** with `r6\scripts\Magelight\` present and `MagelightCP.dll` not,
   RED4ext's script check refuses `Magelight.reds`' natives and closes the game. The two ship together, in one mod.
 - **Not run:** a character outside the BMP typed; leaving for the main menu while messages wait; a GPU stall long

@@ -1,6 +1,6 @@
 # cyberpunk/ — MagelightCP, Magelight on Cyberpunk 2077
 
-A RED4ext plugin that loads Magelight manifest mods and draws their Ultralight pages over Cyberpunk 2077 2.5. It is
+A RED4ext plugin that loads Magelight manifest mods and draws their Ultralight pages over Cyberpunk 2077 2.5 and 2.51. It is
 separate from the Skyrim host: its own CMake project. Design, engine points and what was checked:
 [`../docs/CYBERPUNK.md`](../docs/CYBERPUNK.md). From `../src` it reuses, unchanged, `HotkeyNames.h`,
 `JsBridgeCore.h`, `MagelightCursorArt.h` and `InputCore.h`. The version is `project(... VERSION)` in
@@ -69,7 +69,8 @@ and writes the pages on a 1920x1080 screen to a BMP.
 Needs what the Skyrim build needs: the Ultralight SDK in `../extern/ultralight` (`extern/README.md`) and standalone
 vcpkg (`CONTRIBUTING.md` step 2). The libraries come from vcpkg, listed in `vcpkg.json`: nlohmann-json, and
 RED4ext.SDK through the overlay port `ports/red4ext-sdk` (in `cyberpunk/`, not the root's `ports/`, so the Skyrim build's library tree is untouched), pinned to the commit with game 2.5's types
-(`WopsS/RED4ext.SDK` `5246e659`). A new game patch is a new pin there.
+(`WopsS/RED4ext.SDK` `5246e659`). A new game patch is a new pin there; 2.51 runs on this one through
+`src/AddressResolver.cpp` (`../docs/CYBERPUNK.md` §2.1).
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File cyberpunk\build.ps1

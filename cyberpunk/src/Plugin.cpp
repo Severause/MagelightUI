@@ -3,6 +3,7 @@
 #include <RED4ext/RED4ext.hpp>
 #include <RED4ext/GpuApi/DeviceData.hpp>
 
+#include "AddressResolver.h"
 #include "Api.h"
 #include "Compositor.h"
 #include "Input.h"
@@ -24,10 +25,10 @@ namespace {
 namespace fs = std::filesystem;
 using mlcp::Log;
 
-// GpuApi::Present(SwapChainRef const&, bool, uint, job::Builder*), 2.5. The arguments are passed through
+// GpuApi::Present(SwapChainRef const&, bool, uint, job::Builder*), 2.5 and 2.51. The arguments are passed through
 // untouched, so their exact types do not matter here.
 constexpr std::uint32_t kPresentHash = 2468877568u;
-constexpr std::uint32_t kMessageProcHash = 1696011280u;   // InputSystemWin32Game::MessageProc, 2.5
+constexpr std::uint32_t kMessageProcHash = 1696011280u;   // InputSystemWin32Game::MessageProc, 2.5 and 2.51
 using PresentFn = std::uintptr_t (*)(std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uintptr_t);
 
 PresentFn g_present = nullptr;
@@ -158,6 +159,15 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle, RED4e
     g_mods = (g_root / ".." / ".." / ".." / "r6" / "magelight").lexically_normal();
     mlcp::LogOpen(g_root / "MagelightCP.log");
     Log("load: MagelightCP " MLCP_VERSION " from %ls, mods from %ls", g_root.c_str(), g_mods.c_str());
+    // Query declares no runtime, so RED4ext loads us on any patch: the SDK's layouts and our hashes are 2.5's and 2.51's.
+    const auto* rt = aSdk ? aSdk->runtime : nullptr;
+    if (!rt || !(rt->major == 2 && rt->minor == 5 && rt->patch <= 1)) {
+        Log("load: not loading, this build runs game 2.5 and 2.51 only (runtime %d.%d.%d)", rt ? int(rt->major) : -1,
+            rt ? int(rt->minor) : -1, rt ? int(rt->patch) : -1);
+        return true;
+    }
+    mlcp::addr::SetPatch(rt->major, rt->minor, rt->patch);   // before the first SDK call resolves a hash
+    Log("load: game %d.%d.%d", int(rt->major), int(rt->minor), int(rt->patch));
     // First, so Magelight.reds' natives are bound even with no pages: they answer false, never unbound.
     mlcp::session::Install(aHandle, aSdk);
     mlcp::natives::Install(aHandle, aSdk);
@@ -188,7 +198,8 @@ RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* aInfo) {
     aInfo->name = L"MagelightCP";
     aInfo->author = L"Magelight";
     aInfo->version = RED4EXT_V1_SEMVER(MLCP_VERSION_MAJOR, MLCP_VERSION_MINOR, MLCP_VERSION_PATCH);
-    aInfo->runtime = RED4EXT_V1_RUNTIME_VERSION_2_50;   // the Present hash and the SDK's layouts are 2.5's
+    // RED4ext matches one exact runtime and this build runs 2.5 and 2.51: it declares none and Main refuses the rest.
+    aInfo->runtime = RED4EXT_V1_RUNTIME_VERSION_INDEPENDENT;
     aInfo->sdk = RED4EXT_V1_SDK_VERSION_CURRENT;
 }
 
