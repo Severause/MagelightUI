@@ -81,7 +81,7 @@ storage jar a plugin uses (see [Which mods a script can drive](#which-mods-a-scr
 | `DestroyView` `ShowView` `IsVisible` `ReloadView` | `IsVisible` works for any mod |
 | `RequestUIMode(view, pauseGame)` / `ReleaseUIMode(modId)` | one holder at a time; `false` + `GetLastError` when held. Escape leaves UI mode unless the page has taken Escape (`magelight.send('__escapecapture','1')`); the host's toggle key (PageUp unless `Magelight.json` sets `toggleKey`) always does |
 | `IsUIModeActive()` / `GetUIModeView()` | work for any mod |
-| `Call(view, functionName, argument)` | `window.functionName(argument)` on the page |
+| `Call(view, functionName, argument)` | Calls `window.functionName(argument)` when present, otherwise sends a channel message under the [page replay limits](SDK.md#the-page-contract-host-side) |
 | `Eval(view, script)` | raw JS, fire and forget; an exception it leaves uncaught is logged as `[view N InvokeJS/ERROR]` with its stack (1.5.0; earlier hosts dropped it) |
 | `EvalAsync(view, script, token)` | raw JS with the value back: `Magelight_JSResult` (`token\|result`) or `Magelight_JSError` (`token\|exception`) |
 | `BindHotkey(view, dxScancode, action)` | 1 toggle UI mode · 2 toggle UI mode paused · 3 toggle visible · 0 unbind. The host's toggle key (PageUp, 201) is refused. Avoid keys the game binds (F5 Quicksave, F9 Quickload), F12 (Steam's screenshot key) and keys other mods are likely to use: the press that opens a view also reaches the game |
@@ -187,8 +187,8 @@ Before 0.30.0 every page could reach loopback without asking.
   focus only its own key fires (to close), and not even that while it has shared the keyboard.
 - Pages are file-only unless the mod opts into loopback (see [Network](#network)).
 - `Magelight_ViewDomReady` fires again after every reload; re-send state from there.
-- A hidden view's page can take up to about a second longer after a load to reach DOM ready
-  (0.31.0: pages load one per frame, an opened view first). Showing a view loads it at once; `Call` and `Eval`
+- A hidden view can take longer than a second to reach DOM ready in a large batch.
+  Showing a view skips the queue. Calls to `Call` and `Eval`
   made before DOM ready are delivered after it. A manifest view with `"loadOnShow": true` loads
   only when first shown (there is no script call for it: a script's `CreateView` runs after the
   world loaded, too late to hold back the first load).

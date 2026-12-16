@@ -1,6 +1,7 @@
 // The game's main thread (src/MainThreadCore.h): when the host moves off the thread it was loaded on, and when it says
 // that no frame presents on its main thread. Exit 0 when every check passes.
 #include "MainThreadCore.h"
+#include "StageTimings.h"
 
 #include <cstdio>
 
@@ -27,6 +28,13 @@ namespace
 
 int main()
 {
+    Magelight::StageTimings<1> times;
+    for (int i = 100; i >= 1; --i) times.Add({ static_cast<double>(i) });
+    Check(times.Report({ "test" }).find("95.000/99.000") != std::string::npos, "nearest-rank percentiles");
+    Check(times.Report({ "test" }).empty(), "report clears samples");
+    for (int i = 0; i < 600; ++i) times.Add({ i < 88 ? 5.0 : 1.0 });
+    Check(times.Report({ "test" }).find("1.000/1.000") != std::string::npos, "only the latest 512 samples");
+
     // Decide. The field case: loaded on 11792, the game runs on 20628.
     Check(MT::Decide(11792, 20628, 20628) == MT::Verdict::kAdopt, "decide: both answers name another thread");
     Check(MT::Decide(100, 100, 100) == MT::Verdict::kKeep, "decide: the usual setup, all three the same");

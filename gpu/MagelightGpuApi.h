@@ -161,6 +161,21 @@ extern "C" {
     // Any thread. 1 when filled, 0 for a handle that is not async. `size` as MgGpuStats'.
     MGGPU_API int MgGpu_AsyncGetState(void* handle, MgGpuAsyncState* out);
 
+    // Optional diagnostic export. On the presenting thread, enable timing for subsequent drains
+    // and take the slowest operation since the last call, in CPU ms and upload bytes.
+    MGGPU_API double MgGpu_AsyncProfile(void* handle, std::uint64_t* uploadBytes);
+
+    // Optional, same presenting-thread sample and reset as AsyncProfile. A null operation
+    // means no sample. The driver owns the static name for its DLL lifetime.
+    struct MgGpuAsyncPeak {
+        std::uint32_t size;
+        const char* operation;
+        double ms;
+        std::uint64_t uploadBytes;
+        std::uint64_t commands;
+    };
+    MGGPU_API int MgGpu_AsyncTakePeak(void* handle, MgGpuAsyncPeak* out);
+
     // Contract 5. The thread that owns Ultralight (the recorder's): give back the recorder's idle CPU memory, its pooled
     // frames, idle upload chunks and cached readback block (GPUDriverAsync::PurgeMemory); what queued frames hold
     // stays. 1 when done, 0 for a handle that is not async.

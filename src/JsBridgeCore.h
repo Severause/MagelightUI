@@ -62,6 +62,63 @@ namespace Magelight::JsBridge {
         return e;
     }
 
+    // The common case needs one UTF-8 conversion. The C string API stops at an embedded NUL,
+    // so join those rare strings in UTF-16, including every separator.
+    inline JSStringRef MessageString(const std::string& text)
+    {
+        if (text.find('\0') == std::string::npos) return JSStringCreateWithUTF8CString(text.c_str());
+        std::basic_string<JSChar> chars;
+        for (std::size_t start = 0;;) {
+            JSStringRef part = JSStringCreateWithUTF8CString(text.c_str() + start);
+            const auto length = JSStringGetLength(part);
+            if (length) chars.append(JSStringGetCharactersPtr(part), length);
+            JSStringRelease(part);
+            const auto end = text.find('\0', start);
+            if (end == std::string::npos) break;
+            chars.push_back(0);
+            start = end + 1;
+        }
+        return JSStringCreateWithCharacters(chars.data(), chars.size());
+    }
+
+    // Prefer a named global, otherwise pass two strings to the current document's page core.
+    // Resolve both on every call: getters run page code and a navigation replaces the global.
+    inline bool Dispatch(JSContextRef ctx, const std::string& channel, const std::string& text, ErrorInfo& err)
+    {
+        JSValueRef exc = nullptr;
+        const auto get = [&](JSObjectRef obj, const char* name) -> JSObjectRef {
+            JSStringRef key = JSStringCreateWithUTF8CString(name);
+            const auto value = JSObjectGetProperty(ctx, obj, key, &exc);
+            JSStringRelease(key);
+            return !exc && value && JSValueIsObject(ctx, value) ? JSValueToObject(ctx, value, &exc) : nullptr;
+        };
+        const auto arg = [&](const std::string& value) {
+            JSStringRef s = MessageString(value);
+            const auto v = JSValueMakeString(ctx, s);
+            JSStringRelease(s);
+            return v;
+        };
+        JSObjectRef global = JSContextGetGlobalObject(ctx);
+        JSObjectRef fn = get(global, channel.c_str());
+        if (!exc && fn && JSObjectIsFunction(ctx, fn)) {
+            JSValueRef payload = arg(text);
+            JSObjectCallAsFunction(ctx, fn, nullptr, 1, &payload, &exc);
+        } else if (!exc) {
+            JSObjectRef core = get(global, "magelight");
+            JSObjectRef dispatch = core && !exc ? get(core, "_dispatch") : nullptr;
+            if (!exc && dispatch && JSObjectIsFunction(ctx, dispatch)) {
+                JSValueRef args[] = { arg(channel), arg(text) };
+                JSObjectCallAsFunction(ctx, dispatch, core, 2, args, &exc);
+            } else if (!exc) {
+                err.text = "magelight._dispatch is unavailable";
+                return false;
+            }
+        }
+        if (!exc) return true;
+        err = Describe(ctx, exc);
+        return false;
+    }
+
     // v instanceof the page's own Error (DOMException included). An Error from another realm (an iframe) is false.
     inline bool IsErrorObject(JSContextRef ctx, JSValueRef v)
     {

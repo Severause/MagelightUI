@@ -28,6 +28,7 @@ namespace Magelight::PageCore {
 
     // The largest '__files' request the page core sends, in UTF-8 bytes: the host drops a longer one unanswered
     // (ReadFolders::kMaxRequestBytes, which MagelightFiles.cpp checks is the same).
+    inline constexpr std::size_t kFilesMaxInFlight = 16;
     inline constexpr std::size_t kFilesMaxRequestBytes = 2048;
 
     // The accessibility reader: left out, installed idle (it starts on '__a11y' "on"), or installed started.
@@ -70,8 +71,33 @@ namespace Magelight::PageCore {
             ",capabilities:" + std::string(d.capabilities) +
             ",dev:" + (d.dev ? "true" : "false") +
             ",runtimeUrl:" + std::string(d.runtimeUrl) + "};"
-            "window.magelight=(function(){var subs={},buf={},id='" + id + "';"
-            "function dispatch(ch,arg){var s=subs[ch];if(!s||!s.length){(buf[ch]=buf[ch]||[]).push(arg);return;}"
+            "window.magelight=(function(){var subs=Object.create(null),id='" + id + "';"
+            // Only undelivered messages enter this document-wide FIFO. Charge both strings
+            // as UTF-16. Keep the subscribed path independent of the size of the backlog.
+            R"JS(
+var queue=[],units=0,latest=new Set(),warned=false,limit=2097152;
+function overflow(){
+    if(!warned){warned=true;console.warn('[magelight] replay buffer full, dropping messages');}
+}
+function take(ch){
+    var found=[];
+    queue=queue.filter(function(m){
+        if(m.ch!==ch)return true;
+        units-=m.size;found.push(m.arg);return false;
+    });
+    return found;
+}
+function buffer(ch,arg){
+    var size=ch.length+arg.length;
+    if(size>limit){overflow();return;}
+    if(latest.has(ch))take(ch);
+    while(queue.length>=256||units+size>limit){
+        units-=queue.shift().size;overflow();
+    }
+    queue.push({ch:ch,arg:arg,size:size});units+=size;
+}
+function dispatch(ch,arg){var s=subs[ch];if(!s||!s.length){buffer(ch,arg);return;}
+)JS"
             "for(var i=0;i<s.length;i++){try{s[i](arg);}catch(e){console.error('[magelight] handler for '+ch+' threw',e);}}}"
             "return{send:function(ch,p){var a=p==null?'':(typeof p==='string'?p:JSON.stringify(p));__mlNative(id,ch,a);},";
         // 0.29.0: magelight.sound('click') -> the reserved '__sound' channel (host plays it through the game's audio)
@@ -84,10 +110,12 @@ namespace Magelight::PageCore {
         out += "files:(function(){function no(){var e=new Error('magelight.files is not available here');e.code='unavailable';"
                "return Promise.reject(e);}return{list:no,stat:no,read:no};})(),";
         out +=
-            "on:function(ch,fn){(subs[ch]=subs[ch]||[]).push(fn);var b=buf[ch];if(b){delete buf[ch];for(var i=0;i<b.length;i++){try{fn(b[i]);}catch(e){console.error('[magelight] replay for '+ch+' threw',e);}}}"
+            "on:function(ch,fn){(subs[ch]=subs[ch]||[]).push(fn);var b=take(ch);if(b.length){for(var i=0;i<b.length;i++){try{fn(b[i]);}catch(e){console.error('[magelight] replay for '+ch+' threw',e);}}}"
             "return function(){window.magelight.off(ch,fn);};},"
-            "off:function(ch,fn){var s=subs[ch];if(!s)return;var i=s.indexOf(fn);if(i>=0)s.splice(i,1);},"
-            "_dispatch:dispatch,pending:function(ch){return (buf[ch]||[]).length;}};})();";
+            "off:function(ch,fn){var s=subs[ch];if(!s)return;var i=s.indexOf(fn);if(i>=0)s.splice(i,1);if(!s.length)delete subs[ch];},"
+            "replayLatest:function(ch,on){if(on===false){latest.delete(ch);return;}latest.add(ch);"
+            "var b=take(ch);if(b.length)buffer(ch,b[b.length-1]);},"
+            "_dispatch:dispatch,pending:function(ch){return queue.filter(function(m){return m.ch===ch;}).length;}};})();";
         if (d.sound) {
             // UI sounds (0.29.0): the markup convention. data-ml-sound="click"
             // plays on click (keyboard activation raises click too), data-ml-sound-hover
@@ -112,16 +140,21 @@ namespace Magelight::PageCore {
             // last load (a reload, a hibernate) matches nothing here and is dropped. A request the host would drop
             // unanswered for its size is refused here instead.
             out +=
-                "(function(){var m=window.magelight,id='" + id + "',n=Math.floor(Math.random()*1e9)*1000,wait={};"
+                "(function(){var m=window.magelight,id='" + id + "',n=Math.floor(Math.random()*1e9)*1000,wait={},count=0;"
+                // Preserve the receiver even when a later page script defines window.__files or replaces _dispatch.
+                "Object.defineProperty(window,'__mlFileReply',{value:m._dispatch.bind(m,'__files')});"
                 "m.on('__files',function(t){var r;try{r=JSON.parse(t);}catch(e){return;}var w=r&&wait[r.q];"
-                "if(!w||w[2]!==r.op)return;delete wait[r.q];"
+                "if(!w||w[2]!==r.op)return;delete wait[r.q];--count;"
                 "if(r.ok)w[0](r.op==='list'?{entries:r.entries,truncated:!!r.truncated}:r.op==='stat'?r.stat:r.data);"
                 "else{var e=new Error(r.message||r.code);e.code=r.code;w[1](e);}});"
                 "function ask(op,p,as){return new Promise(function(ok,no){var q=++n,"
                 "a=JSON.stringify({q:q,op:op,path:p==null?'':String(p),as:as});"
                 "if(new TextEncoder().encode(a).length>" + std::to_string(kFilesMaxRequestBytes) + "){"
                 "var e=new Error('the path is too long');e.code='bad-path';no(e);return;}"
-                "wait[q]=[ok,no,op];try{__mlNative(id,'__files',a);}catch(x){delete wait[q];no(x);}});}"
+                "function busy(){var e=new Error('too many pending file requests');e.code='busy';no(e);}"
+                "if(count>=" + std::to_string(kFilesMaxInFlight) + "){busy();return;}"
+                "wait[q]=[ok,no,op];++count;try{if(__mlNative(id,'__files',a)===false){delete wait[q];--count;busy();}}"
+                "catch(x){delete wait[q];--count;no(x);}});}"
                 "m.files={list:function(p){return ask('list',p);},stat:function(p){return ask('stat',p);},"
                 "read:function(p,o){return ask('read',p,o&&o.as==='base64'?'base64':'text');}};})();";
         }

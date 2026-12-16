@@ -4,6 +4,7 @@
 // docs/SDK.md the page's calls.
 
 #include "Magelight.h"
+#include "FileReplies.h"
 
 #include <string>
 #include <vector>
@@ -18,6 +19,7 @@ namespace Magelight::Files {
 
     // The page's '__files' message, from the thread pages run on. Every request is answered on the page's '__files'
     // channel: a refusal at once, a list, stat or read from the reader thread, never the game or the page thread.
-    void OnPageRequest(ViewId view, const std::string& arg);
+    // False means no slot was accepted. The page rejects immediately in that case.
+    bool OnPageRequest(ViewId view, const std::string& arg, const std::shared_ptr<Mailbox>& replies) noexcept;
 
 }  // namespace Magelight::Files

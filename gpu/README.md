@@ -23,6 +23,11 @@ The backend stays its OWN dynamically-loaded DLL: the host (`Magelight.dll`) tal
 in `MagelightGpuApi.h`, loads it at runtime, and falls back to the CPU surface path when it is absent.
 
 Modifications vs the SDK reference driver (marked `// MG:` in source):
+- The optional `MgGpu_AsyncTakePeak` export (1.12.4) enables CPU timing on its first call and takes the
+  slowest replay operation since the preceding call. It includes a driver-owned name, elapsed ms,
+  upload bytes and draw command count. The original `MgGpu_AsyncProfile` reads and resets the
+  same sample with only elapsed ms and upload bytes. Use one reader under the presentation lock.
+  Contract 5 callers and drivers can omit both exports.
 - The driver binds to the GAME's existing device and immediate context (no device creation, no swap chains, no
   window), and creating it touches no pipeline state. Skyrim owns the device; we render offscreen.
 - **The game's pipeline state is saved and restored around every command list** (`PipelineBackup`): IA

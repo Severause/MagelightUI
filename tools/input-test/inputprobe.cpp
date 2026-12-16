@@ -1434,6 +1434,48 @@ static void QueueTest()
     const std::uint8_t M = In::kPointerMouse, H0 = In::kPointerHand0;
     auto N = [](std::size_t n) { return std::to_string(n); };
     {
+        In::DispatchCost sample;
+        sample.Event(WM_MOUSEMOVE, 1);
+        sample.Event(WM_MOUSEMOVE, 2);
+        sample.Event(WM_LBUTTONDBLCLK, 4);
+        sample.Event(WM_XBUTTONUP, 8);
+        sample.Event(WM_MOUSEWHEEL, 16);
+        sample.Event(WM_SYSKEYDOWN, 32);
+        sample.Event(WM_CHAR, 64);
+        sample.Event(0, 128);
+        sample.hits.Add(0.5);
+        Expect("profile: moves and nested hit tests", sample.moves.ms == 3 && sample.moves.count == 2 &&
+               sample.hits.ms == 0.5 && sample.hits.count == 1 ? "yes" : "no", "yes");
+        Expect("profile: press, release and wheel", sample.buttons.ms == 12 && sample.buttons.count == 2 &&
+               sample.scroll.ms == 16 ? "yes" : "no", "yes");
+        Expect("profile: keys, chars and markers", sample.keys.ms == 96 && sample.keys.count == 2 &&
+               sample.other.ms == 128 ? "yes" : "no", "yes");
+        sample = {};
+        Expect("profile: reset", N(sample.moves.count + sample.hits.count + sample.other.count), "0");
+    }
+    {
+        In::ButtonReport report;
+        report.Observe({}, 10);
+        report.Observe({ 1, false, false, 3 }, 3.99);
+        Expect("buttons: skip undelivered and fast", N(report.count), "0");
+        report.Observe({ 3, false, false, 1.5 }, 4);
+        report.Observe({ 7, true, true, 20 }, 21);
+        const auto& down = report.slow[0];
+        const auto& up = report.slow[1];
+        Expect("buttons: press at threshold", report.count == 2 && down.view == 3 && !down.up &&
+               !down.captured && down.Outside() == 2.5 ? "yes" : "no", "yes");
+        Expect("buttons: captured release", up.view == 7 && up.up && up.captured && up.fire == 20 &&
+               up.Outside() == 1 ? "yes" : "no", "yes");
+        for (unsigned j = 2; j < report.capacity; ++j) report.Observe({ 2 }, 4);
+        report.Observe({ 9, true, false, 51 }, 51);
+        report.Observe({ 1 }, 8);
+        Expect("buttons: bounded and keeps worst overflow", report.count == report.capacity &&
+               report.overflow == 2 && report.overflowPeak.view == 9 && report.overflowPeak.Outside() == 0 &&
+               up.view == 7 ? "yes" : "no", "yes");
+        report = {};
+        Expect("buttons: interval reset", N(report.count + report.overflow + report.overflowPeak.view), "0");
+    }
+    {
         std::vector<QMsg> q;
         for (int i = 0; i < 3; ++i) QPush(q, WM_MOUSEMOVE, M);
         Expect("queue: three moves of the mouse are one", N(q.size()), "1");
