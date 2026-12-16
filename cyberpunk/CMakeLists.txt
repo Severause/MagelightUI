@@ -41,8 +41,10 @@ set_source_files_properties(
 
 # The file version other plugins read off the loaded DLL (VS_FIXEDFILEINFO), the same three numbers.
 configure_file(src/Version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/Version.rc @ONLY)
-add_library(MagelightCP SHARED src/Plugin.cpp src/Compositor.cpp src/Session.cpp src/Natives.cpp ${HOST_SOURCES}
-    ${CMAKE_CURRENT_BINARY_DIR}/Version.rc)
+add_library(MagelightCP SHARED src/Plugin.cpp src/Compositor.cpp src/Session.cpp src/Natives.cpp src/AddressResolver.cpp
+    ${HOST_SOURCES} ${CMAKE_CURRENT_BINARY_DIR}/Version.rc)
+# AddressResolver.h first in every file: the SDK's resolver override must be the same everywhere (2.51's dropped hashes).
+target_compile_options(MagelightCP PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/FI${CMAKE_CURRENT_SOURCE_DIR}/src/AddressResolver.h>")
 
 target_compile_definitions(MagelightCP PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE
     RED4EXT_HEADER_ONLY)
