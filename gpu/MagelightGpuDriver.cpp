@@ -1781,6 +1781,16 @@ namespace mggpu {
             if (texture_id) QueueExternal(ExternalOp::Kind::Unregister, texture_id, nullptr);
         }
 
+        // MG: both diagnostic exports share one sample on the serialized presenting thread.
+        MgGpuAsyncPeak TakePeak()
+        {
+            profiling_ = true;
+            auto result = peak_;
+            result.size = sizeof(result);
+            peak_ = {};
+            return result;
+        }
+
         // Game thread. Runs queued frames in order until none is left or the budget is spent (0 = no limit); the
         // first operation of a call always runs, and a frame the budget cut short resumes at its next operation.
         // A frame's destroys are not metered: they follow its commands at once, so no frame is left done but for
@@ -1863,11 +1873,23 @@ namespace mggpu {
                 external_.erase(external_.begin(), external_.begin() + static_cast<std::ptrdiff_t>(n));
             }
             for (auto& op : due) {
-                if (op.kind == ExternalOp::Kind::Register) sync_->RegisterExternalAt(op.id, op.srv);
-                else if (op.kind == ExternalOp::Kind::Set) sync_->SetExternalSRV(op.id, op.srv);
-                else sync_->UnregisterExternal(op.id);
-                if (op.srv) op.srv->Release();
+                RunOp("external texture", 0, [&] {
+                    if (op.kind == ExternalOp::Kind::Register) sync_->RegisterExternalAt(op.id, op.srv);
+                    else if (op.kind == ExternalOp::Kind::Set) sync_->SetExternalSRV(op.id, op.srv);
+                    else sync_->UnregisterExternal(op.id);
+                    if (op.srv) op.srv->Release();
+                });
             }
+        }
+
+        template <typename F>
+        void RunOp(const char* name, uint64_t bytes, F&& op, uint64_t commands = 0)
+        {
+            if (!profiling_) return op();
+            const auto start = std::chrono::steady_clock::now();
+            op();
+            const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            if (ms > peak_.ms) peak_ = { sizeof(peak_), name, ms, bytes, commands };
         }
 
         bool RunCurrent(Budget& budget)
@@ -1883,26 +1905,31 @@ namespace mggpu {
                         const auto& op = textures[index_];
                         if ((op.action == Action::Destroy) != destroys) continue;
                         if (!destroys && !budget.Allow(op.pixels.size)) return false;
-                        ApplyTexture(op);
+                        RunOp(destroys ? "destroy texture" : op.action == Action::Update ? "update texture" : "create texture",
+                              destroys ? 0 : op.pixels.size, [&] { ApplyTexture(op); });
                     }
                 } else if (stage_ == kRenderBuffers || stage_ == kDestroyRenderBuffers) {
                     for (; index_ < buffers.size(); ++index_) {
                         const auto& op = buffers[index_];
                         if ((op.action == Action::Destroy) != destroys) continue;
                         if (!destroys && !budget.Allow(0)) return false;
-                        if (destroys) sync_->DestroyRenderBuffer(op.id);
-                        else sync_->CreateRenderBuffer(op.id, op.desc);
+                        RunOp(destroys ? "destroy render buffer" : "create render buffer", 0, [&] {
+                            if (destroys) sync_->DestroyRenderBuffer(op.id);
+                            else sync_->CreateRenderBuffer(op.id, op.desc);
+                        });
                     }
                 } else if (stage_ == kGeometry || stage_ == kDestroyGeometry) {
                     for (; index_ < geometry.size(); ++index_) {
                         const auto& op = geometry[index_];
                         if ((op.action == Action::Destroy) != destroys) continue;
                         if (!destroys && !budget.Allow(op.vertices.size + op.indices.size)) return false;
-                        ApplyGeometry(op);
+                        RunOp(destroys ? "destroy geometry" : op.action == Action::Create ? "create geometry" : "update geometry",
+                              destroys ? 0 : op.vertices.size + op.indices.size, [&] { ApplyGeometry(op); });
                     }
                 } else if (index_ == 0 && !current_.commands().empty()) {
                     if (!budget.Allow(0)) return false;
-                    sync_->DrawCommands(current_.commands().data(), current_.commands().size());
+                    RunOp("draw list", 0, [&] { sync_->DrawCommands(current_.commands().data(), current_.commands().size()); },
+                          current_.commands().size());
                 }
             }
             return true;
@@ -1949,6 +1976,8 @@ namespace mggpu {
             sync_->WriteGeometryRange(op.id, true, op.index_offset, op.indices.data(), op.indices.size);
         }
 
+        bool                                     profiling_ = false;
+        MgGpuAsyncPeak                           peak_{};
         GPUDriverD3D11*                          sync_;
         std::unique_ptr<platform::GPUDriverAsync> recorder_;
         platform::GPUFrame                       current_;   // game thread: the frame being run, across calls
@@ -2112,6 +2141,23 @@ extern "C" {
         const std::uint32_t n = (std::min)(out->size, static_cast<std::uint32_t>(sizeof(MgGpuAsyncState)));
         s.size = n;
         std::memcpy(out, &s, n);
+        return 1;
+    }
+
+    double MgGpu_AsyncProfile(void* handle, std::uint64_t* uploadBytes)
+    {
+        auto* h = static_cast<MgGpuHandle*>(handle);
+        if (!h || !h->async || !uploadBytes) return 0.0;
+        const auto peak = h->async->TakePeak();
+        *uploadBytes = peak.uploadBytes;
+        return peak.ms;
+    }
+
+    int MgGpu_AsyncTakePeak(void* handle, MgGpuAsyncPeak* out)
+    {
+        auto* h = static_cast<MgGpuHandle*>(handle);
+        if (!h || !h->async || !out || out->size < sizeof(MgGpuAsyncPeak)) return 0;
+        *out = h->async->TakePeak();
         return 1;
     }
 

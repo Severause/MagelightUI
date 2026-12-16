@@ -6,12 +6,14 @@
 #include "MagelightApi4.h"
 #include "MagelightSound.h"
 #include "MagelightManifest.h"
+#include "MagelightFiles.h"
 #include "MagelightLauncher.h"
 #include "LauncherCore.h"
 #include "MagelightDevWatch.h"
 #include "MagelightCursorArt.h"
 #include "MagelightFonts.h"
 #include "MagelightSysInfo.h"
+#include "CursorScaleCore.h"
 #include "HotkeyNames.h"
 #include "TooltipCore.h"
 #include "ImeCore.h"
@@ -22,6 +24,8 @@
 #include "PageRootCore.h"
 #include "PageStackCore.h"
 #include "A11yCore.h"
+#include "MainThreadCore.h"
+#include "StageTimings.h"
 
 #include <RE/Skyrim.h>
 #include <SKSE/SKSE.h>
@@ -127,6 +131,7 @@ namespace Magelight {
     //   "vr": { "enabled": true, "submitViews": true, "mirror": true, "alpha": "straight",
     //            "beam": true, "beamAlpha": 0.55, "cursorScale": 0.012, "cursorDot": true,   // laser-end pointer: a point (0.26.12); false = the arrow art
     //            "suppressRuntimeLaser": true, "aimUseTip": true, "aimPitchDeg": -35,
+    //            "gripAxis": "auto",   // true / false: count the grip's axis as the grip (auto = not on the Index)
     //            "runtimeKeyboard": false, "keyboard": true,
     //            "panelWidth": 1600, "panelHeight": 900,   // fullscreen views in VR (NOT the mirror's aspect)
     //            "panelFollow": false,   // true = panels glide back to centre when you look away
@@ -146,11 +151,13 @@ namespace Magelight {
     //                             // page holds UI mode (see InstallPolledKeyFilter)
     //   "skipGameCursor": true    // 1.2.0: the game's cursor is not drawn while a page holds UI mode, flat only
     //                             // (see InstallGameCursorSkip)
+    //   "cursorScale": 0          // 1.11.1: pixels per mouse count while the host moves the cursor itself (0.1..10);
+    //                             // 0 = the scale learned from the game's menus (CursorScaleCore.h)
     //   "clipCursor": true        // 1.5.1: the Windows cursor stays inside the game window while a page holds the
     //                             // mouse, flat only (see ConfineCursor)
     //   "pinGameCursor": true     // 1.5.1: the game's Cursor Menu is not closed while a page holds UI mode
     //                             // (see InstallCursorMenuPin)
-    //   "loadStagger": true, "loadBudgetMs": 8   // 0.31.0: hidden views start their first load one per frame
+    //   "loadStagger": true, "loadBudgetMs": 8   // 0.31.0: hidden views start one per frame, up to two after 1 s
     //                                            // (see MaterializeViews); false = all in one frame (1-100)
     //   "cursorFile": "", "cursorHeight": 24, "cursorHotspotX": 0, "cursorHotspotY": 0   // the host cursor
     //   "cursorForce": false, "modCursors": true   // 0.31.0: the player's say over mod cursors (Per-view cursors)
@@ -158,6 +165,8 @@ namespace Magelight {
     //   "launcher": { "enabled": true, "hide": ["ModId/viewName"],    // 1.11.0: the mod list the toggle key opens
     //                 "vrChord": { "modifier": "grip", "button": "a", "hand": "left" },      // and the chords that
     //                 "padChord": { "modifier": "leftShoulder", "button": "start" } }        // open it (none by default)
+    //   "readFolders": { "enabled": true, "deny": ["ModId"] }   // 1.12.0: manifest mods' file reads (MagelightFiles.h);
+    //                                                           // false turns them off for every mod
     //   "gamepad": { "enabled": true, "deadZone": 0.25, "exitDeadZone": 0.18, "cursorSpeed": 900,
     //                "repeatDelay": 0.35, "repeatInterval": 0.09, "glyphs": "xbox", "trace": false }
     //                         // 1.6.0: the gamepad layer for views that opt in, flat only (GamepadCore.h);
@@ -363,7 +372,8 @@ namespace Magelight {
     // render thread, and skipping frames from any other thread, is the fix.
     static std::atomic<bool> s_worldReady{ false };
     static DWORD             s_ulThreadId = 0;    // thread Ultralight was created on
-    static DWORD             s_mainThreadId = 0;  // captured at plugin load (game main thread)
+    // The game's main thread: the plugin's load thread, corrected at kDataLoaded (ResolveMainThread, MainThreadCore.h).
+    static std::atomic<DWORD> s_mainThreadId{ 0 };
     // Stall watchdog (0.28.3): the present hook stamps every frame; a thread
     // notices when the stamps stop and samples the stuck thread's stack. See
     // StallWatchdog below. Magelight.json "stallWatchdog": false disables.
@@ -375,6 +385,7 @@ namespace Magelight {
     static bool                   s_blockPolledKeys = true;   // Magelight.json; read before InstallPolledKeyFilter
     static bool                   s_skipGameCursor = true;    // Magelight.json "skipGameCursor"; read before InstallGameCursorSkip
     static std::atomic<bool>      s_clipCursorCfg{ true };    // Magelight.json "clipCursor"
+    static std::atomic<float>     s_cursorScaleCfg{ 0.0f };   // Magelight.json "cursorScale"; 0 = learned
     static bool                   s_pinGameCursor = true;     // Magelight.json "pinGameCursor"; read before InstallCursorMenuPin
     static std::atomic<int>       s_stallThresholdMs{ 1500 };
     // Staggered view loading (0.31.0, MaterializeViews): "loadStagger" and "loadBudgetMs" in Magelight.json.
@@ -720,6 +731,30 @@ namespace Magelight {
                     Api4::SetHotkeyOverride(hk.key().c_str(), code);
                 }
             }
+            // 1.12.0 "readFolders": false | { "enabled": bool, "deny": ["ModId", ..] } - manifest mods' file reads.
+            if (auto it = j.find("readFolders"); it != j.end()) {
+                bool enabled = true;
+                std::vector<std::string> deny;
+                if (it->is_boolean()) {
+                    enabled = it->get<bool>();
+                } else if (it->is_object()) {
+                    if (auto e = it->find("enabled"); e != it->end()) {
+                        if (e->is_boolean()) enabled = e->get<bool>();
+                        else SKSE::log::warn("Magelight: readFolders.enabled ignored - it must be true or false");
+                    }
+                    if (auto d = it->find("deny"); d != it->end() && d->is_array()) {
+                        for (const auto& e : *d) {
+                            if (e.is_string()) deny.push_back(e.get<std::string>());
+                            else SKSE::log::warn("Magelight: readFolders.deny - {} ignored, an entry is a modId", e.dump());
+                        }
+                    } else if (d != it->end()) {
+                        SKSE::log::warn("Magelight: readFolders.deny ignored - it must be a list of modIds");
+                    }
+                } else {
+                    SKSE::log::warn("Magelight: readFolders ignored - it must be false or {{ \"enabled\", \"deny\" }}");
+                }
+                Files::Configure(enabled, std::move(deny));
+            }
             // 1.11.0 "launcher": false | { "enabled": bool, "hide": ["ModId/viewName", ..] } - the mod list.
             if (auto it = j.find("launcher"); it != j.end()) {
                 bool enabled = true;
@@ -818,6 +853,8 @@ namespace Magelight {
                     vs.suppressRuntimeLaser = v->get<bool>();
                 if (auto v = it->find("aimUseTip"); v != it->end() && v->is_boolean()) vs.aimUseTip = v->get<bool>();
                 if (auto v = it->find("aimPitchDeg"); v != it->end() && v->is_number()) vs.aimPitchDeg = v->get<float>();
+                if (auto v = it->find("gripAxis"); v != it->end() && v->is_boolean())
+                    vs.gripAxis = v->get<bool>() ? VRGrip::AxisRule::Always : VRGrip::AxisRule::Never;
                 if (auto v = it->find("runtimeKeyboard"); v != it->end() && v->is_boolean())
                     vs.runtimeKeyboard = v->get<bool>();
                 if (auto v = it->find("keyboard"); v != it->end() && v->is_boolean())
@@ -836,6 +873,12 @@ namespace Magelight {
                 s_blockPolledKeys = it->get<bool>();
             if (auto it = j.find("skipGameCursor"); it != j.end() && it->is_boolean())
                 s_skipGameCursor = it->get<bool>();
+            if (auto it = j.find("cursorScale"); it != j.end() && it->is_number()) {
+                s_cursorScaleCfg.store(CursorScale::ClampFixed(it->get<float>()));
+                if (s_cursorScaleCfg.load() > 0.0f)
+                    SKSE::log::info("Magelight: cursorScale {:.2f} - the drawn cursor moves at this many pixels per "
+                                    "mouse count while the game's cursor stands still", s_cursorScaleCfg.load());
+            }
             if (auto it = j.find("clipCursor"); it != j.end() && it->is_boolean())
                 s_clipCursorCfg.store(it->get<bool>());
             if (auto it = j.find("pinGameCursor"); it != j.end() && it->is_boolean())
@@ -926,7 +969,17 @@ namespace Magelight {
     // would answer from the defaults, and a bridge stepping aside on it would leave a player who turned it off with none).
     // Never reach it with Api4's s_mutex or s_viewsMutex held: LoadHostSettings takes s_mutex (SetHotkeyOverride).
     static std::once_flag s_hostSettingsOnce;
-    static void EnsureHostSettings() { std::call_once(s_hostSettingsOnce, LoadHostSettings); }
+    // The toggle key line follows every way LoadHostSettings can return (no file, an unreadable one), since a player
+    // checking a rebind reads this line.
+    static void EnsureHostSettings()
+    {
+        std::call_once(s_hostSettingsOnce, [] {
+            LoadHostSettings();
+            const std::uint32_t key = s_toggleKey.load();
+            if (key == 0) SKSE::log::info("Magelight: toggle key none (toggleKey 0)");
+            else SKSE::log::info("Magelight: toggle key {} (scancode {})", HotkeyNames::Name(key), key);
+        });
+    }
 
     // ── GPU backend (MagelightGPU.dll — optional; CPU surface is the fallback)
     // Resolved via GetProcAddress after the runtime preload. See
@@ -964,6 +1017,8 @@ namespace Magelight {
     static MgGpuStatsFn    s_gpuStats = nullptr;
     static MgGpuTakeListFn s_gpuTakeList = nullptr;   // contract 3: the parts a deferred recording split at flushes
     static MgGpuCreateAsyncFn s_gpuCreateAsync = nullptr;
+    static decltype(&MgGpu_AsyncProfile) s_gpuAsyncProfile = nullptr;   // optional driver telemetry
+    static decltype(&MgGpu_AsyncTakePeak) s_gpuAsyncTakePeak = nullptr;
     static MgGpuAsyncDrainFn  s_gpuAsyncDrain = nullptr;   // the presenting thread, under s_presentMutex (1.10.0: the loading screen's too)
     static MgGpuAsyncStateFn  s_gpuAsyncState = nullptr;   // any thread
     static MgGpuAsyncPurgeFn  s_gpuAsyncPurge = nullptr;   // Ultralight's thread (the recorder's)
@@ -1014,9 +1069,7 @@ namespace Magelight {
     // C++ -> JS: InteropCall queues {fn, arg} on the view; the render thread
     // drains per frame and calls window.fn(arg) through JavaScriptCore with
     // the payload as a REAL string argument when the page has such a function.
-    // Otherwise (every reserved host channel: no page may define a '__' name)
-    // it runs window.magelight._dispatch(fn, arg) as the named script
-    // magelight:dispatch, with both JSON-quoted (MlJsonQuote) into its source.
+    // Otherwise JsBridge::Dispatch passes the channel and payload directly to magelight._dispatch.
     // raw: fn is a script, a mod's (InvokeJS, run unnamed) or the devMode banner (quiet: an exception it throws is not
     // reported, since that report would queue another banner). The host's own pushes go on reserved channels as
     // InteropCalls, so they take that _dispatch path.
@@ -1108,6 +1161,7 @@ namespace Magelight {
         HostLoad hostLoad;
         bool loadNow = false;           // shown before its first load: skips the load queue (MaterializeViews)
         bool loadFailed = false;        // main frame failed to load since its last load (the load queue's settle test)
+        PageThread::HiddenInit hiddenInit;   // guarded by s_viewsMutex, only for staggered first loads
         bool loadOnShow = false;        // 0.31.0 SetViewLoadOnShow: no first load until the view is shown
         bool mainMenu = false;          // 1.7.1 loads and shows at the main menu: SetViewMainMenu, or UI mode asked there
         bool loadingScreen = false;     // 1.10.0 loads ahead of the world and draws on loading screens: SetViewLoadingScreen
@@ -1176,6 +1230,7 @@ namespace Magelight {
         ultralight::EditableState edit{};
         bool editNumber = false;        // its focused field is an <input type=number> (DrainEditableStates)
         ThemeLogRate themeLog;          // 0.31.9: this page's hostTheme log lines (OnPageHostTheme)
+        std::shared_ptr<Files::Mailbox> fileReplies;   // current document only, lazy
         bool outboundDropLogged = false;   // the outbound cap's one warning for this view (QueueOutboundLocked)
         bool tooltipText = false;       // 1.2.0: the page was last sent a non-empty title (DrainTooltips)
         // 1.6.0 gamepad layer (GamepadCore.h): the opt-in (SetViewGamepad, kept across reloads), the mode the input
@@ -1339,32 +1394,27 @@ namespace Magelight {
     // Registered from ANY thread (RegisterTextureImage queues intent); the
     // render thread materializes (driver id + ImageSource + provider entry)
     // and drains invalidations each frame (MaterializeImages), exactly like the view registry.
-    // Entries are never erased (an unregistered image is tombstoned) so
-    // ImageUrl's pointer and the driver id stay valid for pages that still
-    // reference them.
+    // Only URL strings have session lifetime (the ABI returns their c_str pointers). An
+    // unregister retires its GPU resources on the render thread before the next Update.
     struct MlImage {
         ImageId id = 0;
         std::string name;
         std::uint32_t w = 0, h = 0;
-        ID3D11ShaderResourceView* srv = nullptr;         // our own AddRef'd ref
-        ID3D11ShaderResourceView* pendingSrv = nullptr;  // UpdateTextureImage, applied on the render thread
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv, pendingSrv;
         bool dirty = false;
         bool unregister = false;
-        bool removed = false;
-        std::string url;
-        // Render-thread-owned:
         std::uint32_t texId = 0;
         ultralight::RefPtr<ultralight::ImageSource> src;
     };
-    static PageThread::OwnedMutex s_imagesMutex;   // an OwnedMutex for the same reason as s_viewsMutex
-    static std::vector<std::unique_ptr<MlImage>> s_images;
+    static PageThread::OwnedMutex s_imagesMutex;
+    static std::map<ImageId, std::string> s_imageUrls;
+    static std::map<ImageId, std::unique_ptr<MlImage>> s_images;
     static std::atomic<std::uint32_t> s_nextImageId{ 1 };
 
     static MlImage* FindImageLocked(ImageId id)
     {
-        for (auto& i : s_images)
-            if (i->id == id) return i.get();
-        return nullptr;
+        auto it = s_images.find(id);
+        return it == s_images.end() || it->second->unregister ? nullptr : it->second.get();
     }
 
     // Resolve the anchored position against the current backbuffer size.
@@ -1760,6 +1810,19 @@ namespace Magelight {
             OnPageHostTheme(id, arg);
             return JSValueMakeUndefined(ctx);
         }
+        if (name == "__files") {   // 1.12.0: magelight.files, a manifest mod's readFolders (MagelightFiles.h)
+            std::shared_ptr<Files::Mailbox> replies;
+            try {
+                std::lock_guard<PageThread::OwnedMutex> lk(s_viewsMutex);
+                if (auto* v = FindViewLocked(id); v && v->ul && !v->destroyPending) {
+                    if (!v->fileReplies) v->fileReplies = std::make_shared<Files::Mailbox>();
+                    replies = v->fileReplies;
+                }
+            } catch (...) {
+                return JSValueMakeBoolean(ctx, false);
+            }
+            return JSValueMakeBoolean(ctx, replies && Files::OnPageRequest(id, arg, replies));
+        }
 
         MlView::Listener l;
         {
@@ -1999,7 +2062,7 @@ namespace Magelight {
             core.capabilities = capabilities;
             core.dev = s_devMode.load();
             core.runtimeUrl = runtimeUrl;
-            core.sound = core.hostTheme = core.hitTest = core.ime = core.tooltips = core.gamepad = true;
+            core.sound = core.hostTheme = core.hitTest = core.ime = core.tooltips = core.gamepad = core.files = true;
             // The reader starts at once when an assistive plugin already listens, else it waits for '__a11y' "on".
             core.a11y = s_a11yOn.load() && !a11yHost ? PageCore::A11yStart::Started : PageCore::A11yStart::Idle;
             shims = PageCore::Build(core);
@@ -2136,6 +2199,7 @@ namespace Magelight {
                 std::lock_guard<PageThread::OwnedMutex> lk(s_viewsMutex);
                 v = FindViewByUlLocked(caller);
                 if (v && newDoc) {
+                    v->fileReplies.reset();
                     ForgetEditStateLocked(*v);
                     v->hostLoad.pending = false;   // the page is gone: a failure now is the new document's
                     v->gamepadPage.clear();        // the pad waits for the new document's helper to say ready
@@ -2159,6 +2223,7 @@ namespace Magelight {
                     id = v->id;
                     cb = v->onDomReady;
                     v->domReady = true;   // outbound calls held during the load flow now
+                    v->hiddenInit.Finish();
                     v->hitEmpty = false;   // a new document has answered nothing yet (invariant 31)
                     v->docDomReady = true;
                     v->hostLoad.pending = false;
@@ -2194,6 +2259,7 @@ namespace Magelight {
                 if (MlView* v = FindViewByUlLocked(caller)) {
                     id = v->id;
                     v->loadFailed = true;
+                    v->hiddenInit.Finish();
                     // A host load that failed: the page it would have replaced stays and takes calls again. Its text
                     // focus stays too, unless the View had no window object (ApplyPendingLifecycle).
                     if (v->hostLoad.pending) {
@@ -2257,10 +2323,18 @@ namespace Magelight {
         std::vector<OutWork> work;
         struct EvalWork { ultralight::RefPtr<ultralight::View> ul; ViewId id; std::vector<PendingEval> evals; };
         std::vector<EvalWork> evalWork;
+        struct FileWork {
+            MlView* view;
+            std::shared_ptr<Files::Mailbox> box;
+        };
+        std::vector<FileWork> files;
         {
             std::lock_guard<PageThread::OwnedMutex> lk(s_viewsMutex);
             for (auto& v : s_views) {
                 if (!v->ul || !v->domReady) continue;   // held until the page can take them
+                if (v->fileReplies) {
+                    if (v->fileReplies->Front()) files.push_back({ v.get(), v->fileReplies });
+                }
                 if (!v->outbound.empty()) {
                     work.push_back(OutWork{ v->ul, v->id, std::move(v->outbound) });
                     v->outbound.clear();
@@ -2301,35 +2375,33 @@ namespace Magelight {
                     if (c.raw) {   // fn is the script: a mod's runs unnamed, as EvalJS's (OutboundCall)
                         if (!JsBridge::Evaluate(ctx, c.fn, nullptr, ignored, err) && !c.quiet)
                             threw = "InvokeJS";
-                    } else {
-                        JSObjectRef global = JSContextGetGlobalObject(ctx);
-                        JSStringRef fnName = JSStringCreateWithUTF8CString(c.fn.c_str());
-                        JSValueRef fnVal = JSObjectGetProperty(ctx, global, fnName, nullptr);
-                        JSStringRelease(fnName);
-                        JSObjectRef fnObj = (fnVal && JSValueIsObject(ctx, fnVal))
-                            ? JSValueToObject(ctx, fnVal, nullptr) : nullptr;
-                        if (!fnObj || !JSObjectIsFunction(ctx, fnObj)) {
-                            // No window shim for this channel: hand it to the page core, which buffers until someone
-                            // subscribes (and reports a subscriber that throws to the console itself).
-                            if (!JsBridge::Evaluate(ctx, "window.magelight&&window.magelight._dispatch(" +
-                                    MlJsonQuote(c.fn) + "," + MlJsonQuote(c.arg) + ");", "magelight:dispatch", ignored, err))
-                                threw = "InteropCall('" + CapLogText(c.fn, 128) + "')";
-                        } else {
-                            JSStringRef argStr = JSStringCreateWithUTF8CString(c.arg.c_str());
-                            JSValueRef argVal = JSValueMakeString(ctx, argStr);
-                            JSStringRelease(argStr);
-                            JSValueRef exc = nullptr;
-                            JSObjectCallAsFunction(ctx, fnObj, nullptr, 1, &argVal, &exc);
-                            if (exc) {
-                                err = JsBridge::Describe(ctx, exc);
-                                threw = "InteropCall('" + CapLogText(c.fn, 128) + "')";
-                            }
-                        }
+                    } else if (!JsBridge::Dispatch(ctx, c.fn, c.arg, err)) {
+                        threw = "InteropCall('" + CapLogText(c.fn, 128) + "')";
                     }
                 }
                 if (!threw.empty()) ReportScriptError(w.id, threw, err, true);
             }
         }
+        // Rotate views so large reads cannot starve another mod. Only this thread replaces
+        // the mailbox or releases the View. LockJSContext may install a new document.
+        static std::size_t first = 0;
+        std::size_t used = 0;
+        for (std::size_t n = 0; n < files.size(); ++n) {
+            auto& f = files[(first + n) % files.size()];
+            const bool room = f.box->Drain(used, [&](const std::string& reply) {
+                JsBridge::ErrorInfo err;
+                bool ok = false;
+                {
+                    auto scope = f.view->ul->LockJSContext();
+                    if (!scope || f.box != f.view->fileReplies) return false;
+                    ok = JsBridge::Dispatch(*scope, "__mlFileReply", reply, err);
+                }
+                if (!ok) ReportScriptError(f.view->id, "InteropCall('__files')", err, true);
+                return true;
+            });
+            if (!room) break;
+        }
+        if (!files.empty()) first = (first + 1) % files.size();
     }
 
     // ── Milestone-4 demo handlers (the playground page) ─────────────────────
@@ -2406,6 +2478,7 @@ namespace Magelight {
     static std::atomic<bool>     s_focused{ false };
     static std::mutex            s_inputMutex;
     static std::vector<InputMsg> s_inputQueue;
+    static unsigned s_mergedMoves = 0;   // same lock and drain as s_inputQueue
     // Edits that are not keys, queued in order with the keys and run by DrainInputQueue on the UI-mode view's
     // Editor: the IME's composition (the window thread turns each IME message into an op), text the VR keyboards
     // typed (QueueTypedText) and the keyboard page's edit buttons. An InputMsg of kEditOpMsg carries its index here.
@@ -3239,7 +3312,10 @@ namespace Magelight {
                               s_inputQueue.back().source == source;
         switch (Input::QueueRule(s_inputQueue.size(), tailMove, msg, msg == 0 || msg == kKeyReleaseMsg)) {
         case Input::QueueStep::Append: s_inputQueue.push_back({ msg, w, l, bits, source, view }); break;
-        case Input::QueueStep::ReplaceTail: s_inputQueue.back() = { msg, w, l, bits, source, view }; break;
+        case Input::QueueStep::ReplaceTail:
+            s_inputQueue.back() = { msg, w, l, bits, source, view };
+            ++s_mergedMoves;
+            break;
         case Input::QueueStep::Drop: break;
         }
     }
@@ -4107,7 +4183,7 @@ namespace Magelight {
             } else {
                 s_freeCamCopyTaken.fetch_and(~taken);   // given back here
             }
-            const auto stored = rt.storedControls.underlying();
+            const auto stored = static_cast<ControlBits>(rt.storedControls.underlying());
             const bool intoCopy = stored != std::to_underlying(UEFlag::kInvalid) && stored != s_storedAtHold;
             cm->ToggleControls(static_cast<UEFlag>(taken), true, intoCopy);
         }
@@ -4275,7 +4351,8 @@ namespace Magelight {
             // No renderer = nothing to show: entering UI mode here would only
             // suspend the game's controls over an empty screen (field
             // 2026-09-03, the missed-kNewGame session). Refuse, loudly.
-            SKSE::log::warn("Magelight: UI mode refused — renderer not initialised yet (world not ready)");
+            SKSE::log::warn("Magelight: UI mode refused — renderer not initialised yet ({})",
+                            s_worldReady.load() ? "no in-game frame on the main thread yet" : "world not ready");
             Emit(HostEvent::UIModeRefused, uiView, 0, 0, "renderer not ready");
             return;
         }
@@ -5408,6 +5485,17 @@ namespace Magelight {
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
+    // Format only on the watchdog thread, after any suspended thread has resumed.
+    // One write keeps a trace together and avoids a logger flush for every stack frame.
+    static void AppendStack(std::string& report, const char* label, void* const* frames, int first, int count)
+    {
+        for (int k = first; k < count; ++k) {
+            char path[MAX_PATH]; std::uintptr_t off = 0;
+            const char* base = ModuleOffsetOf(frames[k], path, off);
+            report += std::format("\nMagelight {}:   #{:02} {}+0x{:X}", label, k, base, off);
+        }
+    }
+
     // The watchdog thread's half: finds CrashLogger's image once it is loaded, then writes every ready slot not
     // yet logged. A crash usually still leaves time for it (CrashLogger writes its report first).
     static void DrainFaultReports()
@@ -5421,7 +5509,6 @@ namespace Magelight {
                 s_crashLoggerBase.store(base, std::memory_order_release);
             }
         }
-        static bool s_explained = false;
         const int seen = (std::min)(s_seenFaultCount.load(std::memory_order_acquire), kMaxSeenFaults);
         for (int i = 0; i < seen; ++i) {
             SeenFault& f = s_seenFaults[i];
@@ -5431,21 +5518,15 @@ namespace Magelight {
             char modPath[MAX_PATH]; std::uintptr_t offset = 0;
             const char* modName = ModuleOffsetOf(addr, modPath, offset);
             if (_stricmp(modName, "CrashLogger.dll") == 0) continue;   // before its range was known
-            if (!s_explained) {
-                s_explained = true;
-                SKSE::log::info("Magelight VEH: each line below is the first time a severe exception was raised at "
-                                "that address, whoever raised it. Most are handled by the mod that raised them and "
-                                "are not crashes; a crash is in CrashLogger's report. Magelight only records them.");
-            }
-            SKSE::log::error("Magelight VEH: exception 0x{:08X}{} at {} (module {} +0x{:X}) on thread {}",
-                             f.code.load(std::memory_order_relaxed), f.overflow ? " (stack overflow)" : "",
-                             addr, modName, offset, f.tid);
-            // Frame 0 is the faulting address, on the line above, except after a call through null (its caller).
-            for (int k = f.callerFirst ? 0 : 1; k < f.frameCount; ++k) {
-                char path[MAX_PATH]; std::uintptr_t off = 0;
-                const char* base = ModuleOffsetOf(f.frames[k], path, off);
-                SKSE::log::error("Magelight VEH:   #{:02} {}+0x{:X}", k, base, off);
-            }
+            const auto code = f.code.load(std::memory_order_relaxed);
+            auto report = std::format("Magelight VEH: exception 0x{:08X}{} at {} (module {} +0x{:X}) on thread {} "
+                                      "[first chance, process-wide, may be handled]",
+                                      code, f.overflow ? " (stack overflow)" : "", addr, modName, offset, f.tid);
+            // Frame 0 is the faulting address above, except after a call through null (its caller).
+            AppendStack(report, "VEH", f.frames, f.callerFirst ? 0 : 1, f.frameCount);
+            // Application-defined exception codes have the customer bit set. Keep system faults at error.
+            if (code & 0x20000000u) SKSE::log::warn("{}", report);
+            else SKSE::log::error("{}", report);
         }
         static bool s_fullLogged = false;
         if (!s_fullLogged && s_seenFaultsFull.load(std::memory_order_relaxed)) {
@@ -5581,13 +5662,10 @@ namespace Magelight {
             SKSE::log::warn("Magelight stall: no stack for {} thread {} (code {})", label, tid, n);
             return;
         }
-        SKSE::log::warn("Magelight stall: {} for {} ms — {} thread {} stack ({} frames):",
-                        pageFrame ? "page frame running" : "no frame presented", gapMs, label, tid, n);
-        for (int i = 0; i < n; ++i) {
-            char path[MAX_PATH]; std::uintptr_t off = 0;
-            const char* base = ModuleOffsetOf(frames[i], path, off);
-            SKSE::log::warn("Magelight stall:   #{:02} {}+0x{:X}", i, base, off);
-        }
+        auto report = std::format("Magelight stall: {} for {} ms — {} thread {} stack ({} frames):",
+                                  pageFrame ? "page frame running" : "no frame presented", gapMs, label, tid, n);
+        AppendStack(report, "stall", frames, 0, n);
+        SKSE::log::info("{}", report);
     }
 
     // At most 64 threads, 24 frames each; the watchdog's own thread is skipped.
@@ -5610,7 +5688,7 @@ namespace Magelight {
             ++logged;
         }
         CloseHandle(snap);
-        SKSE::log::warn("Magelight stall: {} other thread(s) sampled", logged);
+        SKSE::log::info("Magelight stall: {} other thread(s) sampled", logged);
     }
 
     static void CheckPageThreadStall();   // fwd (the page thread)
@@ -5668,8 +5746,8 @@ namespace Magelight {
             ++reports;
             const DWORD presentTid = s_lastPresentTid.load();
             const DWORD mainTid    = s_mainThreadId;
-            SKSE::log::warn("Magelight stall: sample {} — uiMode={} view={} (present thread {}, main thread {})",
-                            reports, s_focused.load(), s_uiModeView.load(), presentTid, mainTid);
+            SKSE::log::warn("Magelight stall: sample {} — no frame presented for {} ms, uiMode={} view={} (present thread {}, main thread {})",
+                            reports, gap, s_focused.load(), s_uiModeView.load(), presentTid, mainTid);
             if (presentTid) LogThreadStack(presentTid, "present", gap);
             if (mainTid && mainTid != presentTid) LogThreadStack(mainTid, "main", gap);
             // Once per session: every other thread too. A frame stuck on a lock names the waiter; these name the
@@ -5690,11 +5768,11 @@ namespace Magelight {
 
     bool PreloadRuntime()
     {
-        // SKSEPluginLoad runs on the game's MAIN thread — the same thread that
-        // presents gameplay frames (menus/loading present from a separate
-        // render thread). Recorded here so init can target it deterministically.
-        s_mainThreadId = GetCurrentThreadId();
-        SKSE::log::info("Magelight: main thread {}", s_mainThreadId);
+        // SKSEPluginLoad usually runs on the game's main thread, the one that presents gameplay frames (menus and
+        // loading screens present from a separate render thread). Where it does not, ResolveMainThread corrects
+        // this at kDataLoaded.
+        s_mainThreadId.store(GetCurrentThreadId());
+        SKSE::log::info("Magelight: main thread {}", s_mainThreadId.load());
 
         s_runtimeDir = GameRoot() / L"Data" / L"SKSE" / L"Plugins" / L"Magelight";
         // NAMESPACED runtime (coexistence with other Ultralight-based UI mods,
@@ -5761,6 +5839,8 @@ namespace Magelight {
             s_gpuStats     = reinterpret_cast<MgGpuStatsFn>(GetProcAddress(gpu, "MgGpu_GetStats"));
             s_gpuTakeList  = reinterpret_cast<MgGpuTakeListFn>(GetProcAddress(gpu, "MgGpu_TakeCommandList"));
             s_gpuCreateAsync = reinterpret_cast<MgGpuCreateAsyncFn>(GetProcAddress(gpu, "MgGpu_CreateAsync"));
+            s_gpuAsyncProfile = reinterpret_cast<decltype(s_gpuAsyncProfile)>(GetProcAddress(gpu, "MgGpu_AsyncProfile"));
+            s_gpuAsyncTakePeak = reinterpret_cast<decltype(s_gpuAsyncTakePeak)>(GetProcAddress(gpu, "MgGpu_AsyncTakePeak"));
             s_gpuAsyncDrain  = reinterpret_cast<MgGpuAsyncDrainFn>(GetProcAddress(gpu, "MgGpu_AsyncDrain"));
             s_gpuAsyncState  = reinterpret_cast<MgGpuAsyncStateFn>(GetProcAddress(gpu, "MgGpu_AsyncGetState"));
             s_gpuAsyncPurge  = reinterpret_cast<MgGpuAsyncPurgeFn>(GetProcAddress(gpu, "MgGpu_AsyncPurge"));
@@ -7444,20 +7524,15 @@ float4 ps_straight(VSOut i) : SV_Target {
         return true;
     }
 
-    // Staggered first loads (render thread only). A page's parse and first script run land in the following frames'
-    // Renderer::Update, so loading every registered view at world ready stacked them all into the first frames after a
-    // save loads. The queue starts one waiting view per frame, and the next only once the previous one reached DOM
-    // ready or failed (or kStaggerMaxWaitMs passed) and the last frame's Update ran under loadBudgetMs. Both caps are
-    // wall time, not frames, so a slow post-load frame rate cannot stretch the queue: a batch older than
-    // kStaggerBatchMaxMs starts everything still waiting, which keeps consumers that wait for DOM ready before they
-    // show a view (SeverActions' popups and wheel) close to the 0.30.x readiness.
-    static constexpr double kStaggerMaxWaitMs = 100.0;
-    static constexpr double kStaggerBatchMaxMs = 1000.0;
+    // A page parses and runs its first scripts in subsequent Updates. Pace hidden loads
+    // even after the initial second. Consumers that wait for DOM ready before showing
+    // their views still need those views to load without a show request.
     struct LoadStagger {
         ViewId last = 0;                 // the latest view loaded; the queue waits for it to settle
         std::chrono::steady_clock::time_point lastLoadAt{};   // epoch = nothing loaded yet (never waits)
         bool   batch = false;            // views have been waiting since batchStart
-        int    batchQueued = 0, batchAtOnce = 0, batchFrames = 0, batchAtCap = 0;
+        int    batchQueued = 0, batchAtOnce = 0, batchFrames = 0, peakHidden = 0;
+        int    peakPending = 0, blockedFrames = 0, expired = 0;
         double batchWorstUpdateMs = 0.0;
         std::chrono::steady_clock::time_point batchStart{};
     };
@@ -7508,7 +7583,7 @@ float4 ps_straight(VSOut i) : SV_Target {
     // Render thread: give every view that should have a page its View. Without staggering (Magelight.json
     // "loadStagger": false) every waiting view loads in this frame, as before 0.31.0. With it, a view loads at once
     // when it is shown before its load (startVisible or ShowView(true)), is the UI-mode target or wakes from
-    // hibernation; the others wait in a queue in registration order, at most kStaggerBatchMaxMs. Hibernated and
+    // hibernation; the others wait in a queue in registration order. Hibernated and
     // load-on-show views wait for ShowView(true). Pre-load calls (listeners, InteropCall, EvalJS, InvokeJS) stay queued on the view and
     // are delivered after its DOM ready, exactly as for a view created before the world loaded.
     static void MaterializeViews()
@@ -7520,8 +7595,10 @@ float4 ps_straight(VSOut i) : SV_Target {
         const auto nowT = std::chrono::steady_clock::now();
         std::vector<MlView*> queued;
         int atOnce = 0;
+        int pending = 0, expired = 0;
         for (auto& vp : s_views) {
             MlView& v = *vp;
+            if (v.ul && !v.destroyPending && v.hiddenInit.Pending(nowT, expired)) ++pending;
             if (v.ul || v.w <= 0 || v.h <= 0 || v.destroyPending) continue;
             if (!v.mainMenu && !LoadingPage(v) && !s_viewsReleased.load()) continue;   // loads at the first in-game frame
             if ((v.dormant || v.loadOnShow) && !v.visible) continue;   // wakes / first loads on ShowView(true)
@@ -7550,52 +7627,54 @@ float4 ps_straight(VSOut i) : SV_Target {
             s_stagger.batchQueued = 0;
             s_stagger.batchAtOnce = 0;
             s_stagger.batchFrames = 0;
-            s_stagger.batchAtCap = 0;
+            s_stagger.peakHidden = 0;
+            s_stagger.peakPending = s_stagger.blockedFrames = s_stagger.expired = 0;
             s_stagger.batchWorstUpdateMs = 0.0;
             s_stagger.batchStart = nowT;
         }
         ++s_stagger.batchFrames;
+        s_stagger.expired += expired;
+        s_stagger.peakPending = std::max(s_stagger.peakPending, pending);
         s_stagger.batchAtOnce += atOnce;
         s_stagger.batchWorstUpdateMs = std::max(s_stagger.batchWorstUpdateMs, s_lastUlUpdateMs);
         const auto msSince = [&](std::chrono::steady_clock::time_point t) {
             return std::chrono::duration<double, std::milli>(nowT - t).count();
         };
-        if (!queued.empty() && msSince(s_stagger.batchStart) >= kStaggerBatchMaxMs) {
-            // The batch ran past its wall-time cap: start everything still waiting now.
-            std::vector<MlView*> retry;
-            for (MlView* v : queued) {
-                // Out of budget (the loads before it in this pass took it), or CreateView failed: a later frame.
-                if (JudgeLoad(*v, lowMemory) != LoadVerdict::Go || !LoadViewLocked(*v)) { retry.push_back(v); continue; }
-                ++s_stagger.batchAtCap;
-                s_stagger.last = v->id;
-                s_stagger.lastLoadAt = nowT;
-            }
-            queued.swap(retry);
-        } else if (!queued.empty() && atOnce == 0) {
-            bool settled = true;   // the latest load reached DOM ready or failed, or its view is gone or released
+        if (!queued.empty()) {
+            bool settled = true;
             if (MlView* prev = FindViewLocked(s_stagger.last))
                 settled = prev->domReady || prev->loadFailed || !prev->ul || prev->destroyPending;
-            const bool due = msSince(s_stagger.lastLoadAt) >= kStaggerMaxWaitMs;
-            if (due || (settled && s_lastUlUpdateMs < static_cast<double>(s_loadBudgetMs.load()))) {
-                std::sort(queued.begin(), queued.end(), [](const MlView* a, const MlView* b) { return a->id < b->id; });
-                for (auto it = queued.begin(); it != queued.end(); ++it) {
-                    // Out of budget, or CreateView failed: retried on a later frame, the next goes now.
-                    if (JudgeLoad(**it, lowMemory) != LoadVerdict::Go || !LoadViewLocked(**it)) continue;
-                    ++s_stagger.batchQueued;
-                    s_stagger.last = (*it)->id;
-                    s_stagger.lastLoadAt = nowT;
-                    queued.erase(it);
-                    break;
-                }
+            const int limit = PageThread::HiddenLoadLimit(msSince(s_stagger.batchStart), msSince(s_stagger.lastLoadAt),
+                                                          settled, s_lastUlUpdateMs, s_loadBudgetMs.load(), atOnce != 0, pending);
+            if (!limit) {
+                if (!atOnce && pending >= PageThread::kHiddenSlots) ++s_stagger.blockedFrames;
+                return;
             }
+            std::sort(queued.begin(), queued.end(), [](const MlView* a, const MlView* b) { return a->id < b->id; });
+            int started = 0;
+            for (MlView* v : queued) {
+                // Recheck memory after each allocation. A failed view stays eligible for the next frame.
+                if (JudgeLoad(*v, lowMemory) != LoadVerdict::Go || !LoadViewLocked(*v)) continue;
+                if (!v->domReady && !v->loadFailed) {
+                    v->hiddenInit.Start(nowT);
+                    ++pending;
+                }
+                s_stagger.last = v->id;
+                s_stagger.lastLoadAt = nowT;
+                if (++started == limit) break;
+            }
+            s_stagger.peakHidden = std::max(s_stagger.peakHidden, started);
+            s_stagger.peakPending = std::max(s_stagger.peakPending, pending);
+            s_stagger.batchQueued += started;
+            if (static_cast<std::size_t>(started) < queued.size()) return;
         }
-        if (!queued.empty()) return;
-        const int views = s_stagger.batchQueued + s_stagger.batchAtOnce + s_stagger.batchAtCap;
+        const int views = s_stagger.batchQueued + s_stagger.batchAtOnce;
         if (views > 1)
-            SKSE::log::info("Magelight: staggered load - {} views over {} frames in {:.0f} ms ({} at once for a show or "
-                            "UI mode, {} together at the {:.0f} ms cap; worst Update {:.1f} ms)",
+            SKSE::log::info("Magelight: staggered load - {} views over {} frames in {:.0f} ms ({} immediate, "
+                            "peak {} hidden starts/frame, peak {}/{} pending, {} frames at limit, {} expired; worst Update {:.1f} ms)",
                 views, s_stagger.batchFrames, msSince(s_stagger.batchStart), s_stagger.batchAtOnce,
-                s_stagger.batchAtCap, kStaggerBatchMaxMs, s_stagger.batchWorstUpdateMs);
+                s_stagger.peakHidden, s_stagger.peakPending, PageThread::kHiddenSlots, s_stagger.blockedFrames,
+                s_stagger.expired, s_stagger.batchWorstUpdateMs);
         s_stagger.batch = false;
     }
 
@@ -7612,6 +7691,8 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (v.tex) { v.tex->Release(); v.tex = nullptr; }
         v.texW = v.texH = 0;
         v.dormant = true;
+        v.hiddenInit.Finish();
+        v.fileReplies.reset();
         v.domReady = false;
         v.docDomReady = false;
         v.hostLoad.pending = false;
@@ -8089,13 +8170,19 @@ float4 ps_straight(VSOut i) : SV_Target {
     // at the point (a content-mode view only where its page has an element, invariant 31), else the UI-mode view (a
     // point no view takes reaches it as a move outside its page, or over its own empty part). The wheel always goes
     // where it points.
-    static void DrainInputQueue(float bw, float bh)
+    static void DrainInputQueue(float bw, float bh, Input::DispatchCost* cost, Input::ButtonReport* buttons)
     {
+        using Timer = std::chrono::steady_clock;
+        const auto elapsed = [](Timer::time_point start) {
+            return std::chrono::duration<double, std::milli>(Timer::now() - start).count();
+        };
         std::vector<InputMsg> msgs;
         std::vector<EditOp> editOps;
         {
             std::lock_guard<std::mutex> lk(s_inputMutex);
             msgs.swap(s_inputQueue);
+            if (cost) cost->merged = s_mergedMoves;
+            s_mergedMoves = 0;
             editOps.swap(s_editOps);
         }
         // A shared keyboard is checked every frame, input or not, so a view hidden or destroyed while it has it gives
@@ -8162,7 +8249,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             int tx = 0, ty = 0;
             float ds = 1.f;
             int step = 40;
-            bool inside = false;
+            bool inside = false, viaCapture = false;
             int X(int mx) const { return static_cast<int>((mx - tx) / ds); }
             int Y(int my) const { return static_cast<int>((my - ty) / ds); }
         };
@@ -8241,7 +8328,11 @@ float4 ps_straight(VSOut i) : SV_Target {
         // Where a message points: the view it names, else the view at its point.
         auto pointed = [&](const InputMsg& e, int mx, int my) {
             PointerTarget t = named(e.view);
-            return t.ul ? t : hitTest(mx, my, e.source == Input::kPointerMouse);
+            if (t.ul) return t;
+            const auto start = cost ? Timer::now() : Timer::time_point{};
+            auto target = hitTest(mx, my, e.source == Input::kPointerMouse);
+            if (cost) cost->hits.Add(elapsed(start));
+            return target;
         };
         // The view `src`'s held buttons were pressed on, while it keeps its page; otherwise that hold is over.
         auto captured = [&](unsigned src) {
@@ -8257,6 +8348,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         };
         auto pointerTarget = [&](const InputMsg& e, int mx, int my) {
             PointerTarget t = captured(e.source);
+            t.viaCapture = true;
             return t.ul ? t : pointed(e, mx, my);
         };
         // `src`'s pointer went to view `id`. The view it left hides its tooltip and gets a move outside itself (its
@@ -8394,6 +8486,20 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (settleTo) moveKeyboard(settleTo, settleTo);   // the share no longer holds: back to the UI-mode view
 
         for (const auto& e : msgs) {
+            const auto start = cost ? Timer::now() : Timer::time_point{};
+            Input::ButtonReport::Sample button;
+            const auto fireButton = [&](const PointerTarget& target, const UL& evt) {
+                if (!buttons) {
+                    target.ul->FireMouseEvent(evt);
+                    return;
+                }
+                button.view = target.id;
+                button.up = evt.type == UL::kType_MouseUp;
+                button.captured = target.viaCapture;
+                const auto before = Timer::now();
+                target.ul->FireMouseEvent(evt);
+                button.fire = elapsed(before);
+            };
             switch (e.msg) {
             case kEditOpMsg: {   // the editor of the page that has the keyboard
                 if (e.wparam >= editOps.size()) break;
@@ -8532,7 +8638,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                     if (to) moveKeyboard(to, holder);
                 }
                 UL evt{ UL::kType_MouseDown, t.X(mx), t.Y(my), btn };
-                t.ul->FireMouseEvent(evt);
+                fireButton(t, evt);
                 // A press on the field that already has the focus reports nothing: DrainEditableStates looks for it.
                 if (btn == UL::kButton_Left && t.inside && t.id == uiId && s_uiClicks.size() < 16)
                     s_uiClicks.push_back({ static_cast<float>(evt.x), static_cast<float>(evt.y) });
@@ -8546,7 +8652,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 const UL evt{ UL::kType_MouseUp, t.X(mx), t.Y(my), btn };
                 if (t.ul) {
                     if (Input::ArmsMenuGuard(e.msg, e.wparam)) ArmMenuGuard(t.ul.get());
-                    t.ul->FireMouseEvent(evt);
+                    fireButton(t, evt);
                 }
                 s_pointer.Release(e.source, t.ul ? t.id : 0, btn, evt.x, evt.y);
                 break;
@@ -8626,6 +8732,11 @@ float4 ps_straight(VSOut i) : SV_Target {
             }
             default:
                 break;
+            }
+            if (cost) {
+                const double ms = elapsed(start);
+                cost->Event(e.msg == kPadScrollMsg ? WM_MOUSEWHEEL : e.msg, ms);
+                if (buttons && button.view) buttons->Observe(button, ms);
             }
         }
         for (const FocusNote& n : focusNotes)
@@ -9327,48 +9438,45 @@ float4 ps_straight(VSOut i) : SV_Target {
     // ── Texture-backed images: render-thread materialization ────────────────
     // Runs every frame right before Renderer::Update(): registers pending
     // images with the driver + ImageSourceProvider, applies SRV re-points,
-    // tombstones unregistered ones, and Invalidate()s dirty ones (Ultralight
+    // retires unregistered ones, and Invalidate()s dirty ones (Ultralight
     // only repaints an image that was invalidated).
     static void MaterializeImages()
     {
         if (!s_gpuActive || !s_gpuRegExt) return;
         std::lock_guard<PageThread::OwnedMutex> lk(s_imagesMutex);
-        for (auto& ip : s_images) {
-            MlImage& im = *ip;
-            if (im.removed) continue;
+        for (auto it = s_images.begin(); it != s_images.end();) {
+            MlImage& im = *it->second;
+            if (im.unregister) {
+                // Callers detach the image from their pages first. The async driver orders this
+                // after older recorded frames. Deferred lists own their bound resources already.
+                if (im.texId) {
+                    ultralight::ImageSourceProvider::instance().RemoveImageSource(im.name.c_str());
+                    im.src = nullptr;
+                    s_gpuUnregExt(s_gpu, im.texId);
+                }
+                SKSE::log::info("Magelight: image '{}' unregistered", im.name);
+                it = s_images.erase(it);   // releases both host SRVs, even before first materialization
+                continue;
+            }
             if (!im.texId) {
-                im.texId = s_gpuRegExt(s_gpu, im.srv);
+                im.texId = s_gpuRegExt(s_gpu, im.srv.Get());
                 if (!im.texId) {
                     SKSE::log::error("Magelight: image '{}' — driver refused the external texture", im.name);
-                    im.removed = true;
+                    it = s_images.erase(it);
                     continue;
                 }
                 im.src = ultralight::ImageSource::CreateFromTexture(
                     im.w, im.h, im.texId, ultralight::Rect{ 0.0f, 0.0f, 1.0f, 1.0f });
                 ultralight::ImageSourceProvider::instance().AddImageSource(im.name.c_str(), im.src);
                 SKSE::log::info("Magelight: image '{}' registered (driver texture {}, {}x{}) -> {}",
-                    im.name, im.texId, im.w, im.h, im.url);
+                    im.name, im.texId, im.w, im.h, s_imageUrls.at(im.id));
             }
             if (im.pendingSrv) {
-                if (s_gpuSetExtSrv(s_gpu, im.texId, im.pendingSrv)) {
-                    im.srv->Release();
-                    im.srv = im.pendingSrv;
-                } else {
-                    im.pendingSrv->Release();
-                }
-                im.pendingSrv = nullptr;
+                if (s_gpuSetExtSrv(s_gpu, im.texId, im.pendingSrv.Get())) im.srv = std::move(im.pendingSrv);
+                else im.pendingSrv.Reset();
                 im.dirty = true;
             }
-            if (im.unregister) {
-                ultralight::ImageSourceProvider::instance().RemoveImageSource(im.name.c_str());
-                im.src = nullptr;
-                // Tombstone: the driver entry and our SRV ref stay — a page
-                // element may still resolve to this id, and a missing id leaves
-                // whatever SRV was last bound in place.
-                im.removed = true;
-                SKSE::log::info("Magelight: image '{}' unregistered", im.name);
-                continue;
-            }
+            ++it;
             if (im.dirty && im.src) {
                 im.src->Invalidate();
                 im.dirty = false;
@@ -9872,12 +9980,20 @@ float4 ps_straight(VSOut i) : SV_Target {
     }
 
     // ── FrameWork in parts ───────────────────────────────────────────────────
-    // In the frame (the default) FrameWork runs them in this order on the game's main thread, on the page fiber.
+    // In VR or with the page thread off, FrameWork runs them in this order on the game's main thread, on the page fiber.
+
+    // The threaded path takes timestamps without allocating, logging or locking per stage.
+    struct WorkMarks {
+        using Clock = std::chrono::steady_clock;
+        Clock::time_point setup, loads, lifecycle, input, bridge;
+        Input::DispatchCost dispatch;
+        Input::ButtonReport* buttons = nullptr;
+    };
 
     // Page work before the paint: fullscreen views follow the back buffer, then the low-memory guard, hibernation,
     // rebuilds, materialization, resizes, hot reload, the inspector, lifecycle, listener shims, the first visibility
     // sync and the input, edit-state, tooltip and bridge drains. Ultralight's thread.
-    static void PageWorkBegin(float bw, float bh)
+    static void PageWorkBegin(float bw, float bh, WorkMarks* marks = nullptr)
     {
         if (!s_pendingSettles.empty()) {
             std::lock_guard<PageThread::OwnedMutex> lk(s_viewsMutex);
@@ -9917,7 +10033,9 @@ float4 ps_straight(VSOut i) : SV_Target {
             s_purgeReason = nullptr;
         }
         ApplyPendingRebuilds();
+        if (marks) marks->setup = WorkMarks::Clock::now();
         MaterializeViews();
+        if (marks) marks->loads = WorkMarks::Clock::now();
         ApplyPendingResizes();
         Dev::Tick();                 // hot reload: queues ReloadView for changed folders
         ProcessInspectorRequest();   // inspector toggle (unbound for now)
@@ -9942,11 +10060,22 @@ float4 ps_straight(VSOut i) : SV_Target {
         // Shows and hides made since the last frame: the UI-mode page is visible when its input arrives, and its
         // visibilitychange handler runs in this frame's Update.
         SyncViewVisibility();
-        DrainInputQueue(bw, bh);
+        if (marks) marks->lifecycle = WorkMarks::Clock::now();
+        DrainInputQueue(bw, bh, marks ? &marks->dispatch : nullptr, marks ? marks->buttons : nullptr);
+        const auto drained = marks ? WorkMarks::Clock::now() : WorkMarks::Clock::time_point{};
         DrainEditableStates();   // before the bridge drain and the second sync: a keyboard raised here shows this frame
         NoteEditorComposition();   // the Escape guard's view of the field's composition (window thread reads it)
+        const auto edited = marks ? WorkMarks::Clock::now() : WorkMarks::Clock::time_point{};
         DrainTooltips(bh);
+        if (marks) {
+            marks->input = WorkMarks::Clock::now();
+            marks->dispatch.total = MsBetween(marks->lifecycle, marks->input);
+            marks->dispatch.queue = MsBetween(marks->lifecycle, drained);
+            marks->dispatch.edit = MsBetween(drained, edited);
+            marks->dispatch.tips = MsBetween(edited, marks->input);
+        }
         DrainBridgeQueues();
+        if (marks) marks->bridge = WorkMarks::Clock::now();
     }
 
     // Game thread, once a second: the process's video memory against DXGI's budget for it (IDXGIAdapter3, Windows 10;
@@ -10279,7 +10408,8 @@ float4 ps_straight(VSOut i) : SV_Target {
     // Update and what must sit around it, from `t0` taken just before it (both frame paths, Ultralight's thread).
     // Returns the hidden view this frame's Render paints, shown, or null; sets the next frame's load-queue budget
     // (s_lastUlUpdateMs, MaterializeViews).
-    static ultralight::View* UpdatePages(std::chrono::steady_clock::time_point t0, ViewId& preId, bool& preAgain)
+    static ultralight::View* UpdatePages(std::chrono::steady_clock::time_point t0, ViewId& preId, bool& preAgain,
+                                          bool* backlog = nullptr)
     {
         s_ulRenderer->Update();
         // Shows and hides made by the input, the bridge drains and this Update (the VR keyboard on a text focus, a JS
@@ -10291,7 +10421,14 @@ float4 ps_straight(VSOut i) : SV_Target {
         SyncViewVisibility();
         // A hidden view this frame's Render paints (SetViewPrepaint: its prepaint or its settle repaint), shown here
         // for the same reason and hidden again right after Render.
-        ultralight::View* pre = TakePrepaintView(preId, preAgain, MsBetween(t0, std::chrono::steady_clock::now()));
+        // Leave both prepaint flags intact when the recorder is full. The page thread
+        // will retry after the game has caught up.
+        MgGpuAsyncState state{};
+        state.size = sizeof(state);
+        const bool full = backlog && s_pageAsync.load() && s_gpuAsyncState(s_gpu, &state) &&
+                          state.framesInFlight >= kAsyncBacklogFrames;
+        if (backlog) *backlog = full;
+        ultralight::View* pre = full ? nullptr : TakePrepaintView(preId, preAgain, MsBetween(t0, std::chrono::steady_clock::now()));
         if (pre) pre->set_visible(true);
         // 1.4 pump contract: requestAnimationFrame, CSS animations/transitions
         // and smooth scrolling are driven per-display by RefreshDisplay —
@@ -10334,8 +10471,7 @@ float4 ps_straight(VSOut i) : SV_Target {
 
         // Init on the MAIN thread only. Menus and loading screens present from
         // a separate render thread; gameplay presents from the game's main
-        // loop — in both field runs the in-game present TID equals the TID
-        // that loaded the plugin (11664 in 0.3.6, 16452 in 0.3.7). Heuristics
+        // loop (s_mainThreadId, ResolveMainThread). Heuristics
         // failed twice here: kPostLoadGame fires while the loading screen is
         // still presenting (0.3.6), and that loading screen presents many
         // SECONDS of stable frames, so a stability streak passes on the wrong
@@ -10343,6 +10479,18 @@ float4 ps_straight(VSOut i) : SV_Target {
         // Taken: this frame already passed the page fiber by, so the next one starts Ultralight, as after a refusal.
         const bool onMain = tid == s_mainThreadId;
         s_mainPresenting.store(onMain);
+        // Gameplay frames that never come from the main thread mean no page can open; the log says so once, since the
+        // gate below returns before the foreign-thread warning. The loading screen's thread and this one can present at
+        // once at the ends of a load: a frame that finds the run taken skips it.
+        if (!s_renderInit && !s_renderDead.load()) {
+            static std::mutex s_foreignRunLock;
+            static MainThread::ForeignRun s_foreignRun;
+            std::unique_lock runLock(s_foreignRunLock, std::try_to_lock);
+            if (runLock.owns_lock() &&
+                s_foreignRun.Note(onMain, s_worldReady.load(), s_loadingMenuOpen.load() || s_mainMenuOpen.load(), tid))
+                SKSE::log::warn("Magelight: no page can open - in-game frames come from thread {}, not the main thread {}, "
+                                "so Ultralight never starts", tid, s_mainThreadId.load());
+        }
         if (onMain && TakePageInitFailure()) return;
         // World-ready FALLBACK (0.17.9): SKSEVR never delivered kNewGame for
         // an Alternate Perspective new game (field 2026-09-03: SKSE dispatched
@@ -10410,7 +10558,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             if (!warned) {
                 warned = true;
                 SKSE::log::warn("Magelight: frame on foreign thread {} (owner {}) — skipping Ultralight work",
-                    tid, s_mainThreadId);
+                    tid, s_mainThreadId.load());
             }
             return;
         }
@@ -10535,6 +10683,11 @@ float4 ps_straight(VSOut i) : SV_Target {
         VR::SubmitFrame(frame, s_focused.load(), static_cast<ViewId>(s_uiModeView.load()));
         const auto stageEnd = ClockT::now();
 
+        static StageTimings<4> timings;
+        if (s_devMode.load())
+            timings.Add({ stageMs(stageT0, stageAfterUpdate), frameUlRender,
+                          (std::max)(0.0, stageMs(stageAfterUpdate, stageBeforeVR) - frameUlRender),
+                          stageMs(stageBeforeVR, stageEnd) });
         s_acc.ulUpdate  += stageMs(stageT0, stageAfterUpdate);
         // Subtract THIS frame's render, not the running accumulator — the
         // latter grew every frame and drove the reported composite deeply
@@ -10555,6 +10708,8 @@ float4 ps_straight(VSOut i) : SV_Target {
                 s_acc.vrSubmit / n,
                 (s_acc.ulUpdate + s_acc.ulRender + s_acc.composite + s_acc.vrSubmit) / n,
                 s_acc.worst, s_focused.load(), frame.size());
+            if (s_devMode.load())
+                SKSE::log::info("Magelight: in-frame {}", timings.Report({ "update", "render", "composite", "VR" }));
             s_acc = StageAcc{};
             s_acc.lastReport = stageEnd;
         }
@@ -10582,6 +10737,9 @@ float4 ps_straight(VSOut i) : SV_Target {
         // 1.10.0): this pass draws nothing. Never held by this thread here: the UI pass is the engine's, not Present's.
         std::unique_lock<PageThread::OwnedMutex> present(s_presentMutex, std::try_to_lock);
         if (!present.owns_lock()) return;
+        using Clock = std::chrono::steady_clock;
+        const bool profile = s_devMode.load();
+        const auto start = profile ? Clock::now() : Clock::time_point{};
         std::vector<QueuedQuad> quads;
         float backW = 0, backH = 0;
         {
@@ -10634,6 +10792,16 @@ float4 ps_straight(VSOut i) : SV_Target {
         }
         backup.Restore(s_context);
         ReleaseQuads(quads);
+        if (profile) {
+            static StageTimings<1> timings;
+            static auto since = start;
+            const auto end = Clock::now();
+            timings.Add({ MsBetween(start, end) });
+            if (end - since >= std::chrono::seconds(2)) {
+                SKSE::log::info("Magelight: UI pass {}", timings.Report({ "draw" }));
+                since = end;
+            }
+        }
     }
 
     static void UiPassComposite(bool endOfFrameFallback)
@@ -10727,7 +10895,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (auto* views = new (std::nothrow) std::vector<std::unique_ptr<MlView>>()) views->swap(s_views);
         if (auto* sessions = new (std::nothrow) std::map<std::string, ultralight::RefPtr<ultralight::Session>>())
             sessions->swap(s_sessions);
-        if (auto* images = new (std::nothrow) std::vector<std::unique_ptr<MlImage>>()) images->swap(s_images);
+        if (auto* images = new (std::nothrow) decltype(s_images)()) images->swap(s_images);
     }
 
     // ── The page thread (1.7.0, "pageThread") ────────────────────────────────
@@ -10755,6 +10923,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         // pageGpu async: the last frame recorded when this page frame ended. Its views name textures (textureId) that
         // are current once that frame has run on the game thread; there are no lists.
         std::uint64_t                   frameId = 0;
+        std::chrono::steady_clock::time_point recorded{};
         PagePacket() = default;
         PagePacket(const PagePacket&) = delete;
         PagePacket& operator=(const PagePacket&) = delete;
@@ -10796,28 +10965,25 @@ float4 ps_straight(VSOut i) : SV_Target {
             s_lastH = static_cast<int>(bh);
         }
         s_pageStage.store("its page work (input, bridge, lifecycle)");
-        PageWorkBegin(bw, bh);
+        static Input::ButtonReport buttons;
+        WorkMarks marks;
+        marks.buttons = &buttons;
+        PageWorkBegin(bw, bh, &marks);
         MaterializeImages();
         const auto tWork = ClockT::now();
         s_pageStage.store("Renderer::Update");
         ViewId preId = 0;
         bool preAgain = false;
-        ultralight::View* pre = UpdatePages(tWork, preId, preAgain);
+        bool backlog = false;
+        ultralight::View* pre = UpdatePages(tWork, preId, preAgain, &backlog);
         const auto tUpdated = ClockT::now();
-        auto packet = std::make_unique<PagePacket>();
+        auto packet = backlog ? nullptr : std::make_unique<PagePacket>();
         bool rendered = false;
         const bool async = s_pageAsync.load();
-        // pageGpu async: with kAsyncBacklogFrames recorded frames waiting (a game thread held far behind), this frame
-        // records nothing more and sends no packet: what changed stays dirty for the next Render and the last packet
-        // stays on screen. Never for a prepaint, whose view must be hidden again after its Render.
-        MgGpuAsyncState recorder{};
-        recorder.size = sizeof(recorder);
-        const bool backlog = async && !pre && s_gpuAsyncState(s_gpu, &recorder) && recorder.framesInFlight >= kAsyncBacklogFrames;
+        // A backlogged frame ran Update but records nothing. Dirty views wait until the next Render.
         s_pageStage.store("Renderer::Render");
         bool anyShown = false;
-        if (backlog) {
-            packet.reset();
-        } else if ((anyShown = AnyViewVisible()) || pre) {
+        if (!backlog && ((anyShown = AnyViewVisible()) || pre)) {
             SampleDrawnViews();
             s_ulRenderer->Render();
             rendered = true;
@@ -10829,7 +10995,7 @@ float4 ps_straight(VSOut i) : SV_Target {
                 PresentedView pv;
                 if (CollectView(*vp, bw, bh, s_pageContext, true, pv)) packet->views.push_back(std::move(pv));
             }
-        } else {
+        } else if (!backlog) {
             // Nothing shown: Render at least once a second all the same (invariant 22), as FrameWork does.
             static ClockT::time_point s_lastIdleRender{};
             if (tUpdated - s_lastIdleRender >= std::chrono::seconds(1)) {
@@ -10861,6 +11027,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         // pageGpu async: the packet names the last frame the recorder queued. Otherwise only Render, the driver's draws
         // and the views' uploads record into the deferred context: a frame without them recorded nothing.
         if (rendered && async) {
+            MgGpuAsyncState recorder{};
             recorder.size = sizeof(recorder);
             if (s_gpuAsyncState(s_gpu, &recorder)) packet->frameId = recorder.lastQueued;
         } else if (rendered) {
@@ -10880,21 +11047,36 @@ float4 ps_straight(VSOut i) : SV_Target {
         const auto tEnd = ClockT::now();
         s_pageStage.store("its memory report");
         TickMemoryReport();
-        if (packet) s_pageHandoff->Push(std::move(packet));
+        if (packet) {
+            packet->recorded = tEnd;
+            s_pageHandoff->Push(std::move(packet));
+        }
         s_pageFrames.fetch_add(1);
         s_pageFrameSinceMs.store(0);
         s_pageStage.store("");
 
         struct Acc {
-            double work = 0, update = 0, render = 0, worst = 0;
+            double work = 0, update = 0, render = 0;
+            PageThread::PagePeak peak;
+            PageThread::WorkPeak workPeak;
+            Input::DispatchCost inputPeak;
             int    frames = 0;
             ClockT::time_point last{};
         };
         static Acc acc;
-        acc.work += MsBetween(t0, tWork);
-        acc.update += MsBetween(tWork, tUpdated);
-        acc.render += MsBetween(tUpdated, tEnd);
-        acc.worst = (std::max)(acc.worst, MsBetween(t0, tEnd));
+        static StageTimings<3> timings;
+        const double work = MsBetween(t0, tWork);
+        const double update = MsBetween(tWork, tUpdated);
+        const double render = MsBetween(tUpdated, tEnd);
+        if (s_devMode.load()) timings.Add({ work, update, render });
+        acc.work += work;
+        acc.update += update;
+        acc.render += render;
+        acc.peak.Observe(work, update, render, preId, backlog);
+        if (marks.dispatch.total > acc.inputPeak.total) acc.inputPeak = marks.dispatch;
+        if (work > acc.workPeak.total)
+            acc.workPeak.Observe(work, MsBetween(t0, marks.setup), MsBetween(t0, marks.loads),
+                                 MsBetween(t0, marks.lifecycle), MsBetween(t0, marks.input), MsBetween(t0, marks.bridge));
         ++acc.frames;
         if (acc.last == ClockT::time_point{}) acc.last = tEnd;
         if (tEnd - acc.last >= std::chrono::seconds(2)) {
@@ -10902,7 +11084,39 @@ float4 ps_straight(VSOut i) : SV_Target {
             SKSE::log::info("Magelight: page thread over {} frames - page work {:.2f}ms, ul.update {:.2f}ms, ul.render "
                             "{:.2f}ms, total avg {:.2f}ms, WORST {:.2f}ms, {:.0f} frames/s",
                             acc.frames, acc.work / n, acc.update / n, acc.render / n,
-                            (acc.work + acc.update + acc.render) / n, acc.worst, n * 1000.0 / MsBetween(acc.last, tEnd));
+                            (acc.work + acc.update + acc.render) / n, acc.peak.total, n * 1000.0 / MsBetween(acc.last, tEnd));
+            // All three costs belong to the same frame. Only report a slow peak once per interval.
+            if (acc.peak.total > 1000.0 / 60.0)
+                SKSE::log::info("Magelight: slowest page frame {:.2f}ms - work {:.2f}ms, update {:.2f}ms, "
+                                "render {:.2f}ms (prepaint view={}, backlog={})",
+                                acc.peak.total, acc.peak.work, acc.peak.update, acc.peak.render,
+                                acc.peak.prepaint, acc.peak.backlog);
+            const auto& w = acc.workPeak;
+            if (w.total >= 8.0)
+                SKSE::log::info("Magelight: slowest page work {:.2f}ms - setup {:.2f}ms, loads {:.2f}ms, "
+                                "lifecycle {:.2f}ms, input {:.2f}ms, bridge {:.2f}ms, images {:.2f}ms",
+                                w.total, w.setup, w.loads, w.lifecycle, w.input, w.bridge, w.images);
+            const auto& i = acc.inputPeak;
+            if (i.total >= 4.0 || (s_devMode.load() && i.total > 0))
+                SKSE::log::info("Magelight: slowest input {:.2f}ms - queue {:.2f}ms (ms/count: moves {:.2f}/{}, "
+                                "{} merged, buttons {:.2f}/{}, scroll {:.2f}/{}, keys {:.2f}/{}, other {:.2f}/{}, "
+                                "including hit tests {:.2f}/{}), editing+IME {:.2f}ms, tooltips {:.2f}ms",
+                                i.total, i.queue, i.moves.ms, i.moves.count, i.merged, i.buttons.ms, i.buttons.count,
+                                i.scroll.ms, i.scroll.count, i.keys.ms, i.keys.count, i.other.ms, i.other.count,
+                                i.hits.ms, i.hits.count, i.edit, i.tips);
+            const auto reportButton = [](const Input::ButtonReport::Sample& b) {
+                SKSE::log::info("Magelight: slow button {} {:.3f}ms - view={}, captured={}, "
+                                "FireMouseEvent {:.3f}ms, outside {:.3f}ms",
+                                b.up ? "up" : "down", b.total, b.view, b.captured, b.fire, b.Outside());
+            };
+            for (unsigned j = 0; j < buttons.count; ++j) reportButton(buttons.slow[j]);
+            if (buttons.overflow) {
+                SKSE::log::info("Magelight: {} additional slow button events, slowest follows", buttons.overflow);
+                reportButton(buttons.overflowPeak);
+            }
+            buttons = {};
+            if (s_devMode.load())
+                SKSE::log::info("Magelight: page {}", timings.Report({ "work", "update", "render" }));
             acc = Acc{};
             acc.last = tEnd;
         }
@@ -11087,7 +11301,14 @@ float4 ps_straight(VSOut i) : SV_Target {
                 stepAside("MagelightGPU.dll");
             else if ((s_gpu = s_gpuCreateAsync(s_device, s_context, s_msaa, &GpuLogBridge)) == nullptr)
                 SKSE::log::warn("Magelight: the async GPU driver could not be made - using a deferred context");
-            else async = true;
+            else {
+                async = true;
+                if (s_gpuAsyncTakePeak) {
+                    MgGpuAsyncPeak initial{};
+                    initial.size = sizeof(initial);
+                    s_gpuAsyncTakePeak(s_gpu, &initial);   // start before the first drain
+                }
+            }
         }
         ID3D11DeviceContext* deferred = nullptr;
         const bool deferredOk = async || (SUCCEEDED(s_device->CreateDeferredContext(0, &deferred)) && deferred);
@@ -11174,6 +11395,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         std::size_t                           drawn = 0;   // views drawn this frame, not held
         bool                                  async = false;
         MgGpuAsyncState                       recorder{};  // pageGpu async: as read before this frame's replay
+        double                                drainMs = 0;
         std::chrono::steady_clock::time_point executed{};  // when the recorded work had run
     };
 
@@ -11216,7 +11438,10 @@ float4 ps_straight(VSOut i) : SV_Target {
             backup.Capture(s_context);
             if (replay) {
                 // The recorded frames in order, within the budget: a frame cut short goes on at the next Present.
-                adopt(s_gpuAsyncDrain(s_gpu, s_asyncBudgetMs, s_asyncBudgetBytes));
+                const auto start = ClockT::now();
+                const auto ran = s_gpuAsyncDrain(s_gpu, s_asyncBudgetMs, s_asyncBudgetBytes);
+                run.drainMs = MsBetween(start, ClockT::now());
+                adopt(ran);
                 newest = s_heldPacket;
             }
             // Each list with the game's whole state saved and put back around it (PageThread::RunRecordedList), and the
@@ -11304,7 +11529,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         std::vector<QueuedQuad> queued;
         const EmitFn emit = MakeEmit(sc, target, queued);
         const auto tPrelude = ClockT::now();
-        const PageFramesRun run =
+        PageFramesRun run =
             RunPageFrames(packets, anyVisible, s_wanted, emit, [&] { EmitCursor(anyVisible, bw, bh, emit); });
         const auto tExecuted = run.executed;
         const std::size_t drawn = run.drawn;   // the cost line's views, as the in-frame line's: drawn this frame, not held
@@ -11316,22 +11541,59 @@ float4 ps_straight(VSOut i) : SV_Target {
         struct Acc {
             double prelude = 0, execute = 0, composite = 0, worst = 0;
             int    frames = 0, withoutNew = 0;
+            double worstDrain = 0;
+            std::uint32_t peakWaiting = 0;
             std::uint64_t pageFramesAtLast = 0;
             ClockT::time_point last{};
         };
         static Acc acc;
+        static StageTimings<3> timings;
+        static StageTimings<1> ages;
+        if (s_devMode.load()) {
+            timings.Add({ MsBetween(t0, tPrelude), MsBetween(tPrelude, tExecuted), MsBetween(tExecuted, tEnd) });
+            if (drawn && s_heldPacket) ages.Add({ MsBetween(s_heldPacket->recorded, tEnd) });
+        }
         acc.prelude += MsBetween(t0, tPrelude);
         acc.execute += MsBetween(tPrelude, tExecuted);
         acc.composite += MsBetween(tExecuted, tEnd);
         acc.worst = (std::max)(acc.worst, MsBetween(t0, tEnd));
         ++acc.frames;
         if (!gotNew) ++acc.withoutNew;
+        if (async) {
+            acc.worstDrain = (std::max)(acc.worstDrain, run.drainMs);
+            acc.peakWaiting = (std::max)(acc.peakWaiting, recorder.framesInFlight);
+        }
         if (acc.last == ClockT::time_point{}) {
             acc.last = tEnd;
             acc.pageFramesAtLast = s_pageFrames.load();
         }
         if (tEnd - acc.last >= std::chrono::seconds(2)) {
             const double n = static_cast<double>(acc.frames);
+            if (s_devMode.load()) {
+                SKSE::log::info("Magelight: Present {} {}", timings.Report({ "prelude", "execute", "composite" }),
+                                ages.Report({ "packet-age" }));
+                if (async && !s_gpuAsyncTakePeak && s_gpuAsyncProfile) {
+                    static bool started = false;
+                    std::uint64_t bytes = 0;
+                    const double peak = s_gpuAsyncProfile(s_gpu, &bytes);
+                    if (started)
+                        SKSE::log::info("Magelight: slowest async operation {:.3f}ms ({} upload bytes)", peak, bytes);
+                    started = true;
+                }
+            }
+            if (async && s_gpuAsyncTakePeak) {
+                MgGpuAsyncPeak peak{};
+                peak.size = sizeof(peak);
+                // Independent maxima in the interval. A slow Present can also be outside the drain.
+                if (s_gpuAsyncTakePeak(s_gpu, &peak) &&
+                    (s_devMode.load() || acc.worstDrain >= 1.5 || acc.worst >= 4.0 || acc.peakWaiting >= 4))
+                    SKSE::log::info("Magelight: async replay peaks - drain {:.3f}ms, {} frames before replay, "
+                                    "slowest operation {} {:.3f}ms ({} upload bytes, {} commands)",
+                                    acc.worstDrain, acc.peakWaiting, peak.operation ? peak.operation : "none",
+                                    peak.ms, peak.uploadBytes, peak.commands);
+            }
+            // Sample once after replay for the log. The earlier snapshot decides whether to drain.
+            if (async) s_gpuAsyncState(s_gpu, &run.recorder);
             const std::uint64_t pageFrames = s_pageFrames.load();
             SKSE::log::info("Magelight: present cost over {} frames - prelude {:.2f}ms, execute {:.2f}ms, composite "
                             "{:.2f}ms, total avg {:.2f}ms, WORST {:.2f}ms (uiMode={}, views={}, page thread: {} frames, "
@@ -11980,6 +12242,34 @@ float4 ps_straight(VSOut i) : SV_Target {
 
     // ── Hook install (game thread, kDataLoaded) ─────────────────────────────
 
+    // Before the Present hook exists, so no frame reads the thread while it changes. The engine's answer is
+    // Main::threadID (0x28 flat, 0x20 VR: VR's Main has one event-sink base fewer); the window's answer is the thread
+    // that created the swapchain's window. Both name the thread that runs the game's main loop.
+    static void ResolveMainThread(IDXGISwapChain* sc)
+    {
+        const DWORD load = s_mainThreadId.load();
+        DWORD engine = 0;
+        if (auto* main = RE::Main::GetSingleton()) engine = REL::RelocateMember<std::uint32_t>(main, 0x28, 0x20);
+        DWORD window = 0;
+        DXGI_SWAP_CHAIN_DESC desc{};
+        if (SUCCEEDED(sc->GetDesc(&desc)) && desc.OutputWindow) window = GetWindowThreadProcessId(desc.OutputWindow, nullptr);
+        switch (MainThread::Decide(load, engine, window)) {
+        case MainThread::Verdict::kAdopt:
+            s_mainThreadId.store(engine);
+            SKSE::log::warn("Magelight: main thread is {}, not {} (the thread the plugin was loaded on): the engine "
+                            "and the game window both name it", engine, load);
+            break;
+        case MainThread::Verdict::kDisagree:
+            SKSE::log::info("Magelight: main thread kept at {} (the load thread); the engine names {}, the game "
+                            "window {}", load, engine, window);
+            break;
+        case MainThread::Verdict::kKeep:
+            if (engine == 0 || window == 0)
+                SKSE::log::info("Magelight: main thread kept at {} (engine {}, window {})", load, engine, window);
+            break;
+        }
+    }
+
     void InstallHook()
     {
         bool expected = false;
@@ -11996,6 +12286,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             SKSE::log::error("Magelight: no swapchain — hook not installed");
             return;
         }
+        ResolveMainThread(sc);
 
         void** vtbl = *reinterpret_cast<void***>(sc);
         constexpr int kPresentSlot = 8;
@@ -12173,67 +12464,61 @@ float4 ps_straight(VSOut i) : SV_Target {
     // pixels) and mouse ButtonEvents map to synthetic WM_* entries in the same
     // queue the render thread already drains.
 
-    // Cursor position source. MenuCursor is authoritative while the engine
-    // drives it — but the engine stops updating it whenever a foreign engine
-    // menu without kDontHideCursorWhenTopmost is topmost (SA's item-carrier
-    // IMenu during the live mirror: field report 2026-09-01, cursor frozen on
-    // the Outfits page). The device deltas keep arriving at the input sink
-    // regardless, so: learn the engine's delta→pixel scale while MenuCursor
-    // moves, detect a stall (deltas without movement), and integrate the raw
-    // deltas ourselves until MenuCursor moves again. Input-sink thread only.
-    static int   s_ownCursorX = 0, s_ownCursorY = 0;
-    static int   s_lastMenuX = INT_MIN, s_lastMenuY = INT_MIN;
-    static int   s_stallEvents = 0;
-    static bool  s_integrating = false;
-    static float s_deltaScale = 1.0f;                 // engine px per raw count, learned
+    // Cursor position source (CursorScaleCore.h). MenuCursor is authoritative while the engine drives it, but the
+    // engine stops updating it whenever a foreign engine menu without kDontHideCursorWhenTopmost is topmost (an
+    // item-carrier IMenu, the RaceSex Menu under a page). The device deltas keep arriving at the input sink
+    // regardless, so the host learns the engine's delta-to-pixel scale while MenuCursor moves, detects a stall
+    // (deltas without movement), and integrates the raw deltas itself until MenuCursor moves again.
+    // Input-sink thread only.
+    static CursorScale::Tracker s_cursorTrack;
+    static bool                 s_cursorHeld = false;         // a page held the mouse at the last input batch
+
+    static bool MenuCursorPos(int& mx, int& my)
+    {
+        auto* mc = RE::MenuCursor::GetSingleton();
+        if (!mc) return false;
+        const auto& rd = mc->GetRuntimeData();
+        mx = static_cast<int>(rd.cursorPosX);
+        my = static_cast<int>(rd.cursorPosY);
+        return true;
+    }
 
     static LPARAM PackCursorPos(int dx = 0, int dy = 0)
     {
         int mx = 0, my = 0;
-        if (auto* mc = RE::MenuCursor::GetSingleton()) {
-            const auto& rd = mc->GetRuntimeData();
-            mx = static_cast<int>(rd.cursorPosX);
-            my = static_cast<int>(rd.cursorPosY);
-        }
-        const bool menuMoved = (mx != s_lastMenuX || my != s_lastMenuY);
-        if (menuMoved) {
-            // Learn the scale from real movement (both axes, EMA, clamped).
-            if (s_lastMenuX != INT_MIN && (dx != 0 || dy != 0)) {
-                const float rawLen  = std::sqrt(static_cast<float>(dx * dx + dy * dy));
-                const float menuLen = std::sqrt(static_cast<float>(
-                    (mx - s_lastMenuX) * (mx - s_lastMenuX) + (my - s_lastMenuY) * (my - s_lastMenuY)));
-                if (rawLen > 0.0f && menuLen > 0.0f) {
-                    const float r = std::clamp(menuLen / rawLen, 0.1f, 10.0f);
-                    s_deltaScale = 0.85f * s_deltaScale + 0.15f * r;
-                }
-            }
-            s_lastMenuX = mx;
-            s_lastMenuY = my;
-            s_stallEvents = 0;
-            if (s_integrating) {
-                s_integrating = false;
-                SKSE::log::info("Magelight: MenuCursor moving again — engine cursor authoritative");
-            }
-            s_ownCursorX = mx;
-            s_ownCursorY = my;
-        } else if (dx != 0 || dy != 0) {
-            if (!s_integrating && ++s_stallEvents >= 12) {
-                s_integrating = true;
-                SKSE::log::info("Magelight: MenuCursor stalled under mouse input — integrating raw deltas (scale {:.2f})",
-                    s_deltaScale);
-            }
-            if (s_integrating) {
-                const int bw = s_backbufferW.load(), bh = s_backbufferH.load();
-                s_ownCursorX = std::clamp(s_ownCursorX + static_cast<int>(std::lround(dx * s_deltaScale)),
-                                          0, std::max(0, bw - 1));
-                s_ownCursorY = std::clamp(s_ownCursorY + static_cast<int>(std::lround(dy * s_deltaScale)),
-                                          0, std::max(0, bh - 1));
-            }
+        MenuCursorPos(mx, my);
+        const float fixed = s_cursorScaleCfg.load();
+        switch (CursorScale::Step(s_cursorTrack, mx, my, dx, dy, s_backbufferW.load(), s_backbufferH.load(), fixed)) {
+        case CursorScale::Edge::Moving:
+            SKSE::log::info("Magelight: MenuCursor moving again — engine cursor authoritative");
+            break;
+        case CursorScale::Edge::Stalled:
+            SKSE::log::info("Magelight: MenuCursor stalled under mouse input — integrating raw deltas (scale {:.2f}{})",
+                CursorScale::InUse(s_cursorTrack, fixed), fixed > 0.0f ? ", set by cursorScale" : "");
+            break;
+        default:
+            break;
         }
         // Mirror for the render thread's own cursor sprite.
-        s_cursorPosX.store(s_ownCursorX);
-        s_cursorPosY.store(s_ownCursorY);
-        return MAKELPARAM(static_cast<WORD>(s_ownCursorX), static_cast<WORD>(s_ownCursorY));
+        s_cursorPosX.store(s_cursorTrack.ownX);
+        s_cursorPosY.store(s_cursorTrack.ownY);
+        return MAKELPARAM(static_cast<WORD>(s_cursorTrack.ownX), static_cast<WORD>(s_cursorTrack.ownY));
+    }
+
+    // InputSink's batch: when a page takes the mouse or gives it back, the game's cursor's next movement is no sample
+    // (CursorScale::Forget), or a distance it travelled with no mouse event seen would be read as one event's.
+    static void NoteCursorHolder(bool held)
+    {
+        if (held != s_cursorHeld) CursorScale::Forget(s_cursorTrack);
+        s_cursorHeld = held;
+    }
+
+    // A mouse movement while no page holds the mouse: the game's own menus teach the scale (CursorScale::Observe).
+    static void ObserveMenuCursor(int dx, int dy)
+    {
+        int mx = 0, my = 0;
+        if (MenuCursorPos(mx, my))
+            CursorScale::Observe(s_cursorTrack, mx, my, dx, dy, s_backbufferW.load(), s_backbufferH.load());
     }
 
     // ── Gamepad layer (1.6.0, GamepadCore.h) ─────────────────────────────────
@@ -12470,6 +12755,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             GameTask::Scope pumpScope;   // posts from here go through the pump (MagelightGameTask.h)
             if (!a_events) return RE::BSEventNotifyControl::kContinue;
             const bool focused = s_focused.load() && !s_renderDead.load();
+            NoteCursorHolder(focused && !VR::IsLive());
             // While UI mode is on, keyboard button events END here: the page
             // already received the key through the window proc, and every
             // sink registered after ours (other mods' hotkeys) would
@@ -12625,6 +12911,8 @@ float4 ps_straight(VSOut i) : SV_Target {
                     const auto* mm = e->AsMouseMoveEvent();
                     QueueInput(WM_MOUSEMOVE, 0,
                         PackCursorPos(mm ? mm->mouseInputX : 0, mm ? mm->mouseInputY : 0));
+                } else if (!focused && type == RE::INPUT_EVENT_TYPE::kMouseMove && !VR::IsLive()) {
+                    if (const auto* mm = e->AsMouseMoveEvent()) ObserveMenuCursor(mm->mouseInputX, mm->mouseInputY);
                 } else if (type == RE::INPUT_EVENT_TYPE::kThumbstick) {
                     if (const auto* ts = e->AsThumbstickEvent()) {
                         const int dev = static_cast<int>(ts->GetDevice());
@@ -13045,7 +13333,7 @@ float4 ps_straight(VSOut i) : SV_Target {
             mgr->AddEventSink(InputSink::GetSingleton());
             mgr->PrependEventSink(GamepadSink::GetSingleton());   // ahead of MenuControls and PlayerControls
             s_registered = true;
-            SKSE::log::info("Magelight: input sink registered (Page Up toggles UI mode)");
+            SKSE::log::info("Magelight: input sink registered");
         }
         if (auto* ui = RE::UI::GetSingleton()) {
             ui->AddEventSink(MenuSink::GetSingleton());
@@ -13767,6 +14055,12 @@ float4 ps_straight(VSOut i) : SV_Target {
         return v && v->mainMenu && !v->destroyPending;
     }
 
+    bool ReadFoldersUsable()
+    {
+        EnsureHostSettings();
+        return Files::Enabled();
+    }
+
     bool ListChordUsable()
     {
         EnsureHostSettings();   // a plugin can ask from its own kDataLoaded, before Magelight's reads them
@@ -14038,18 +14332,18 @@ float4 ps_straight(VSOut i) : SV_Target {
             }
             f << "IMGSRC-V1\n" << n;
         }
-        srv->AddRef();
         auto im = std::make_unique<MlImage>();
         im->id = s_nextImageId.fetch_add(1);
         im->name = n;
         im->w = width;
         im->h = height;
         im->srv = srv;
-        im->url = PathToFileUrl(file);
+        auto url = PathToFileUrl(file);
         const ImageId id = im->id;
         {
             std::lock_guard<PageThread::OwnedMutex> lk(s_imagesMutex);
-            s_images.push_back(std::move(im));
+            s_imageUrls.emplace(id, std::move(url));
+            s_images.emplace(id, std::move(im));
         }
         SKSE::log::info("Magelight: image '{}' queued as image {} ({}x{})", n, id, width, height);
         return id;
@@ -14060,9 +14354,7 @@ float4 ps_straight(VSOut i) : SV_Target {
         if (!srv) return;
         std::lock_guard<PageThread::OwnedMutex> lk(s_imagesMutex);
         MlImage* im = FindImageLocked(image);
-        if (!im || im->removed) return;
-        srv->AddRef();
-        if (im->pendingSrv) im->pendingSrv->Release();
+        if (!im) return;
         im->pendingSrv = srv;
     }
 
@@ -14081,8 +14373,8 @@ float4 ps_straight(VSOut i) : SV_Target {
     const char* ImageUrl(ImageId image)
     {
         std::lock_guard<PageThread::OwnedMutex> lk(s_imagesMutex);
-        MlImage* im = FindImageLocked(image);
-        return im ? im->url.c_str() : "";
+        const auto it = s_imageUrls.find(image);
+        return it != s_imageUrls.end() ? it->second.c_str() : "";
     }
 
 }  // namespace Magelight

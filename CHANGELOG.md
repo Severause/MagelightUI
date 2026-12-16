@@ -13,6 +13,8 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 
 | Added | Gate | Feature |
 |---|---|---|
+| 1.12.1 | 11201 | *magelight.replayLatest(channel, on)* for state updates, bounded pre-mount replay and independent file replies |
+| 1.12.0 | 11200 | Reading files: a manifest's `"readFolders"` names folders inside Data that its pages list and read with `magelight.files` (`list`, `stat`, `read` as text or base64; promises; read-only, 8 MB a read, 4096 entries a listing); `Magelight.json` `"readFolders"` (`false`, or `{ "deny": [modId] }`); `QueryCapability("readFolders")`; SDK `host.files` and the mock's `files` |
 | 1.11.1 | 11101 | Main-menu pages draw in the game's UI pass (`MagelightOverlay` / end-of-frame fallback) behind swapchain wrappers, Streamline and upscalers instead of bypassing to `Present` |
 | 1.11.0 | 11100 | The mod list: a manifest view's `"launcher"` (`true`, or `{ "title", "icon" }`) lists it in a page of the host's own that the toggle key opens while no page holds UI mode; a pick opens the view as its hotkey would; `Magelight.json` `"launcher"` (`enabled`, `hide`); `QueryCapability("launcher")` (0 when the list is off or nothing opens it). `SetViewLauncherEntry(view, desc)` lists a view a plugin created, opened by the host or by the plugin's own `open` callback; Papyrus `SetLauncherEntry` / `ClearLauncherEntry` and the `Magelight_LauncherOpen` ModEvent do the same for a script. `Magelight.json` `launcher.vrChord` / `launcher.padChord` open the list from a VR controller or a gamepad; over the main menu the list shows main-menu pages. A manifest whose `modId` is `Magelight`, the host's own, is refused |
 | 1.10.1 | — | `ModHandle` and `ViewHandle` in `MagelightUI_API.h`: other names for `ModId` and `ViewId` (the header only: no `minHost` needed) |
@@ -77,11 +79,118 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 | 0.11.0 | — | Sessions / manifest docs |
 | 0.10.0 | — | API v4 (`MagelightApi4`): per-mod registration, texture images, UI mode, events |
 
+## 1.12.5 - 2026-12-16
+
+The first release since 1.11.0. It also carries the 1.11.1 to 1.12.4 entries below, which were not released
+on their own; a host at 1.12.5 passes every gate they list.
+
+- Slow button presses and releases now report the receiving view ID, whether the
+  pointer was captured, and time inside and outside Ultralight's `FireMouseEvent`.
+  The page thread batches these measurements with its existing two-second report.
+
+## 1.12.4 - Unreleased
+
+- The page thread breaks down slow input by event type, hit testing, editing and tooltips.
+  Reports count consecutive moves already merged by the queue. Pointer routing is unchanged.
+- Async replay reports peak drain time, queue depth before replay and the slowest operation,
+  including its name, upload bytes and draw command count. The replay budget is unchanged.
+
+## 1.12.3 - Unreleased
+
+- The staggered loader reserves up to three slots for hidden pages awaiting DOM ready. A slot
+  expires after two seconds so a missing callback cannot hold up the queue indefinitely.
+  Opening a page still bypasses the queue. Large batches may take longer to finish.
+- The page thread reports the slowest setup, load, lifecycle, input, bridge and image work
+  together for the frame with the highest pre-update cost in each interval above 8 ms.
+- Prepaint timing and behavior are unchanged.
+
+## 1.12.2 - Unreleased
+
+- After the first second of staggered loading, Skyrim starts at most two hidden pages per frame.
+  Large batches can take longer to reach DOM ready. Showing a page still skips the queue.
+- The log breaks down the slowest page frame in each two-second interval if it exceeds 16.67 ms.
+- Process-wide first-chance exceptions get one entry per captured stack. Application-defined
+  codes appear as warnings. Stall reports include the gap and group stack details by thread.
+
+## 1.12.1 - Unreleased
+
+- Skyrim passes messages to JavaScript as strings. Large file replies avoid generating and evaluating a script.
+- File responses have their own queue for each document. They survive an ordinary message burst and expire with
+  the document. A full request or reply budget rejects the request with `busy`.
+- The page core and SDK mock retain up to 256 messages or 4 MiB of UTF-16 channel and payload text per document
+  before subscription. Use `magelight.replayLatest('stats')` for state that supersedes older updates.
+- After the caller detaches a texture image, unregistering it retires its GPU resources and preserves the URL.
+  Hidden prepaints wait while the async recorder is full.
+- Developer mode logs stage percentiles, packet age, UI-pass cost and the slowest async replay operation.
+  The existing async backlog reading now follows replay.
+
+## 1.12.0 - Unreleased
+
+### What players notice
+
+- **Index controllers: the grip is a squeeze.** Resting your fingers on an Index controller's handle no longer
+  counts as the grip, so a page is no longer grabbed or recentred when you only shift your hand, and a grip chord
+  needs a real squeeze. With bindings that put the grip's pull on its axis (VRIK's Index bindings do), Magelight
+  read that finger-contact value as the grip. Other controllers are unchanged. `Magelight.json`
+  `"vr": { "gripAxis": true }` brings the old reading back, `false` ignores the axis on every controller, and
+  `Magelight.log` says which each hand uses (`controller type`).
+- **Mods that read files.** A page-only mod can now read files from folders its manifest names, without a program of
+  its own running beside the game. `Magelight.log` names each folder a mod reads at load.
+  `Magelight.json` `"readFolders": false` turns this off for every mod, `"readFolders": { "deny": ["ModId"] }` for
+  the mods named.
+
+### For mod authors
+
+- **Manifest `"readFolders"`**: folders inside `Data` the mod's pages may read, e.g.
+  `["SKSE/Plugins/MyTool/data"]`. Pages call `magelight.files.list(path)`, `.stat(path)` and
+  `.read(path, { as: 'text' | 'base64' })`, each a promise; a refusal rejects with an `Error` whose `code` says why.
+  Read-only; paths stay inside the named folders (no `..`, drives, streams or device names, and no folder link
+  below a named folder); `Data` itself, `SKSE` and `SKSE/Plugins` are too wide to name; 8 MB a read, 4096 entries
+  a listing, 16 requests waiting per view; the reads run on a thread of their own. On the Cyberpunk host
+  `magelight.files` rejects `unavailable`; a host older than 1.12.0 has no `magelight.files` at all. SDK: `host.files`, the `FilesHelper` / `FileEntry` / `FileStat` types, and
+  `installMock({ files })`. See `docs/MANIFEST.md`, "Reading files".
+- Offline gate: `tools/readfolder-test` (`src/ReadFolderCore.h`: the path rules, which folder a request reads, the
+  deny list, base64); `tools/pagecore-test` checks the `files` part.
+
 ## 1.11.1 - Unreleased
+
+### What players notice
+
+- **Pages open on setups that load SKSE plugins on a thread of their own.** Magelight starts its pages only on the
+  game's main thread, which it took to be the thread SKSE loaded it on. Where a plugin loader runs on a short-lived
+  thread instead, no page ever opened: every view was refused with `renderer not initialised yet (world not ready)`.
+  Magelight now asks the game which thread is its main one, and moves to it when the engine and the game window both
+  name the same thread. `Magelight.log` names the threads when they differ, and says so when in-game frames never
+  reach the main thread.
+- **The log names the toggle key you set.** `Magelight.log` said `Page Up toggles UI mode` whatever `toggleKey` held,
+  so a working rebind looked as if it had been ignored. It now says `toggle key F6 (scancode 64)` once
+  `Magelight.json` has been read, or the default when there is no file.
+- **The cursor keeps its speed over a page that shares the mouse with a game menu.** Over a page that sits on a game
+  menu (a RaceMenu interface, for one), the cursor Magelight draws got faster every time the page handed the mouse
+  to that menu and took it back, until it was too fast to use. It now moves at the same speed every time: the
+  game's own, which Magelight also learns while you move the cursor in the game's menus, so such a page no longer
+  starts with a slow cursor once you have used one.
+- **`Magelight.json` `"cursorScale"`** sets that speed yourself (0.1 to 10, larger is faster; `0`, the default,
+  uses the learned one). It applies while Magelight moves the cursor itself, which the log reports as
+  `MenuCursor stalled under mouse input`.
+- **Typing with an IME no longer leaves parts of a page deaf to the mouse.** After a composition (Chinese, Japanese
+  or Korean input), layers a page had marked click-through caught the mouse and blocked whatever lay under them:
+  no hover, click or wheel there until the page reloaded. Each composition left one more style sheet behind that
+  forced `pointer-events: auto` on every element. Found and fixed by simonlsp.
+
+### How it works
+
+- The learned cursor scale took the distance the game's cursor travelled while no page held the mouse as one mouse
+  event's movement, which hit the 10x cap and was blended in at every return to UI mode (1.00, 2.35, 3.50, 4.47
+  ...). The host now follows the game's cursor in the game's own menus too, and learns there. The first movement
+  after a page takes the mouse or gives it back is no sample, and neither is one outside 0.1 to 10 pixels per
+  count, one that ended on the picture's border, or one with an axis the edge held still. A takeover stands when
+  the mouse changes hands with the game's cursor still stopped. The rule is `src/CursorScaleCore.h`, with
+  `tools/cursorscale-test`.
 
 ### Fixed
 
-- **Main-menu pages now show behind swapchain wrappers, Streamline, and upscalers (Theo's Render Pipeline, Community Shaders Streamline / DLSS-G, Skyrim Upscaler).** Previously, `ChooseCompositeTarget` and `SyncOverlayMenu` bypassed the `MagelightOverlay` UI-pass carrier and end-of-frame fallback while the Main Menu was open, forcing main-menu pages to draw onto `IDXGISwapChain::GetBuffer(0)` at `Present`. Render pipelines that composite the game's UI pass separately (such as Theo's Render Pipeline's dedicated native UI texture, or Streamline frame generation) discarded those `Present`-time draws, leaving main-menu pages invisible even though in-game pages drew normally. Main-menu pages now follow the same UI-pass / end-of-frame composite path as in-game pages; if the page thread is refused at the Main Menu, the fallback task hides `MagelightOverlay` alongside ending UI mode.
+- **Main-menu pages now show on render pipelines that draw the game's UI on a target of their own (Theo's Render Pipeline).** Main-menu pages were drawn at `Present`, after the game's UI pass, and such a pipeline discards what is drawn there: a main-menu page stayed invisible while every in-game page showed. Main-menu pages now draw as in-game pages do: in the game's UI pass (the `MagelightOverlay` carrier, or the end-of-frame fallback behind a wrapper) wherever in-game pages draw there, and at `Present` on a plain swapchain. If the page thread is refused at the main menu, the carrier is hidden when UI mode ends. Contributed by heathbrownkeyworks.
 
 ## 1.11.0 - 2026-12-05
 

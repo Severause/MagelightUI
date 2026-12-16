@@ -12,6 +12,7 @@
 #include "PolledKeysCore.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -201,5 +202,10 @@ namespace Magelight::Api4 {
                                ModId* outMod, bool* outJoined = nullptr);
     // Whether SetNetworkPolicy has been called for the mod.
     bool NetworkPolicyChosen(ModId mod);
+    // 1.12.0 (ReadFolderCore.h): the folders, relative to Data and cleaned, a manifest's "readFolders" gave the mod.
+    void SetReadFolders(ModId mod, std::vector<std::filesystem::path> folders);
+    // The read folders of the view's mod and its slug. False when the view is gone or its mod declared none. Any
+    // thread.
+    bool ReadFoldersOfView(ViewId view, std::string& modId, std::vector<std::filesystem::path>& folders);
 
 }  // namespace Magelight::Api4

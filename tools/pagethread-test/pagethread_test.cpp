@@ -151,6 +151,67 @@ static bool ReachesGuard(void (*fn)(const char*))
 
 int main()
 {
+    // Hidden starts are paced on both frame paths. Replay the 17-view tail seen at 1112 ms.
+    Check(HiddenLoadLimit(999, 99, false, 1, 8, false) == 0, "load: wait for DOM ready");
+    Check(HiddenLoadLimit(999, 99, true, 8, 8, false) == 0, "load: wait at the update budget");
+    Check(HiddenLoadLimit(999, 99, true, 7, 8, false) == 1, "load: one settled page under budget");
+    Check(HiddenLoadLimit(999, 100, false, 20, 8, false) == 1, "load: progress after 100 ms");
+    Check(HiddenLoadLimit(1000, 20, true, 7, 8, false) == 2, "load: a settled frame can catch up");
+    Check(HiddenLoadLimit(1112, 20, false, 1, 8, false) == 1, "load: no pair until settled");
+    Check(HiddenLoadLimit(1112, 20, true, 131, 8, false) == 1, "load: no pair after a costly update");
+    Check(HiddenLoadLimit(1112, 100, true, 1, 8, true) == 0, "load: show takes priority even in catch-up");
+    Check(HiddenLoadLimit(1112, 100, true, 1, 8, false, 2) == 1, "load: a pair cannot exceed the available slots");
+    Check(HiddenLoadLimit(1112, 100, true, 1, 8, false, 3) == 0, "load: catch-up respects pending pages");
+    Check(HiddenLoadLimit(800, 500, false, 40, 8, false, 3) == 0, "load: 100 ms fallback respects pending pages");
+    {
+        int expired = 0;
+        const auto t = Clock::time_point{};
+        HiddenInit a, b;
+        Check(!a.Pending(t, expired), "load: a new view takes no slot");
+        a.Start(t);
+        b.Start(t + std::chrono::milliseconds(500));
+        Check(a.Pending(t + std::chrono::milliseconds(1999), expired), "load: an earlier page can still be pending");
+        b.Finish();
+        Check(!b.Pending(t + std::chrono::milliseconds(750), expired) && expired == 0,
+              "load: DOM ready, failure or release returns a slot immediately");
+        Check(!a.Pending(t + std::chrono::seconds(2), expired) && expired == 1,
+              "load: timeout frees a slot even without DOM ready");
+        Check(!a.Pending(t + std::chrono::seconds(3), expired) && expired == 1, "load: timeout is counted only once");
+        a.Start(t + std::chrono::seconds(3));
+        Check(a.Pending(t + std::chrono::seconds(4), expired), "load: a rebuilt view has its own deadline");
+    }
+    {
+        WorkPeak work;
+        work.Observe(52, 1, 3, 7, 9, 51);
+        work.Observe(18, 1, 2, 3, 15, 16);
+        Check(work.total == 52 && work.setup == 1 && work.loads == 2 && work.lifecycle == 4 &&
+              work.input == 2 && work.bridge == 42 && work.images == 1, "work: stages belong to the same slow sample");
+        work.Observe(60, 1, 1, 1, 60, 60);
+        Check(work.input == 59 && work.bridge == 0 && work.images == 0, "work: replace the sample, including zeros");
+        work = {};
+        Check(work.total == 0 && work.input == 0, "work: interval reset clears timings");
+    }
+    {
+        int pending = 17, frames = 0;
+        while (pending > 0 && frames < 18) {
+            const int limit = HiddenLoadLimit(1112 + frames * 20, 20, true, frames == 0 ? 131 : 1, 8, false);
+            pending -= (std::min)(pending, limit);
+            ++frames;
+        }
+        Check(pending == 0 && frames == 9, "load: the 17-view tail drains in nine frames with cheap follow-ups");
+    }
+    {
+        PagePeak peak;
+        peak.Observe(3, 1, 25, 26, false);
+        peak.Observe(8, 4, 2, 0, true);
+        Check(peak.total == 29 && peak.work == 3 && peak.update == 1 && peak.render == 25 &&
+              peak.prepaint == 26 && !peak.backlog, "peak: costs and prepaint belong to one frame");
+        peak.Observe(1, 60, 0, 0, true);
+        Check(peak.total == 61 && !peak.prepaint && peak.backlog, "peak: a larger sample replaces all fields");
+        peak = {};
+        Check(peak.total == 0 && !peak.backlog, "peak: no stale sample in the next interval");
+    }
+
     // ---- CxxThrow ----------------------------------------------------------------------------------------------------
     void (*volatile fn)(const char*) = &ThrowsRuntime;
     Check(!ReachesGuard(fn), "throw: a std::exception stops at the call");

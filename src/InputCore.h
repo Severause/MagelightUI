@@ -462,6 +462,57 @@ namespace Magelight::Input {
     // lost focus). Dropping those once the queue filled left a page that came back holding a press, a modifier and key
     // focus outside UI mode. tailIsMoveOfSource: the last message queued is a WM_MOUSEMOVE of this message's source.
     inline constexpr std::size_t kQueueSoftCap = 512, kQueueHardCap = 4096;
+    // One reporting interval. Keep the first few slow deliveries and the worst of any overflow.
+    // Only the view ID survives dispatch. A page may destroy its view from an event handler.
+    struct ButtonReport {
+        struct Sample {
+            std::uint64_t view = 0;
+            bool up = false, captured = false;
+            double fire = 0, total = 0;
+            double Outside() const { return total > fire ? total - fire : 0; }
+        };
+        static constexpr unsigned capacity = 8;
+        Sample slow[capacity]{}, overflowPeak{};
+        unsigned count = 0, overflow = 0;
+
+        void Observe(Sample event, double elapsed)
+        {
+            if (!event.view || elapsed < 4.0) return;
+            event.total = elapsed;
+            if (count < capacity) slow[count++] = event;
+            else {
+                ++overflow;
+                if (elapsed > overflowPeak.total) overflowPeak = event;
+            }
+        }
+    };
+
+    // One page frame, no payloads. Hit testing is nested in pointer dispatch.
+    struct DispatchCost {
+        struct Bucket {
+            double ms = 0;
+            unsigned count = 0;
+            void Add(double elapsed) { ms += elapsed; ++count; }
+        };
+        Bucket moves, buttons, scroll, keys, other, hits;
+        unsigned merged = 0;
+        double total = 0, queue = 0, edit = 0, tips = 0;
+
+        void Event(UINT msg, double elapsed)
+        {
+            switch (msg) {
+            case WM_MOUSEMOVE: moves.Add(elapsed); break;
+            case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_LBUTTONUP:
+            case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_MBUTTONDOWN: case WM_MBUTTONUP:
+            case WM_XBUTTONDOWN: case WM_XBUTTONUP: buttons.Add(elapsed); break;
+            case WM_MOUSEWHEEL: scroll.Add(elapsed); break;
+            case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: case WM_CHAR:
+                keys.Add(elapsed); break;
+            default: other.Add(elapsed); break;
+            }
+        }
+    };
+
     enum class QueueStep { Append, ReplaceTail, Drop };
     inline QueueStep QueueRule(std::size_t queued, bool tailIsMoveOfSource, UINT msg, bool marker)
     {

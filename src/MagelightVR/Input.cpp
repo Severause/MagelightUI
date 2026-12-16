@@ -39,7 +39,12 @@ namespace Magelight::VR {
         using K = RE::BSOpenVRControllerDevice::Keys;
         HandInput& hi = s_hands[h];
         constexpr float kPressLevel = 0.5f;   // analog axes: half travel = pressed
-        const bool down = value > kPressLevel;
+        bool down = value > kPressLevel;
+        if (code == K::kGrip || code == K::kGripAlt) {
+            // The button and the axis report apart, and on an Index only the button is the grip (VRGripCore.h).
+            (code == K::kGrip ? hi.gripButtonDown : hi.gripAxisDown) = down;
+            down = VRGrip::Held(hi.gripButtonDown, hi.gripAxisDown ? 1.0f : 0.0f, s_gripAxisCounts[h].load());
+        }
         // HeldButtonsNow's engine half: kHeldButtons index 0 grip, 1 trigger, 2 B/Y.
         const int held = code == K::kTrigger ? 1 : (code == K::kGrip || code == K::kGripAlt) ? 0 : code == K::kBY ? 2 : -1;
         if (held >= 0) {
@@ -81,8 +86,9 @@ namespace Magelight::VR {
             if (idx == vr::k_unTrackedDeviceIndexInvalid || idx >= vr::k_unMaxTrackedDeviceCount) continue;
             vr::VRControllerState_t st{};
             if (!s_system->GetControllerState(idx, &st, sizeof(st))) continue;
+            const bool gripAxis = GripAxisCounts(hand, idx);
             for (std::size_t i = 0; i < std::size(kHeldButtons); ++i)
-                if (ButtonHeld(st, kHeldButtons[i])) mask |= 1u << (hand * 6 + i);
+                if (ButtonHeld(st, kHeldButtons[i], gripAxis)) mask |= 1u << (hand * 6 + i);
         }
         return mask;
     }

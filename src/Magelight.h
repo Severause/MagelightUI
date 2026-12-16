@@ -15,14 +15,10 @@ struct ID3D11ShaderResourceView;
 // device through the GPU driver DLL (CPU-surface fallback), view
 // registry + compositor, input routing, cursor, texture images, host events.
 //
-// Threading model (the load-bearing decision): ALL Ultralight objects are
-// created and used on ONE thread — the game's main thread, which is also the
-// in-game present thread — from inside the Present hook. Every listener
-// callback fires there. The game thread owns UI-mode entry/exit (engine
-// menu, cursor, control suspension), the multicast exit callbacks and v4
-// GameThread event delivery. Public API functions may be called from any
-// thread: they mutate registries under their mutex and leave intents the
-// render thread applies next frame.
+// One render thread owns Ultralight and runs page listeners. On flat Skyrim this is normally
+// Magelight's page thread. VR and the fallback path use the main thread inside Present.
+// UI-mode transitions belong to the game thread. Public calls from other threads queue
+// intents under the registry locks. See api/MagelightUI_API.h for the callback contract.
 //
 // See README.md / CLAUDE.md for the architecture and invariants.
 
@@ -383,6 +379,9 @@ namespace Magelight {
     // 1.11.0: Magelight.json gave the mod list a chord this runtime reads (launcher.vrChord on VR, launcher.padChord
     // with the gamepad layer on). Any thread.
     bool ListChordUsable();
+    // QueryCapability("readFolders"): page reads are on in Magelight.json (read first when a plugin asks before
+    // Magelight's kDataLoaded). Any thread.
+    bool ReadFoldersUsable();
     // 1.10.0: the view loads ahead of the world and draws on loading screens (LoadingScreenFrame). false: the view is
     // gone or an inspector. Any thread.
     bool SetViewLoadingScreen(ViewId view, bool on);

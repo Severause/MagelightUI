@@ -692,7 +692,10 @@ namespace MAGELIGHT_API {
                                                             // the mod list, manifest "launcher" and
                                                             // SetViewLauncherEntry; 0 when
                                                             // Magelight.json turned the list off, or
-                                                            // left nothing that opens it). The
+                                                            // left nothing that opens it), "readFolders"
+                                                            // (1.12.0: magelight.files over a manifest's
+                                                            // "readFolders"; 0 when Magelight.json turned
+                                                            // page reads off). The
                                                             // page-injected window.__MAGELIGHT__.capabilities
                                                             // (SDK: host.can) and the SDK mock carry this same
                                                             // set under the camelCase spellings shown (the page

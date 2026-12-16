@@ -23,8 +23,8 @@ bridge.onUIMode((on) => on ? input.focus() : input.blur());
   game's audio; a page cannot play sound itself), `hostTheme({ v: 1, keyboard, cursor })` (host 0.31.9 —
   your colours for the host's VR keyboard and drawn cursor; see the host's docs/SDK.md "Host theme").
 - **`bridge.on / send / onRaw / pending / onUIMode`**, **`channel<T>(name)`**, **`ready()`**.
-- **Pre-mount replay** — the host buffers any channel payload until someone subscribes, so a
-  payload sent from `ViewDomReady` is never lost to a late React mount.
+- **Pre-mount replay** — host 1.12.1 and the mock keep up to 256 pending messages and 4 MiB of
+  UTF-16 channel and payload text per document. Use `bridge.replayLatest('state')` to coalesce unobserved updates.
 - **Browser mock** — with no host present the SDK installs `window.magelight` itself and a
   floating panel to dispatch payloads / watch sends, so `vite dev` works on the page alone.
   Opt out with `window.__MAGELIGHT_NO_MOCK__ = true` before the SDK loads.

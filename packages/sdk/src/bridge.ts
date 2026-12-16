@@ -55,6 +55,13 @@ export const bridge = {
   pending(channel: string): number {
     return ensureCore().pending(channel);
   },
+  /** Coalesce unobserved state updates. False means the host only supports FIFO replay. */
+  replayLatest(channel: string, on = true): boolean {
+    const page = ensureCore();
+    if (!page.replayLatest) return false;
+    page.replayLatest(channel, on);
+    return true;
+  },
   /** true while this view holds UI mode (cursor up, keyboard to the page) */
   onUIMode(fn: Handler<boolean>): Unsubscribe {
     return ensureCore().on('__uimode', (raw) => fn(raw === '1'));

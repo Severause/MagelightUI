@@ -13,11 +13,41 @@ export interface MockOptions {
   info?: Partial<HostInfo>;
   /** called for every page → host send */
   onSend?: (channel: string, payload: string) => void;
+  /** files `magelight.files` serves, by path relative to Data (`/` separators), as text; none by default */
+  files?: Record<string, string>;
 }
 
 export function installMock(opts: MockOptions = {}): PageCore {
-  const subs: Record<string, Array<(arg: string) => void>> = {};
-  const buf: Record<string, string[]> = {};
+  const subs: Record<string, Array<(arg: string) => void>> = Object.create(null);
+  let queue: Array<{ channel: string; arg: string; size: number }> = [];
+  const latest = new Set<string>();
+  let units = 0;
+  let warned = false;
+  function overflow() {
+    if (!warned) console.warn('[magelight] replay buffer full, dropping messages');
+    warned = true;
+  }
+  function take(channel: string): string[] {
+    const found: string[] = [];
+    queue = queue.filter(m => {
+      if (m.channel !== channel) return true;
+      units -= m.size;
+      found.push(m.arg);
+      return false;
+    });
+    return found;
+  }
+  function buffer(channel: string, arg: string) {
+    const size = channel.length + arg.length;
+    if (size > 2097152) return overflow();
+    if (latest.has(channel)) take(channel);
+    while (queue.length >= 256 || units + size > 2097152) {
+      units -= queue.shift()!.size;
+      overflow();
+    }
+    queue.push({ channel, arg, size });
+    units += size;
+  }
   const sent: Array<{ channel: string; payload: string }> = [];
 
   const info: HostInfo = {
@@ -40,7 +70,7 @@ export function installMock(opts: MockOptions = {}): PageCore {
                     loadStagger: 0, loadOnShow: 0, cursor: 0, cursorTint: 0, rebuildScale: 0, keyboardTheme: 0, prepaint: 0,
                     uiModeCancel: 0, hostThemeReply: 0, tooltips: 0, scriptErrors: 0, pageVisibility: 0, keyboardCode: 0,
                     auxButtons: 0, imeCandidates: 0, gamepad: 0, pageThread: 0, vrGaze: 0, mainMenu: 0,
-                    polledKeys: 0, focusShare: 0, hitTest: 0, pageRoot: 0, loadingScreen: 0, a11y: 0, uiModeView: 0, launcher: 0, mock: 1 },
+                    polledKeys: 0, focusShare: 0, hitTest: 0, pageRoot: 0, loadingScreen: 0, a11y: 0, uiModeView: 0, launcher: 0, readFolders: 1, mock: 1 },
     dev: true,
     runtimeUrl: '',
     ...opts.info,
@@ -55,9 +85,8 @@ export function installMock(opts: MockOptions = {}): PageCore {
     },
     on(channel, fn) {
       (subs[channel] ??= []).push(fn);
-      const b = buf[channel];
-      if (b) {
-        delete buf[channel];
+      const b = take(channel);
+      if (b.length) {
         // Host parity: one throwing handler does not kill the rest of the
         // buffer or propagate into the subscribe call site.
         for (const arg of b) {
@@ -75,11 +104,12 @@ export function installMock(opts: MockOptions = {}): PageCore {
       if (!s) return;
       const i = s.indexOf(fn);
       if (i >= 0) s.splice(i, 1);
+      if (!s.length) delete subs[channel];
     },
     _dispatch(channel, arg) {
       const s = subs[channel];
       if (!s || !s.length) {
-        (buf[channel] ??= []).push(arg);
+        buffer(channel, arg);
         return;
       }
       for (const fn of s) {
@@ -91,7 +121,13 @@ export function installMock(opts: MockOptions = {}): PageCore {
       }
     },
     pending(channel) {
-      return (buf[channel] ?? []).length;
+      return queue.filter(m => m.channel === channel).length;
+    },
+    replayLatest(channel, on = true) {
+      if (!on) { latest.delete(channel); return; }
+      latest.add(channel);
+      const b = take(channel);
+      if (b.length) buffer(channel, b[b.length - 1]!);
     },
     // No VR keyboard or drawn cursor in a browser: record it as a send on the host's channel.
     hostTheme(theme) {
@@ -104,6 +140,52 @@ export function installMock(opts: MockOptions = {}): PageCore {
     sound(name) {
       log(`\u266a sound(${name})`);
     },
+    // magelight.files over opts.files: a path is a file when it is a key, a folder when a key starts with it.
+    files: (() => {
+      const all = opts.files ?? {};
+      const norm = (p: string) => String(p ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+      const clean = (p: string) => String(p ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+      const keys = Object.keys(all).map((k) => ({ key: k, low: norm(k) }));
+      const bytes = (k: string) => new TextEncoder().encode(all[k]).length;
+      const fail = (code: string, message: string) => Promise.reject(Object.assign(new Error(message), { code }));
+      const isDir = (p: string) => keys.some((k) => k.low.startsWith(p ? p + '/' : ''));
+      return {
+        list(p: string) {
+          const d = norm(p);
+          log(`\u{1F4C2} files.list(${d})`);
+          if (keys.some((k) => k.low === d)) return fail('not-a-folder', 'the path names a file');
+          if (!isDir(d)) return fail('not-found', 'no such file or folder');
+          const seen = new Map<string, { name: string; dir: boolean; size: number; modified: number }>();
+          for (const k of keys) {
+            if (!k.low.startsWith(d ? d + '/' : '')) continue;
+            const rest = clean(k.key).split('/').slice(d ? d.split('/').length : 0);
+            const dir = rest.length > 1;
+            const name = rest[0];
+            if (!seen.has(name.toLowerCase()))
+              seen.set(name.toLowerCase(), { name, dir, size: dir ? 0 : bytes(k.key), modified: 0 });
+          }
+          const entries = [...seen.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+          return Promise.resolve({ entries, truncated: false });
+        },
+        stat(p: string) {
+          const d = norm(p);
+          const f = keys.find((k) => k.low === d);
+          if (f) return Promise.resolve({ dir: false, size: bytes(f.key), modified: 0 });
+          return isDir(d) ? Promise.resolve({ dir: true, size: 0, modified: 0 }) : fail('not-found', 'no such file or folder');
+        },
+        read(p: string, o?: { as?: 'text' | 'base64' }) {
+          const d = norm(p);
+          log(`\u{1F4C4} files.read(${d})`);
+          const f = keys.find((k) => k.low === d);
+          if (!f) return isDir(d) ? fail('not-a-file', 'the path names a folder') : fail('not-found', 'no such file or folder');
+          const text = all[f.key];
+          if (o?.as !== 'base64') return Promise.resolve(text);
+          let bin = '';
+          for (const b of new TextEncoder().encode(text)) bin += String.fromCharCode(b);
+          return Promise.resolve(btoa(bin));
+        },
+      };
+    })(),
     // No screen reader in a browser: say what it would have read.
     a11y: {
       announce(text, o) {

@@ -510,7 +510,7 @@ namespace Magelight::VR {
             // Controller state straight from the runtime (the primitive the
             // game's own BSOpenVRControllerDevice polls): legacy mapping
             // Axis0 = stick/pad, Axis1 = trigger (0..1), Axis2 = grip on
-            // Touch/Index; k_EButton_Grip for wands. The engine's ButtonEvent
+            // Touch; k_EButton_Grip for wands and the Index (VRGripCore.h). The engine's ButtonEvent
             // stream for these analog axes is not a usable level source
             // (it gives one click per frame), so the laser does not depend
             // on it — the sink only swallows those events.
@@ -520,8 +520,7 @@ namespace Magelight::VR {
                 polled = true;
                 trig = (st.rAxis[1].x > 0.5f) ||
                        ((st.ulButtonPressed & vr::ButtonMaskFromId(vr::k_EButton_SteamVR_Trigger)) != 0);
-                gripNow = ((st.ulButtonPressed & vr::ButtonMaskFromId(vr::k_EButton_Grip)) != 0) ||
-                          (st.rAxis[2].x > 0.5f);
+                gripNow = ButtonHeld(st, vr::k_EButton_Grip, GripAxisCounts(hand, idx));
                 stickX = st.rAxis[0].x;
                 stickY = st.rAxis[0].y;
             } else {

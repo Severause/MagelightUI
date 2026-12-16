@@ -29,12 +29,16 @@ src/GamepadCore.h           the gamepad layer's rules (1.6.0): who holds the pad
 src/PathTextCore.h          paths as text: every std::string path is UTF-8 (FromUtf8 / ToUtf8, ToFileUrl, what the file system is asked for); never path(std::string) or path::string()
 src/GamepadScript.h         the page core's gamepad helper, window.magelight.gamepad (focus scopes, prompts)
 src/PageThreadCore.h        the page thread's rules (1.7.0): when it may run (Decide), the handoff of page frames to the game thread, OwnedMutex (a faulting page thread gives back its locks)
+src/CursorScaleCore.h       the drawn cursor while a game menu stops the game's own: the learned pixels per mouse count, the takeover, what a page taking the mouse forgets, Magelight.json "cursorScale" (std only)
 src/LowMemoryCore.h         the low-memory guard's rules (1.8.0): what a page needs to open, the guard's floor and hysteresis, the page files' growth, the setting's clamp; the clock a hibernate budget runs from (1.10.0: a view never shown counts from `MlView::paintableAt` unless it prepaints, one such release per frame in `HibernateIdleViews`)
 src/FocusShareCore.h        focus sharing's rules (1.9.0): which view a press moves the keyboard to, when it goes back
 src/HitTestCore.h           content hit testing's rules (1.9.2): which view under the pointer takes it, which pages are asked, the cursor's rule, the page function
 src/PageRootCore.h          page roots (1.9.2): the file system's containment test, the folders AddPageRoot takes, which root a page reads from
+src/MainThreadCore.h        which thread is the game's main thread (1.11.1): the load thread, or the one the engine and the game window both name; the warning when in-game frames never reach it
 src/A11yCore.h              the accessibility channel's rules (1.10.0): which reader messages pass, the per-view rate gate, which views deliver
 src/MagelightLauncher.cpp   the mod list (1.11.0): the host's own page of the views mods listed, the toggle key's open, the hand-over to a picked view
+src/MagelightFiles.cpp      magelight.files (1.12.0): a manifest's readFolders, the page's '__files' requests, the reader thread
+src/ReadFolderCore.h        readFolders' rules: the path rules, which declared folder a request reads, the deny list, base64
 src/LauncherCore.h          the mod list's rules: a title's cleaning and limit, the hide list, the icon kinds, the order, the page's message and its pick, the chord names and rules, what is listed at the main menu (also compiled into cyberpunk/)
 src/A11yScript.h            the page core's accessibility reader, window.magelight.a11y (names, roles, states, live regions, dialogs)
 src/PageCoreScript.h        the page core every host installs: PageCore::Build composes __MAGELIGHT__, window.magelight and the parts a host has the other half of (shared with cyberpunk/)
@@ -68,10 +72,14 @@ tools/stack-test/           MgStackTest (the in-game stack tests, package.ps1 zi
 tools/deferred-test/        the GPU driver on the page thread's deferred context against the immediate context, byte for byte, MSAA, WARP's emulated lists, a View freed while held; then the async path (`--mode async`, contract 4; a `MgGpu_AsyncPurge` halfway, contract 5) against the immediate context, with and without a budget (build.bat)
 tools/bench-test/            what a page costs per frame through MagelightGPU.dll, for comparing two SDK builds: bench.cpp, run.ps1 (both builds, alternating passes), compare.py
 tools/polledkeys-test/      src/PolledKeysCore.h's rule for the key reads a page lets through, its list checks and the manifest's key names (build.bat)
+tools/cursorscale-test/     src/CursorScaleCore.h's learning, takeover and re-entry rules (build.bat)
+tools/vrgrip-test/          src/VRGripCore.h's rule for when a VR controller's grip is held (build.bat)
 tools/lowmemory-test/       src/LowMemoryCore.h's needs, floor, hysteresis, growth room and setting clamp, the video-memory guard, ReleasedMayReload and hibernation's clock (build.bat)
+tools/mainthread-test/      src/MainThreadCore.h's decision and its run of foreign frames (build.bat)
 tools/focusshare-test/      src/FocusShareCore.h's press and settle rules (build.bat)
 tools/hittest-test/         src/HitTestCore.h's walk, cursor, mode and answer rules (build.bat)
 tools/pagecore-test/        src/PageCoreScript.h's Build: what a host with every part gets, what one with none gets, each switch's own part (build.bat)
+tools/readfolder-test/      src/ReadFolderCore.h's path rules, folder match, deny list and base64 (build.bat)
 tools/launcher-test/        src/LauncherCore.h's title, hide, icon, order, message, pick, chord and main-menu rules (build.bat)
 tools/pageroot-test/        src/PageRootCore.h's containment, folder rules and deepest root (build.bat); ingame/ = MgPageRootTest, AddPageRoot in game (-DMG_TEST_PLUGINS=ON, README)
 tools/a11y-test/            src/A11yCore.h's rules, then the page core's reader in Ultralight's WebKit (build.bat); ingame/ = MgA11yTest, a listener that logs every message (-DMG_TEST_PLUGINS=ON, README)
@@ -84,7 +92,9 @@ build.ps1                   build → C:\b\mgl (or MG_BUILD_DIR), stage → <tha
 ## Invariants (each cost a debugging arc — do not regress)
 
 1. **Ultralight lives on ONE thread**: created on the game's main thread (= in-game present
-   thread) after `kPostLoadGame`/`kNewGame` (`s_worldReady`, `s_mainThreadId`); frames from any
+   thread) after `kPostLoadGame`/`kNewGame` (`s_worldReady`, `s_mainThreadId`: the plugin's load thread, corrected at
+   kDataLoaded by `ResolveMainThread` when `Main::threadID` and the game window's thread agree on another, since a
+   plugin loader can run SKSE on a thread of its own); frames from any
    other thread skip all Ultralight work (the gate compares with `s_mainThreadId`, the thread that composites;
    `s_ulThreadId` is the thread that owns Ultralight, the page thread with `pageThread`). Violations fastfail with no crashlog. Since 1.3.0
    the frame work runs on an 8 MB fiber of that thread (`UlFiberMain`, `"ulFiberMB"`; never less, `kMinFiberMb`:

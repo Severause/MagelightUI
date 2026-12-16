@@ -18,6 +18,7 @@
 #include <Ultralight/Ultralight.h>
 
 #include "JsBridgeCore.h"
+#include "PageCoreScript.h"
 
 #include <chrono>
 #include <cstdint>
@@ -570,6 +571,59 @@ static int ToolMain(int argc, char** argv)
         Check(frames > 12 && lines == 14 && lt.find("... " + std::to_string(frames - 12) + " more") != std::string::npos,
               "a deep stack: 12 frames and a count of the rest", std::to_string(frames) + " frames, " + std::to_string(lines) + " lines");
     }
+
+    // The actual page core, with the reader stubbed out. No host or game needed.
+    Load("file:///pages/p1.html");
+    Magelight::PageCore::Desc core;
+    core.viewId = "42";
+    core.identity = "modId:'test'";
+    core.files = true;
+    EvalResult(Magelight::PageCore::Build(core));
+    auto send = [](const std::string& channel, const std::string& text) {
+        auto scope = g_v->LockJSContext();
+        JB::ErrorInfo e;
+        return JB::Dispatch(*scope, channel, text, e) ? std::string() : e.text;
+    };
+    EvalResult("window.values=[];magelight.on('payload',x=>values.push(x))");
+    const std::string payload = std::string("字🙂'\\\n") + '\0' + "end" + '\0';
+    Check(send("payload", payload).empty() && EvalResult("values[0]") == payload, "direct dispatch preserves Unicode and NULs");
+    EvalResult("window.payload=x=>values.push('global:'+x)");
+    Check(send("payload", "ok").empty() && EvalResult("values[1]") == "global:ok", "global shim takes precedence");
+    EvalResult("Object.defineProperty(window,'badGetter',{get(){throw Error('get failed')}})");
+    Check(send("badGetter", "x").find("get failed") != std::string::npos, "a throwing channel getter is reported");
+    EvalResult("for(let i=0;i<3600;++i)magelight._dispatch('tick',String(i))");
+    Check(EvalResult("magelight.pending('tick')") == "256", "unobserved updates are bounded");
+    Check(EvalResult("var tick=[];magelight.on('tick',x=>tick.push(x))();[tick.length,tick[0],tick[255]].join()") ==
+          "256,3344,3599", "FIFO replays newest retained events in order");
+    EvalResult("magelight._dispatch('tick','a');magelight.replayLatest('tick');magelight._dispatch('tick','b')");
+    Check(EvalResult("magelight.pending('tick')") == "1" && EvalResult("magelight.on('tick',x=>tick.push(x))();tick.pop()") == "b",
+          "after unsubscribe a state channel replays only its latest value");
+    EvalResult("magelight._dispatch('a','x'.repeat(1200000));magelight._dispatch('b','y'.repeat(1200000))");
+    Check(EvalResult("magelight.pending('a')+','+magelight.pending('b')") == "0,1", "byte limit spans channels");
+    EvalResult("window.requests=[];window.done=[];window.__mlNative=(id,ch,arg)=>{requests.push(JSON.parse(arg));return true};"
+               "for(let i=0;i<17;i++)magelight.files.read('p').then(x=>done.push(x),e=>done.push(e.code))");
+    Pump();
+    Check(EvalResult("requests.length+':'+done.join()") == "16:busy", "file admission rejects overload locally");
+    const auto reply = EvalResult("JSON.stringify({...requests[0],ok:true,data:'received'})");
+    EvalResult("window.__files=()=>{throw Error('shadowed')};magelight._dispatch=()=>{}");
+    Check(send("__mlFileReply", reply).empty() && send("__mlFileReply", reply).empty(), "deliver completion twice");
+    Pump();
+    Check(EvalResult("done.join()") == "busy,received", "matching file promise settles once");
+    EvalResult("window.__mlNative=()=>false;magelight.files.read('p').catch(e=>done.push(e.code))");
+    Pump();
+    Check(EvalResult("done.join()") == "busy,received,busy", "native admission refusal settles immediately");
+    EvalResult("window.magelight._dispatch=()=>{throw Error('failed dispatch')}");
+    Check(send("other", "x").find("failed dispatch") != std::string::npos, "a throwing dispatch is reported");
+    EvalResult("delete window.magelight._dispatch");
+    Check(!send("other", "x").empty(), "missing dispatch is reported");
+    Load("file:///pages/p2.html");
+    EvalResult(Magelight::PageCore::Build(core));
+    Check(EvalResult("magelight.pending('b')") == "0", "replacing a document also replaces its backlog");
+    EvalResult("window.__mlNative=()=>true;window.completed=0;"
+               "magelight.files.read('next').then(()=>completed++);magelight.on('afterLoad',x=>window.after=x)");
+    Check(send("__mlFileReply", reply).empty() && send("afterLoad", "ok").empty(), "dispatch uses the new document");
+    Pump();
+    Check(EvalResult("completed+':'+after") == "0:ok", "an old reply cannot settle a new document's request");
 
     g_v = nullptr;
     g_r = nullptr;

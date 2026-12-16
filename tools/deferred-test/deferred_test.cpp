@@ -105,6 +105,12 @@ namespace
         return ss.str();
     }
 
+    decltype(&MgGpu_AsyncProfile) g_profile = nullptr;
+    decltype(&MgGpu_AsyncTakePeak) g_takePeak = nullptr;
+    decltype(&MgGpu_RegisterExternalTexture) g_register = nullptr;
+    decltype(&MgGpu_UnregisterExternalTexture) g_unregister = nullptr;
+    decltype(&MgGpu_SetExternalTextureSRV) g_repoint = nullptr;
+
     bool LoadDriver()
     {
         const std::string dll = g_gpuDir + "\\MagelightGPU.dll";
@@ -117,6 +123,13 @@ namespace
                         dll.c_str(), i ? i->contract : 0u, MGGPU_CONTRACT);
             return false;
         }
+        g_profile = reinterpret_cast<decltype(g_profile)>(GetProcAddress(gpu, "MgGpu_AsyncProfile"));
+        g_takePeak = reinterpret_cast<decltype(g_takePeak)>(GetProcAddress(gpu, "MgGpu_AsyncTakePeak"));
+        if (!g_profile || !g_takePeak) return false;
+        g_register = reinterpret_cast<decltype(g_register)>(GetProcAddress(gpu, "MgGpu_RegisterExternalTexture"));
+        g_unregister = reinterpret_cast<decltype(g_unregister)>(GetProcAddress(gpu, "MgGpu_UnregisterExternalTexture"));
+        g_repoint = reinterpret_cast<decltype(g_repoint)>(GetProcAddress(gpu, "MgGpu_SetExternalTextureSRV"));
+        if (!g_register || !g_unregister || !g_repoint) return false;
         g_mgCreate = reinterpret_cast<MgCreateFn>(GetProcAddress(gpu, "MgGpu_Create"));
         g_mgDrv = reinterpret_cast<MgGetDrvFn>(GetProcAddress(gpu, "MgGpu_GetGPUDriver"));
         g_mgHas = reinterpret_cast<MgHasFn>(GetProcAddress(gpu, "MgGpu_HasCommandsPending"));
@@ -173,6 +186,42 @@ namespace
         const int got = g_mgSamples(g_mg, g_msaa);
         std::printf("  MSAA asked %d, got %d\n", g_msaa, got);
         return true;
+    }
+
+    // Exercise the same external image lifetime as the host. A driver must retire its
+    // reference and leave an unknown id after the caller has detached its page.
+    int RunExternal()
+    {
+        const bool async = g_mode == "async";
+        if (g_mode == "thread" && FAILED(g_dev->CreateDeferredContext(0, &g_def))) return 2;
+        if (async) g_mg = g_mgCreateAsync(g_dev, g_imm, 1, &GpuLog);
+        else if (!InitDriver(g_def ? g_def : g_imm)) return 2;
+        if (!g_mg) return 2;
+        const auto drain = [&] { if (async) g_mgDrain(g_mg, 0, 0); };
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = d.Height = 128;
+        d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        for (int i = 0; i < 128; ++i) {
+            ID3D11Texture2D* tex = nullptr;
+            ID3D11ShaderResourceView *a = nullptr, *b = nullptr;
+            if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &tex)) ||
+                FAILED(g_dev->CreateShaderResourceView(tex, nullptr, &a)) ||
+                FAILED(g_dev->CreateShaderResourceView(tex, nullptr, &b))) return 2;
+            const auto id = g_register(g_mg, a);
+            if (!id) return 1;
+            drain();
+            if (g_mgSrv(g_mg, id) != a || !g_repoint(g_mg, id, b)) return 1;
+            drain();
+            if (g_mgSrv(g_mg, id) != b) return 1;
+            g_unregister(g_mg, id);
+            if (async && g_mgSrv(g_mg, id) != b) return 1;
+            drain();
+            if (g_mgSrv(g_mg, id) || a->Release() || b->Release() || tex->Release()) return 1;
+        }
+        std::printf("external: 128 images repointed and retired, no retained references\n");
+        return 0;
     }
 
     bool InitPage(ID3D11DeviceContext* ctx)
@@ -685,11 +734,24 @@ namespace
         if (!g_mg) { std::printf("MgGpu_CreateAsync refused the context\n"); return 2; }
         std::printf("  MSAA asked %d, got %d; budget %.2f ms, %llu bytes\n", g_msaa, g_mgSamples(g_mg, g_msaa), g_budgetMs,
                     static_cast<unsigned long long>(g_budgetBytes));
+        MgGpuAsyncPeak peak{};
+        peak.size = sizeof(peak);
+        if (!g_takePeak(g_mg, &peak) || peak.operation || peak.ms != 0) return 1;
         if (g_case == "upload") {
+            std::uint64_t bytes = 0;
             HANDLE u = CreateThread(nullptr, 0, AsyncUploadThread, nullptr, 0, nullptr);
             if (!u) return 2;
             WaitForSingleObject(u, INFINITE);
             while (g_mgDrain(g_mg, g_budgetMs, g_budgetBytes) < AsyncState().lastQueued) {}
+            peak.size = sizeof(peak) - 1;
+            if (g_takePeak(g_mg, &peak) || g_takePeak(g_mg, nullptr)) return 1;
+            peak.size = sizeof(peak);
+            if (!g_takePeak(g_mg, &peak) || !peak.operation || peak.ms <= 0 || !peak.uploadBytes || peak.commands ||
+                (std::string(peak.operation) != "create texture" && std::string(peak.operation) != "update texture") ||
+                g_profile(g_mg, &bytes) != 0.0 || bytes) {
+                std::printf("FAIL: peak operation size, duration or reset\n");
+                return 1;
+            }
             auto* srv = static_cast<ID3D11ShaderResourceView*>(g_mgSrv(g_mg, g_asyncPacket.textureId));
             return srv && Dump(srv) ? CheckUpload() : 2;
         }
@@ -728,6 +790,12 @@ namespace
         WaitForSingleObject(t, INFINITE);
         if (!g_ready) { std::printf("the page never loaded\n"); return 2; }
         while (drain() < newest.frameId) {}
+        std::uint64_t bytes = 0;
+        if (g_profile(g_mg, &bytes) <= 0 || !g_takePeak(g_mg, &peak) || peak.operation || peak.ms || peak.commands ||
+            peak.uploadBytes) {
+            std::printf("FAIL: legacy and detailed profiling must consume the same interval\n");
+            return 1;
+        }
         const MgGpuAsyncState st = AsyncState();
         std::printf("  frames recorded %llu, run %llu; %llu drains, %llu stopped inside a frame by the budget\n",
                     static_cast<unsigned long long>(st.lastQueued), static_cast<unsigned long long>(st.lastExecuted),
@@ -811,7 +879,7 @@ int main(int argc, char** argv)
                 th.DriverCommandLists, g_msaa, g_case.empty() ? "" : (", case " + g_case).c_str(), g_page.c_str());
     std::fflush(stdout);
     if (!LoadDriver()) return 2;
-    const int r = g_mode == "thread" ? RunThread() : g_mode == "async" ? RunAsync() : RunImmediate();
+    const int r = g_case == "external" ? RunExternal() : g_mode == "thread" ? RunThread() : g_mode == "async" ? RunAsync() : RunImmediate();
     std::fflush(stdout);
     // Ultralight's objects belong to the page thread: leave them, as the host does at exit.
     TerminateProcess(GetCurrentProcess(), static_cast<UINT>(r));
