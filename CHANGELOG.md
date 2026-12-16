@@ -79,7 +79,10 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 | 0.11.0 | — | Sessions / manifest docs |
 | 0.10.0 | — | API v4 (`MagelightApi4`): per-mod registration, texture images, UI mode, events |
 
-## 1.12.5 - Unreleased
+## 1.12.5 - 2026-12-16
+
+The first release since 1.11.0. It also carries the 1.11.1 to 1.12.4 entries below, which were not released
+on their own; a host at 1.12.5 passes every gate they list.
 
 - Slow button presses and releases now report the receiving view ID, whether the
   pointer was captured, and time inside and outside Ultralight's `FireMouseEvent`.
