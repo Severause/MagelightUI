@@ -128,6 +128,8 @@ namespace Magelight::VR {
         std::atomic<bool> gripEdge{ false };
         std::atomic<bool> menuEdge{ false };   // B/Y
         bool gripWasDown = false;              // game thread only: rising-edge latch
+        bool gripButtonDown = false;           // game thread only: the engine's grip button and grip axis levels,
+        bool gripAxisDown = false;             // kept apart because only some controllers' axis is the grip
         bool menuWasDown = false;
         std::atomic<int>  stickY_mil{ 0 };     // -1000..1000
         std::atomic<std::uint64_t> stickTick{ 0 };   // GetTickCount64 of the last stick event (staleness guard)
@@ -163,7 +165,14 @@ namespace Magelight::VR {
     void TickLaser(const PresentedFrame& frame);
 
     // ── Bindings.cpp: controller hotkeys ────────────────────────────────────────
-    bool ButtonHeld(const vr::VRControllerState_t& st, std::uint32_t button);
+    // `gripAxisCounts`: GripAxisCounts of the controller `st` was read from.
+    bool ButtonHeld(const vr::VRControllerState_t& st, std::uint32_t button, bool gripAxisCounts);
+    // Whether this hand's grip axis counts as the grip (VRGripCore.h). Present thread; asks the runtime for the
+    // controller's type every second or so.
+    bool GripAxisCounts(int hand, vr::TrackedDeviceIndex_t idx);
+    // GripAxisCounts' last answer per hand, for the input sink (game thread). The sink's hands are the engine's
+    // primary and secondary, which a left-handed player swaps; both controllers are one type in practice.
+    extern std::atomic<bool> s_gripAxisCounts[2];
     void TickVRHotkeys();
 
 }  // namespace Magelight::VR

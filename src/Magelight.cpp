@@ -130,6 +130,7 @@ namespace Magelight {
     //   "vr": { "enabled": true, "submitViews": true, "mirror": true, "alpha": "straight",
     //            "beam": true, "beamAlpha": 0.55, "cursorScale": 0.012, "cursorDot": true,   // laser-end pointer: a point (0.26.12); false = the arrow art
     //            "suppressRuntimeLaser": true, "aimUseTip": true, "aimPitchDeg": -35,
+    //            "gripAxis": "auto",   // true / false: count the grip's axis as the grip (auto = not on the Index)
     //            "runtimeKeyboard": false, "keyboard": true,
     //            "panelWidth": 1600, "panelHeight": 900,   // fullscreen views in VR (NOT the mirror's aspect)
     //            "panelFollow": false,   // true = panels glide back to centre when you look away
@@ -851,6 +852,8 @@ namespace Magelight {
                     vs.suppressRuntimeLaser = v->get<bool>();
                 if (auto v = it->find("aimUseTip"); v != it->end() && v->is_boolean()) vs.aimUseTip = v->get<bool>();
                 if (auto v = it->find("aimPitchDeg"); v != it->end() && v->is_number()) vs.aimPitchDeg = v->get<float>();
+                if (auto v = it->find("gripAxis"); v != it->end() && v->is_boolean())
+                    vs.gripAxis = v->get<bool>() ? VRGrip::AxisRule::Always : VRGrip::AxisRule::Never;
                 if (auto v = it->find("runtimeKeyboard"); v != it->end() && v->is_boolean())
                     vs.runtimeKeyboard = v->get<bool>();
                 if (auto v = it->find("keyboard"); v != it->end() && v->is_boolean())

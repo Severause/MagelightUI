@@ -20,6 +20,7 @@
 #include <cstdint>
 
 #include "MagelightPresenter.h"
+#include "VRGripCore.h"
 
 struct ID3D11Device;
 struct ID3D11DeviceContext;
@@ -116,6 +117,9 @@ namespace Magelight::VR {
         // controller with no tip component. "raw" = aimUseTip false + 0 deg.
         bool  aimUseTip = true;
         float aimPitchDeg = -35.0f;
+        // Whether the grip's legacy axis counts as the grip beside its button (VRGripCore.h): Auto = on every
+        // controller but the Index.
+        VRGrip::AxisRule gripAxis = VRGrip::AxisRule::Auto;
         // The RUNTIME's virtual keyboard, off by default. Asking SteamVR for
         // one from a SCENE application (which Skyrim is) makes the compositor
         // move INPUT FOCUS away from the game: field 2026-09-03 logged

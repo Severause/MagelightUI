@@ -73,6 +73,7 @@ tools/deferred-test/        the GPU driver on the page thread's deferred context
 tools/bench-test/            what a page costs per frame through MagelightGPU.dll, for comparing two SDK builds: bench.cpp, run.ps1 (both builds, alternating passes), compare.py
 tools/polledkeys-test/      src/PolledKeysCore.h's rule for the key reads a page lets through, its list checks and the manifest's key names (build.bat)
 tools/cursorscale-test/     src/CursorScaleCore.h's learning, takeover and re-entry rules (build.bat)
+tools/vrgrip-test/          src/VRGripCore.h's rule for when a VR controller's grip is held (build.bat)
 tools/lowmemory-test/       src/LowMemoryCore.h's needs, floor, hysteresis, growth room and setting clamp, the video-memory guard, ReleasedMayReload and hibernation's clock (build.bat)
 tools/mainthread-test/      src/MainThreadCore.h's decision and its run of foreign frames (build.bat)
 tools/focusshare-test/      src/FocusShareCore.h's press and settle rules (build.bat)
