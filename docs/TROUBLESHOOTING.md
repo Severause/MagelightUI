@@ -541,7 +541,10 @@ page size of fullscreen views), `keyboard` (`true`: Magelight's own laser keyboa
 fields; since 0.31.9 in the colours of the mod whose page you type into when it gives some: `view N hostTheme` or `view N keyboard theme` in the log; since 1.5.0 laid out for the field's `inputmode`, with edit buttons in its bar), `runtimeKeyboard` (`false`), `beam` (`true`) and `beamAlpha` (0.55) for the laser,
 `cursorScale` (0.012) and `cursorDot` (`true`) for its pointer, `suppressRuntimeLaser` (`true`:
 hide OpenComposite's own menu laser over Magelight pages), `aimUseTip` (`true`) and
-`aimPitchDeg` (-35) for the controller's aim.
+`aimPitchDeg` (-35) for the controller's aim, and `gripAxis` (unset: the grip's analog axis counts
+as the grip beside its button on every controller but the Index, where the axis rises from
+fingers resting on the handle and only a squeeze counts; `true` counts it on every controller,
+`false` on none; the log's `controller type` line says which each hand got).
 
 ## The UI stopped working partway through a session
 

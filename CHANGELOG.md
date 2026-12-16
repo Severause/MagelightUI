@@ -82,6 +82,12 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 
 ### What players notice
 
+- **Index controllers: the grip is a squeeze.** Resting your fingers on an Index controller's handle no longer
+  counts as the grip, so a page is no longer grabbed or recentred when you only shift your hand, and a grip chord
+  needs a real squeeze. With bindings that put the grip's pull on its axis (VRIK's Index bindings do), Magelight
+  read that finger-contact value as the grip. Other controllers are unchanged. `Magelight.json`
+  `"vr": { "gripAxis": true }` brings the old reading back, `false` ignores the axis on every controller, and
+  `Magelight.log` says which each hand uses (`controller type`).
 - **Mods that read files.** A page-only mod can now read files from folders its manifest names, without a program of
   its own running beside the game. `Magelight.log` names each folder a mod reads at load.
   `Magelight.json` `"readFolders": false` turns this off for every mod, `"readFolders": { "deny": ["ModId"] }` for
