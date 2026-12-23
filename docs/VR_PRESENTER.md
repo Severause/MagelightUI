@@ -665,6 +665,29 @@ runtime that does not serve it, or a model with no tip, falls back to the
 fixed local-X pitch, now `vr.aimPitchDeg` (default -35). `vr.aimUseTip: false`
 forces the fallback. The log names which source each hand got.
 
+**1.12.6 — OpenComposite's aim pose.** OpenComposite stubs
+`RenderModelHasComponent` (a dialog on every call), so there the render models
+are never touched and every hand took the fixed -35 deg: on Quest controllers
+under OpenComposite Unleashed that beam points well above the hand. OCU
+publishes what it points its own lasers with: the window property
+`OC_AIM_POSES` holds the address of a struct in its `openvr_api.dll`,
+`{ HmdMatrix34_t matrix[2]; bool valid[2]; }` (`[0]` left, `[1]` right), each
+OpenXR's `/input/aim/pose` with OCU's laser calibration applied: origin at
+the pointer, -Z the way the hand points, which is the ray `IntersectQuad`
+uses, so it is the aim frame as it stands (`src/OcAimCore.h`; OCU's
+`DrvOpenXR/XrBackend.cpp` writes it, PrismaUI's `PrismaVR.cpp` reads it).
+OCU writes it only inside `IVRSystem::GetDeviceToAbsoluteTrackingPose`, in
+the universe that call names (not inside `GetLastPoses`), and sets the
+property from that call too, on the first visible window it finds. So while
+the laser runs the presenter makes that call every frame in the overlays'
+universe (`GetTrackingSpace`) and copies the struct right after; it looks for
+the property on every window of the game, about once a second until found,
+and reads only an address inside `openvr_api.dll`. A hand's pose is used when
+it is marked valid, finite, a rotation, and within 0.5 m of the controller's
+own pose (`OcAim::Check`, `tools/ocaim-test`); otherwise that hand takes the
+fixed pitch for the frame. The log names each change of a hand's source (a
+few per controller). `vr.aimUseTip: false` forces the fixed pitch here too.
+
 **0.19.3 — the runtime keyboard is OFF by default, and here is why.**
 Raising SteamVR's keyboard from a SCENE application (Skyrim is one; keyboard-
 for-overlay is really an overlay-app facility) makes the compositor move

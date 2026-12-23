@@ -79,6 +79,18 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 | 0.11.0 | — | Sessions / manifest docs |
 | 0.10.0 | — | API v4 (`MagelightApi4`): per-mod registration, texture images, UI mode, events |
 
+## 1.12.6 - Unreleased
+
+- **VR on OpenComposite: the laser points where the controller points.** Under OpenComposite Unleashed the laser
+  took a fixed -35 degree tilt from the controller's grip, since OpenComposite does not serve the controller models
+  Magelight takes the aim from on SteamVR, and on Quest controllers it pointed well above the hand. It now points
+  with the aim pose OpenComposite publishes for UI hosts (`OC_AIM_POSES`, the one PrismaUI and OCU's own lasers use),
+  OCU's laser calibration included. A hand OpenComposite gives no usable pose for keeps the fixed tilt
+  (`vr.aimPitchDeg`); `vr.aimUseTip: false` forces it. `Magelight.log` names each hand's aim: `hand 0 aim =
+  OpenComposite aim pose`. SteamVR is unchanged.
+- Offline gate: `tools/ocaim-test` (`src/OcAimCore.h`: the layout against OCU's struct, and the checks a pose passes
+  first: marked valid, finite, a rotation, within 0.5 m of the controller).
+
 ## 1.12.5 - 2026-12-16
 
 The first release since 1.11.0. It also carries the 1.11.1 to 1.12.4 entries below, which were not released

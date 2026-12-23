@@ -113,8 +113,9 @@ namespace Magelight::VR {
         // Aim: prefer the controller's own render-model "tip" component, whose
         // local frame OpenVR defines with -Z out of the surface — the exact
         // ray convention we use, and per-controller correct (Touch, Index and
-        // wands all differ). aimPitchDeg is the FALLBACK for a runtime or
-        // controller with no tip component. "raw" = aimUseTip false + 0 deg.
+        // wands all differ); on OpenComposite, which stubs render models, its
+        // OpenXR aim pose instead (OcAimCore.h). aimPitchDeg is the FALLBACK
+        // where neither is had. "raw" = aimUseTip false + 0 deg.
         bool  aimUseTip = true;
         float aimPitchDeg = -35.0f;
         // Whether the grip's legacy axis counts as the grip beside its button (VRGripCore.h): Auto = on every

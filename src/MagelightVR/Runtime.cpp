@@ -22,6 +22,7 @@ namespace Magelight::VR {
     vr::IVRCompositor* s_compositor = nullptr;
     vr::IVROverlay*    s_overlay = nullptr;    // the CLEAN interface (texture submission works)
     vr::IVRRenderModels* s_renderModels = nullptr;   // optional: the controller "tip" aim frame
+    bool               s_openComposite = false;   // openvr_api.dll is OpenComposite's (its factory exports)
     std::uint32_t      s_initToken = 0;
 
     namespace {
@@ -82,10 +83,11 @@ namespace Magelight::VR {
         // recognisable by the factory exports stock openvr_api.dll never
         // has (HmdSystemFactory, VRSystem, ...), so don't touch render
         // models there at all.
-        const bool openComposite = GetProcAddress(mod, "HmdSystemFactory") != nullptr;
-        if (openComposite) {
+        s_openComposite = GetProcAddress(mod, "HmdSystemFactory") != nullptr;
+        if (s_openComposite) {
             SKSE::log::info("Magelight VR: OpenComposite detected (HmdSystemFactory export) — "
-                            "render-model tip aim skipped (stubbed there); aim uses the fixed pitch");
+                            "render-model tip aim skipped (stubbed there); aim uses OpenComposite's aim poses "
+                            "(OC_AIM_POSES) where it publishes them, else the fixed pitch");
         } else {
             vr::EVRInitError rmErr = vr::VRInitError_None;
             s_renderModels = static_cast<vr::IVRRenderModels*>(
