@@ -98,7 +98,8 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
   closes on the trigger's release included. The hold now goes by the runtime's reading, taken every frame: a
   button from the game's events counts only until the runtime has read the controllers since its press (a B that
   closes a page can exit first), then only while the runtime reads it down too (`src/HeldButtonsCore.h`, offline
-  gate `tools/heldbuttons-test`).
+  gate `tools/heldbuttons-test`). The game's quill also stays hidden while a hold waits: it showed for the hold's
+  length after a B/Y close, since the hold keeps the game's Cursor Menu open after the page has gone.
 - VR: the controls hold's log lines name its buttons. `controls held off until the controller buttons are
   released (runtime: ...; engine: ...)` lists them by half (`runtime`: left and right controller; `engine`: the
   game's primary and secondary hand), and a hold the time limit ends first logs which of them never read as

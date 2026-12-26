@@ -3602,6 +3602,9 @@ namespace Magelight {
     // compared, never read: the hook shows that movie again after UI mode, and the fallback's watchdog warns when it
     // draws again, while a rebuilt Cursor Menu (a new movie, shown) is only hidden again.
     static std::atomic<const void*> s_hiddenCursorMovie{ nullptr };
+    // The controls hold in force after a VR exit (0 = none; see ArmControlsHold). Its focus menu keeps the Cursor Menu
+    // open after UI mode has ended, so the game's cursor stays hidden until the hold ends too.
+    static std::atomic<std::uint32_t> s_heldGen{ 0 };
     // When UI mode last ended (GetTickCount64): MenuSink logs the Cursor Menu, the focus menu and the overlay for
     // three seconds after.
     static std::atomic<std::uint64_t> s_uiModeExitedMs{ 0 };
@@ -3641,7 +3644,8 @@ namespace Magelight {
         if (s_origCursorAdvanceMovie) s_origCursorAdvanceMovie(self, interval, currentTime);
         RE::GFxMovieView* movie = self ? self->uiMovie.get() : nullptr;
         if (!movie) return;
-        if (s_focused.load()) {
+        // During a controls hold too: the closed page is gone, and its focus menu alone would show the quill.
+        if (s_focused.load() || s_heldGen.load() != 0) {
             if (movie->GetVisible()) movie->SetVisible(false);
             const bool stale = s_cursorRootStale.exchange(false);
             if (s_hiddenCursorMovie.exchange(movie) != movie || stale || CursorRootShown(movie))
@@ -4233,7 +4237,7 @@ namespace Magelight {
     // buttons have been up kHeldReleaseSettleMs (FrameWork polls), or kHeldMaxMs at most (a timer that does
     // not depend on FrameWork running). A button resting down from before the page opened, or pressed after
     // the exit, does not count.
-    static std::atomic<std::uint32_t> s_heldGen{ 0 };        // the hold in force; 0 = none
+    // s_heldGen, the hold in force (0 = none), is declared above Hook_CursorAdvanceMovie, which reads it.
     static std::atomic<std::uint32_t> s_heldRuntime{ 0 };    // the VR::HeldButtons it waits for, by half
     static std::atomic<std::uint32_t> s_heldEngine{ 0 };
     static std::atomic<std::uint32_t> s_holdCounter{ 0 };
