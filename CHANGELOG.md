@@ -79,6 +79,32 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
 | 0.11.0 | — | Sessions / manifest docs |
 | 0.10.0 | — | API v4 (`MagelightApi4`): per-mod registration, texture images, UI mode, events |
 
+## 1.12.6 - Unreleased
+
+- **VR on OpenComposite: the laser points where the controller points.** Under OpenComposite Unleashed the laser
+  took a fixed -35 degree tilt from the controller's grip, since OpenComposite does not serve the controller models
+  Magelight takes the aim from on SteamVR, and on Quest controllers it pointed well above the hand. It now points
+  with the aim pose OpenComposite publishes for UI hosts (`OC_AIM_POSES`, the one PrismaUI and OCU's own lasers use),
+  OCU's laser calibration included. A hand OpenComposite gives no usable pose for keeps the fixed tilt
+  (`vr.aimPitchDeg`); `vr.aimUseTip: false` forces it. `Magelight.log` names each hand's aim: `hand 0 aim =
+  OpenComposite aim pose`. SteamVR is unchanged.
+- Offline gate: `tools/ocaim-test` (`src/OcAimCore.h`: the layout against OCU's struct, and the checks a pose passes
+  first: marked valid, finite, a rotation, within 0.5 m of the controller).
+- **VR: a closing page no longer keeps the game's cursor up for 1.5 s.** A page closed with a controller button
+  pressed keeps the focus menu and the suspended controls until that button is up (the controls hold). It took a
+  button as down while either the VR runtime's reading of the controllers or the game's own button events said so.
+  Under OpenComposite Unleashed the game reported the trigger's release only once the paused focus menu had closed,
+  and the hold kept that menu open until it saw the release, so every hold ran to its 1.5 s limit, a click that
+  closes on the trigger's release included. The hold now goes by the runtime's reading, taken every frame: a
+  button from the game's events counts only until the runtime has read the controllers since its press (a B that
+  closes a page can exit first), then only while the runtime reads it down too (`src/HeldButtonsCore.h`, offline
+  gate `tools/heldbuttons-test`). The game's quill also stays hidden while a hold waits: it showed for the hold's
+  length after a B/Y close, since the hold keeps the game's Cursor Menu open after the page has gone.
+- VR: the controls hold's log lines name its buttons. `controls held off until the controller buttons are
+  released (runtime: ...; engine: ...)` lists them by half (`runtime`: left and right controller; `engine`: the
+  game's primary and secondary hand), and a hold the time limit ends first logs which of them never read as
+  released and what was down then (`controls hold still waiting at its time limit for ...`).
+
 ## 1.12.5 - 2026-12-16
 
 The first release since 1.11.0. It also carries the 1.11.1 to 1.12.4 entries below, which were not released

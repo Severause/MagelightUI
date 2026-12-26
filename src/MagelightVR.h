@@ -113,8 +113,9 @@ namespace Magelight::VR {
         // Aim: prefer the controller's own render-model "tip" component, whose
         // local frame OpenVR defines with -Z out of the surface — the exact
         // ray convention we use, and per-controller correct (Touch, Index and
-        // wands all differ). aimPitchDeg is the FALLBACK for a runtime or
-        // controller with no tip component. "raw" = aimUseTip false + 0 deg.
+        // wands all differ); on OpenComposite, which stubs render models, its
+        // OpenXR aim pose instead (OcAimCore.h). aimPitchDeg is the FALLBACK
+        // where neither is had. "raw" = aimUseTip false + 0 deg.
         bool  aimUseTip = true;
         float aimPitchDeg = -35.0f;
         // Whether the grip's legacy axis counts as the grip beside its button (VRGripCore.h): Auto = on every
@@ -226,7 +227,10 @@ namespace Magelight::VR {
     // Controller buttons held: bit hand*6+i for kHeldButtons[i]. `runtime` is OpenVR's state as of the last
     // frame (hand 0 = left controller); `engine` is the trigger, grip and B/Y events the input sink saw (hand
     // 0 = the game's secondary hand, so the two halves can disagree in left-handed mode: compare each with
-    // its own half). Any thread.
+    // its own half). While the runtime reads every controller, an engine bit counts only until the runtime has
+    // read once since its press, then only while the runtime reads that button down too (HeldButtonsCore.h):
+    // the runtime's reading is the hand, the engine's can lag it both ways.
+    // Any thread.
     inline constexpr std::uint32_t kHeldButtons[] = { kVRButtonGrip, kVRButtonTrigger, kVRButtonMenu,
                                                       kVRButtonA, kVRButtonStickClick, kVRButtonTouchpad };
     struct HeldButtons {

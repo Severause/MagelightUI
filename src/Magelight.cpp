@@ -3602,6 +3602,9 @@ namespace Magelight {
     // compared, never read: the hook shows that movie again after UI mode, and the fallback's watchdog warns when it
     // draws again, while a rebuilt Cursor Menu (a new movie, shown) is only hidden again.
     static std::atomic<const void*> s_hiddenCursorMovie{ nullptr };
+    // The controls hold in force after a VR exit (0 = none; see ArmControlsHold). Its focus menu keeps the Cursor Menu
+    // open after UI mode has ended, so the game's cursor stays hidden until the hold ends too.
+    static std::atomic<std::uint32_t> s_heldGen{ 0 };
     // When UI mode last ended (GetTickCount64): MenuSink logs the Cursor Menu, the focus menu and the overlay for
     // three seconds after.
     static std::atomic<std::uint64_t> s_uiModeExitedMs{ 0 };
@@ -3641,7 +3644,8 @@ namespace Magelight {
         if (s_origCursorAdvanceMovie) s_origCursorAdvanceMovie(self, interval, currentTime);
         RE::GFxMovieView* movie = self ? self->uiMovie.get() : nullptr;
         if (!movie) return;
-        if (s_focused.load()) {
+        // During a controls hold too: the closed page is gone, and its focus menu alone would show the quill.
+        if (s_focused.load() || s_heldGen.load() != 0) {
             if (movie->GetVisible()) movie->SetVisible(false);
             const bool stale = s_cursorRootStale.exchange(false);
             if (s_hiddenCursorMovie.exchange(movie) != movie || stale || CursorRootShown(movie))
@@ -4233,7 +4237,7 @@ namespace Magelight {
     // buttons have been up kHeldReleaseSettleMs (FrameWork polls), or kHeldMaxMs at most (a timer that does
     // not depend on FrameWork running). A button resting down from before the page opened, or pressed after
     // the exit, does not count.
-    static std::atomic<std::uint32_t> s_heldGen{ 0 };        // the hold in force; 0 = none
+    // s_heldGen, the hold in force (0 = none), is declared above Hook_CursorAdvanceMovie, which reads it.
     static std::atomic<std::uint32_t> s_heldRuntime{ 0 };    // the VR::HeldButtons it waits for, by half
     static std::atomic<std::uint32_t> s_heldEngine{ 0 };
     static std::atomic<std::uint32_t> s_holdCounter{ 0 };
@@ -4290,6 +4294,42 @@ namespace Magelight {
         return out;
     }
 
+    // A held-button mask by name, for the hold's log lines: bit hand*6+i is VR::kHeldButtons[i]. The runtime half's
+    // hand 0 is the left controller, the engine half's the game's secondary hand.
+    static std::string HeldButtonNames(std::uint32_t mask, bool engine)
+    {
+        static constexpr const char* kNames[] = { "grip", "trigger", "B/Y", "A/X", "stick click", "touchpad" };
+        static_assert(std::size(kNames) == std::size(VR::kHeldButtons));
+        std::string out;
+        for (int hand = 0; hand < 2; ++hand)
+            for (std::size_t i = 0; i < std::size(kNames); ++i) {
+                if (!(mask & (1u << (hand * 6 + i)))) continue;
+                if (!out.empty()) out += ", ";
+                out += engine ? (hand ? "primary " : "secondary ") : (hand ? "right " : "left ");
+                out += kNames[i];
+            }
+        return out.empty() ? std::string("none") : out;
+    }
+
+    static std::string HeldHalves(std::uint32_t runtime, std::uint32_t engine, std::uint32_t pad)
+    {
+        std::string s = fmt::format("runtime: {}; engine: {}", HeldButtonNames(runtime, false), HeldButtonNames(engine, true));
+        if (pad) s += fmt::format("; pad 0x{:X}", pad);
+        return s;
+    }
+
+    // A hold the time limit ends: which of its buttons never read as up, and everything down now. None of them down
+    // means the release poll in GameBookkeeping did not run. Game thread.
+    static void LogHoldTimedOut(std::uint32_t gen)
+    {
+        if (s_heldGen.load() != gen || s_focused.load()) return;
+        const VR::HeldButtons now = VR::HeldButtonsNow();
+        const std::uint32_t pad = s_gamepadHeld.load();
+        SKSE::log::info("Magelight: controls hold still waiting at its time limit for {} (down now: {})",
+            HeldHalves(now.runtime & s_heldRuntime.load(), now.engine & s_heldEngine.load(), pad & s_heldPad.load()),
+            HeldHalves(now.runtime, now.engine, pad));
+    }
+
     // False when the timer cannot start: the caller then exits as usual, never a hold nothing ends.
     static bool ArmControlsHold(const VR::HeldButtons& held, std::uint32_t pad)
     {
@@ -4298,7 +4338,7 @@ namespace Magelight {
         try {
             std::thread([gen]() {
                 std::this_thread::sleep_for(std::chrono::milliseconds(kHeldMaxMs));
-                GameTask::Post([gen]() { EndControlsHold("hold time limit reached", gen); });
+                GameTask::Post([gen]() { LogHoldTimedOut(gen); EndControlsHold("hold time limit reached", gen); });
             }).detach();
         } catch (...) {
             SKSE::log::warn("Magelight: could not start the controls-hold timer; controls restored at once");
@@ -4467,8 +4507,11 @@ namespace Magelight {
                 s_textEntryRaised = false;
             }
         }
-        SKSE::log::info("Magelight: controls {}", on ? "suspended"
-                        : holdForRelease ? "held off until the controller buttons are released" : "restored");
+        if (holdForRelease)
+            SKSE::log::info("Magelight: controls held off until the controller buttons are released ({})",
+                HeldHalves(heldAtExit.runtime, heldAtExit.engine, padAtExit));
+        else
+            SKSE::log::info("Magelight: controls {}", on ? "suspended" : "restored");
         // OpenComposite's own menu laser: its SKSE plugin sets the window
         // property OC_MENU_ACTIVE whenever an engine menu is open (ours
         // counts), and OCU draws a second beam over our panels. Clear it while

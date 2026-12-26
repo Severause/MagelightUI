@@ -220,7 +220,16 @@ up. Whatever we do goes through `GameTask::Post` (section 4). A page closes on
 a button's press, so an exit with a controller button down that was pressed
 while the page was open keeps the focus menu and the suspended controls until
 those buttons have been up 100 ms (1.5 s at most; `EndControlsHold`): otherwise
-the game acts on the button that closed the page.
+the game acts on the button that closed the page. The buttons are the runtime's
+own reading of the controllers (`PollHeldMask`, every frame); a button from the
+input sink's engine events counts only until the runtime has read the
+controllers once since its press (a B that closes a page can exit before that
+read), and after that only while the runtime reads that button down on either
+controller, or while the runtime's reading of every controller is 250 ms old
+(`src/HeldButtonsCore.h`, `tools/heldbuttons-test`). Under OpenComposite Unleashed the game reported the trigger's release
+only once the paused focus menu had closed, about 40 ms after it, while the hold
+kept that menu open until it saw the release: every hold waited out its 1.5 s and
+the game's cursor stayed up that long after each page closed (1.12.6 field log).
 
 **Keyboard/text.** UI mode raises the engine text-entry flag; on VR that is
 precisely the signal that pops OCU's auto keyboard and SteamVR's overlay
@@ -664,6 +673,29 @@ changes or the runtime restarts. `IVRRenderModels` is bound OPTIONALLY — a
 runtime that does not serve it, or a model with no tip, falls back to the
 fixed local-X pitch, now `vr.aimPitchDeg` (default -35). `vr.aimUseTip: false`
 forces the fallback. The log names which source each hand got.
+
+**1.12.6 — OpenComposite's aim pose.** OpenComposite stubs
+`RenderModelHasComponent` (a dialog on every call), so there the render models
+are never touched and every hand took the fixed -35 deg: on Quest controllers
+under OpenComposite Unleashed that beam points well above the hand. OCU
+publishes what it points its own lasers with: the window property
+`OC_AIM_POSES` holds the address of a struct in its `openvr_api.dll`,
+`{ HmdMatrix34_t matrix[2]; bool valid[2]; }` (`[0]` left, `[1]` right), each
+OpenXR's `/input/aim/pose` with OCU's laser calibration applied: origin at
+the pointer, -Z the way the hand points, which is the ray `IntersectQuad`
+uses, so it is the aim frame as it stands (`src/OcAimCore.h`; OCU's
+`DrvOpenXR/XrBackend.cpp` writes it, PrismaUI's `PrismaVR.cpp` reads it).
+OCU writes it only inside `IVRSystem::GetDeviceToAbsoluteTrackingPose`, in
+the universe that call names (not inside `GetLastPoses`), and sets the
+property from that call too, on the first visible window it finds. So while
+the laser runs the presenter makes that call every frame in the overlays'
+universe (`GetTrackingSpace`) and copies the struct right after; it looks for
+the property on every window of the game, about once a second until found,
+and reads only an address inside `openvr_api.dll`. A hand's pose is used when
+it is marked valid, finite, a rotation, and within 0.5 m of the controller's
+own pose (`OcAim::Check`, `tools/ocaim-test`); otherwise that hand takes the
+fixed pitch for the frame. The log names each change of a hand's source (a
+few per controller). `vr.aimUseTip: false` forces the fixed pitch here too.
 
 **0.19.3 — the runtime keyboard is OFF by default, and here is why.**
 Raising SteamVR's keyboard from a SCENE application (Skyrim is one; keyboard-

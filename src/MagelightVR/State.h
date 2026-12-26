@@ -64,6 +64,7 @@ namespace Magelight::VR {
     extern vr::IVRCompositor* s_compositor;
     extern vr::IVROverlay* s_overlay;
     extern vr::IVRRenderModels* s_renderModels;
+    extern bool s_openComposite;
     extern std::uint32_t s_initToken;
     extern GetInitTokenFn s_getInitToken;
     extern ID3D11Device* s_device;
@@ -138,7 +139,8 @@ namespace Magelight::VR {
     extern HandInput s_hands[2];
     extern std::atomic<std::uint32_t> s_runtimeHeldMask;
     extern std::atomic<std::uint64_t> s_runtimePressMs[12];
-    std::uint32_t PollHeldMask();
+    extern std::atomic<std::uint64_t> s_runtimeReadMs;   // GetTickCount64 of the last poll that read every controller
+    std::uint32_t PollHeldMask(bool& complete);
 
     // ── Laser.cpp: aim, hover, beams, the runtime keyboard ──────────────────────
     // Per-hand aim frame cache; see s_aim in Laser.cpp.
@@ -148,6 +150,10 @@ namespace Magelight::VR {
         bool haveTip = false;
         bool resolved = false;
         int  recheck = 0;   // frames until the model name is re-queried
+        // OpenComposite: the aim this hand took last frame (OcAim::Reject, None = its aim pose; -1 = not yet) and
+        // how many changes of it were logged.
+        int  ocSource = -1;
+        int  ocLogged = 0;
     };
 
     extern AimCache s_aim[2];

@@ -154,8 +154,13 @@ unless the page has taken Escape for itself (a dialog closing itself); the page'
 which always closes it; or the host toggle key (PageUp by default), which always leaves UI mode.
 On VR, B or Y leaves it unless the mod bound those buttons itself. On VR the game gets its
 controls back only once the buttons pressed to close the page are released (`controls held off until
-the controller buttons are released`, then `controls restored (...)`, 1.5 s at most), so the
-closing press never reaches the game. Leaving UI mode does not hide
+the controller buttons are released (runtime: ...; engine: ...)`, then `controls restored (...)`, 1.5 s at most), so the
+closing press never reaches the game. The brackets name the buttons it waits for: `runtime` as the VR runtime reports
+them (left and right controller), `engine` as the game's input events did (its primary and secondary hand). A hold
+the time limit ends says first which of them never read as released (`controls hold still waiting at its time
+limit for ...`) and what was down then; none of them down there means the release check did not run. An `engine`
+button counts until the VR runtime has read the controllers once since its press, then only while the runtime
+reads that button down too: the game's own events can report a release late while a menu pauses it. Leaving UI mode does not hide
 a page by itself (a mod may want it visible, HUD-style); a hotkey close does hide. If controls
 stay suspended after a crash-to-menu, load again: the host resets UI mode on every load.
 Leaving UI mode turns back on only the controls entering it turned off: a control another mod had
@@ -584,8 +589,10 @@ tuned by `followAngleDeg` 45, `followMinDeg` 80 and `followDistM` 0.5), `panelDi
 page size of fullscreen views), `keyboard` (`true`: Magelight's own laser keyboard for text
 fields; since 0.31.9 in the colours of the mod whose page you type into when it gives some: `view N hostTheme` or `view N keyboard theme` in the log; since 1.5.0 laid out for the field's `inputmode`, with edit buttons in its bar), `runtimeKeyboard` (`false`), `beam` (`true`) and `beamAlpha` (0.55) for the laser,
 `cursorScale` (0.012) and `cursorDot` (`true`) for its pointer, `suppressRuntimeLaser` (`true`:
-hide OpenComposite's own menu laser over Magelight pages), `aimUseTip` (`true`) and
-`aimPitchDeg` (-35) for the controller's aim, and `gripAxis` (unset: the grip's analog axis counts
+hide OpenComposite's own menu laser over Magelight pages), `aimUseTip` (`true`: the runtime's own aim for each
+controller, its render-model tip on SteamVR and, from 1.12.6, OpenComposite Unleashed's aim pose there) and
+`aimPitchDeg` (-35: the tilt used where neither is had) for the controller's aim (the log's `hand N aim =` lines
+say which each hand got), and `gripAxis` (unset: the grip's analog axis counts
 as the grip beside its button on every controller but the Index, where the axis rises from
 fingers resting on the handle and only a squeeze counts; `true` counts it on every controller,
 `false` on none; the log's `controller type` line says which each hand got).

@@ -4,6 +4,8 @@
 
 #include "State.h"
 
+#include "../OcAimCore.h"
+
 namespace Magelight::VR {
 
     // ── Laser (present thread) ──────────────────────────────────────────────
@@ -45,9 +47,14 @@ namespace Magelight::VR {
     // device (the component is static; the model name changes only if the
     // controller does) and cached. Fallback when a runtime serves no render
     // models or the model has no tip: the fixed local-X pitch below.
+    // OpenComposite stubs the render-model calls, but publishes the OpenXR
+    // aim pose of each hand (OcAimCore.h): there that is the frame, and the
+    // fixed pitch only covers a hand it gives no usable pose for.
     AimCache s_aim[2];
 
     namespace {
+        bool OpenCompositeAimWanted() { return s_openComposite && s_settings.aimUseTip; }
+
         void ResolveAim(int hand, vr::TrackedDeviceIndex_t idx, const vr::VRControllerState_t& st)
         {
             if (!s_system) return;
@@ -71,8 +78,9 @@ namespace Magelight::VR {
             a.resolved = true;
             a.recheck = 90;
             if (model.empty() || !s_renderModels || !s_settings.aimUseTip) {
-                SKSE::log::info("Magelight VR: hand {} aim = fixed pitch {:.1f} deg (model '{}')",
-                    hand, s_settings.aimPitchDeg, model);
+                if (!OpenCompositeAimWanted())   // there NoteOpenCompositeAim names the aim each hand takes
+                    SKSE::log::info("Magelight VR: hand {} aim = fixed pitch {:.1f} deg (model '{}')",
+                        hand, s_settings.aimPitchDeg, model);
                 return;
             }
             if (!s_renderModels->RenderModelHasComponent(model.c_str(), vr::k_pch_Controller_Component_Tip)) {
@@ -91,6 +99,75 @@ namespace Magelight::VR {
                 SKSE::log::info("Magelight VR: hand {} tip state unavailable for '{}' — fixed pitch {:.1f} deg",
                     hand, model, s_settings.aimPitchDeg);
             }
+        }
+
+        static_assert(sizeof(OcAim::Mat34) == sizeof(vr::HmdMatrix34_t), "OcAim::Mat34 is vr::HmdMatrix34_t's layout");
+
+        const OcAim::Poses* s_ocAim = nullptr;   // OpenComposite's own copy, inside its openvr_api.dll
+        bool s_ocAimRefused = false;             // the property named memory outside that DLL: never read
+        int  s_ocAimSearchIn = 0;                // frames until the game's windows are searched again
+        vr::TrackedDevicePose_t s_ocPoseCall[vr::k_unMaxTrackedDeviceCount];   // the refresh call's own output, unused
+
+        BOOL CALLBACK FindOcAimWindow(HWND hwnd, LPARAM out)
+        {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(hwnd, &pid);
+            if (pid != GetCurrentProcessId()) return TRUE;
+            if (HANDLE h = GetPropW(hwnd, L"OC_AIM_POSES")) { *reinterpret_cast<HANDLE*>(out) = h; return FALSE; }
+            return TRUE;
+        }
+
+        // This frame's aim poses from OpenComposite, false while it publishes none. OCU writes them only inside
+        // GetDeviceToAbsoluteTrackingPose, in the universe that call names, and sets the property from there too, so
+        // the call is made here every frame in the overlays' own universe and the copy is taken right after it.
+        bool ReadOpenCompositeAim(OcAim::Poses& out)
+        {
+            if (!OpenCompositeAimWanted() || s_ocAimRefused || !s_system || !s_compositor) return false;
+            s_system->GetDeviceToAbsoluteTrackingPose(s_compositor->GetTrackingSpace(), 0.0f, s_ocPoseCall,
+                                                      vr::k_unMaxTrackedDeviceCount);
+            if (!s_ocAim) {
+                // The property goes on the first visible window OCU finds, not always the swap chain's, so every
+                // window of the game is asked; about once a second until one has it.
+                if (s_ocAimSearchIn > 0) { --s_ocAimSearchIn; return false; }
+                s_ocAimSearchIn = 90;
+                HANDLE found = nullptr;
+                EnumWindows(FindOcAimWindow, reinterpret_cast<LPARAM>(&found));
+                if (!found) return false;
+                // Only OpenComposite's own struct is read: an address outside its DLL is another publisher's.
+                HMODULE owner = nullptr;
+                const HMODULE runtime = GetModuleHandleA("openvr_api.dll");
+                if (!runtime ||
+                    !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                        static_cast<LPCWSTR>(found), &owner) ||
+                    owner != runtime) {
+                    s_ocAimRefused = true;
+                    SKSE::log::warn("Magelight VR: OC_AIM_POSES names memory outside openvr_api.dll — not read; "
+                                    "aim uses the fixed pitch");
+                    return false;
+                }
+                s_ocAim = static_cast<const OcAim::Poses*>(found);
+                SKSE::log::info("Magelight VR: OpenComposite publishes its aim poses (OC_AIM_POSES) — the laser points with them");
+            }
+            std::memcpy(&out, s_ocAim, sizeof(out));
+            return true;
+        }
+
+        // Logs the aim a hand takes under OpenComposite when it changes, a few times per controller.
+        void NoteOpenCompositeAim(int hand, OcAim::Reject why)
+        {
+            AimCache& a = s_aim[hand];
+            const int source = static_cast<int>(why);
+            if (a.ocSource == source) return;
+            a.ocSource = source;
+            constexpr int kMaxLogged = 6;
+            if (a.ocLogged >= kMaxLogged) return;
+            if (why == OcAim::Reject::None)
+                SKSE::log::info("Magelight VR: hand {} aim = OpenComposite aim pose (model '{}')", hand, a.model);
+            else
+                SKSE::log::info("Magelight VR: hand {} aim = fixed pitch {:.1f} deg (model '{}'; OpenComposite aim pose {})",
+                    hand, s_settings.aimPitchDeg, a.model, OcAim::RejectName(why));
+            if (++a.ocLogged == kMaxLogged)
+                SKSE::log::info("Magelight VR: hand {} aim changed {} times; later changes are not logged", hand, kMaxLogged);
         }
 
         vr::HmdMatrix34_t ApplyLocalPitch(const vr::HmdMatrix34_t& m, float deg)
@@ -492,6 +569,9 @@ namespace Magelight::VR {
                 it->second.world = MatMul(hmd.mDeviceToAbsoluteTracking, HeadRelative(it->second.placement));
         }
 
+        OcAim::Poses ocAim{};
+        const bool haveOcAim = ReadOpenCompositeAim(ocAim);
+
         for (int hand = 0; hand < 2; ++hand) {
             const auto role = (hand == 1) ? vr::TrackedControllerRole_RightHand
                                           : vr::TrackedControllerRole_LeftHand;
@@ -529,12 +609,22 @@ namespace Magelight::VR {
                     SKSE::log::warn("Magelight VR: GetControllerState failed for hand {} (device {}) — falling back to engine levels", hand, idx);
             }
             // Aim frame: the render-model tip where the controller has one,
-            // the fixed pitch otherwise. Resolved once per device.
+            // OpenComposite's aim pose there, the fixed pitch otherwise. The
+            // tip is resolved once per device; the aim pose is this frame's.
             ResolveAim(hand, idx, st);
-            const vr::HmdMatrix34_t ctrl =
-                s_aim[hand].haveTip
-                    ? MatMul(ctrlPose.mDeviceToAbsoluteTracking, s_aim[hand].tip)
-                    : ApplyLocalPitch(ctrlPose.mDeviceToAbsoluteTracking, s_settings.aimPitchDeg);
+            vr::HmdMatrix34_t ctrl;
+            if (s_aim[hand].haveTip) {
+                ctrl = MatMul(ctrlPose.mDeviceToAbsoluteTracking, s_aim[hand].tip);
+            } else if (OpenCompositeAimWanted()) {
+                const auto& g = ctrlPose.mDeviceToAbsoluteTracking;
+                const float handPos[3] = { g.m[0][3], g.m[1][3], g.m[2][3] };
+                const OcAim::Reject why = haveOcAim ? OcAim::Check(ocAim, hand, handPos) : OcAim::Reject::Absent;
+                NoteOpenCompositeAim(hand, why);
+                if (why == OcAim::Reject::None) std::memcpy(&ctrl, &ocAim.matrix[hand], sizeof(ctrl));
+                else ctrl = ApplyLocalPitch(g, s_settings.aimPitchDeg);
+            } else {
+                ctrl = ApplyLocalPitch(ctrlPose.mDeviceToAbsoluteTracking, s_settings.aimPitchDeg);
+            }
 
             // Grip rising edge, acted on after the hit test below. A grip
             // already held when UI mode opened is NOT an edge — it is the
