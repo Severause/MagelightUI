@@ -35,6 +35,7 @@ src/FocusShareCore.h        focus sharing's rules (1.9.0): which view a press mo
 src/HitTestCore.h           content hit testing's rules (1.9.2): which view under the pointer takes it, which pages are asked, the cursor's rule, the page function
 src/PageRootCore.h          page roots (1.9.2): the file system's containment test, the folders AddPageRoot takes, which root a page reads from
 src/MainThreadCore.h        which thread is the game's main thread (1.11.1): the load thread, or the one the engine and the game window both name; the warning when in-game frames never reach it
+src/HeldButtonsCore.h       which buttons a VR controls hold waits for (1.12.6): the engine half against the runtime's reading (std only)
 src/OcAimCore.h             OpenComposite Unleashed's aim poses (1.12.6): the OC_AIM_POSES layout and the checks before the VR laser points with one (std only)
 src/A11yCore.h              the accessibility channel's rules (1.10.0): which reader messages pass, the per-view rate gate, which views deliver
 src/MagelightLauncher.cpp   the mod list (1.11.0): the host's own page of the views mods listed, the toggle key's open, the hand-over to a picked view
@@ -75,6 +76,7 @@ tools/bench-test/            what a page costs per frame through MagelightGPU.dl
 tools/polledkeys-test/      src/PolledKeysCore.h's rule for the key reads a page lets through, its list checks and the manifest's key names (build.bat)
 tools/cursorscale-test/     src/CursorScaleCore.h's learning, takeover and re-entry rules (build.bat)
 tools/vrgrip-test/          src/VRGripCore.h's rule for when a VR controller's grip is held (build.bat)
+tools/heldbuttons-test/     src/HeldButtonsCore.h's rule: a late engine release, a press the runtime has not read, either hand (build.bat)
 tools/ocaim-test/           src/OcAimCore.h's layout against OCU's struct and its pose checks (build.bat)
 tools/lowmemory-test/       src/LowMemoryCore.h's needs, floor, hysteresis, growth room and setting clamp, the video-memory guard, ReleasedMayReload and hibernation's clock (build.bat)
 tools/mainthread-test/      src/MainThreadCore.h's decision and its run of foreign frames (build.bat)

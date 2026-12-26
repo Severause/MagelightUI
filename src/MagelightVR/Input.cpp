@@ -4,6 +4,8 @@
 
 #include "State.h"
 
+#include "../HeldButtonsCore.h"
+
 namespace Magelight::VR {
 
     // ── Input edges (game thread writes, present thread reads) ──────────────
@@ -86,7 +88,8 @@ namespace Magelight::VR {
         for (int hand = 0; hand < 2; ++hand) {
             const auto role = (hand == 1) ? vr::TrackedControllerRole_RightHand : vr::TrackedControllerRole_LeftHand;
             const vr::TrackedDeviceIndex_t idx = s_system->GetTrackedDeviceIndexForControllerRole(role);
-            if (idx == vr::k_unTrackedDeviceIndexInvalid || idx >= vr::k_unMaxTrackedDeviceCount) continue;
+            // A hand with no controller is not read: the engine half still covers it (HeldButtonsCore.h).
+            if (idx == vr::k_unTrackedDeviceIndexInvalid || idx >= vr::k_unMaxTrackedDeviceCount) { complete = false; continue; }
             vr::VRControllerState_t st{};
             if (!s_system->GetControllerState(idx, &st, sizeof(st))) { complete = false; continue; }
             const bool gripAxis = GripAxisCounts(hand, idx);
@@ -97,20 +100,20 @@ namespace Magelight::VR {
     }
 
     namespace {
-        // The runtime's reading is the controllers themselves, read every frame; the engine's events can lag the
-        // hand. Under OpenComposite the game reported a trigger's release only once the paused focus menu had
-        // closed, which the controls hold keeps open until the release: every hold ran to its limit. So the
-        // engine half counts only while the runtime has not read every controller for a moment.
-        bool RuntimeHeldLive()
+        // The engine bits that count while the runtime reads the controllers: HeldButtonsCore.h has the rule.
+        std::uint32_t EngineHalf(std::uint32_t engine)
         {
-            const std::uint64_t at = s_runtimeReadMs.load();
-            return at && GetTickCount64() - at <= 250;
+            const std::uint64_t readAt = s_runtimeReadMs.load();
+            std::uint64_t pressMs[HeldButtonsCore::kBits];
+            for (int i = 0; i < HeldButtonsCore::kBits; ++i) pressMs[i] = s_enginePressMs[i].load();
+            return HeldButtonsCore::EngineCounts(engine, pressMs, s_runtimeHeldMask.load(), readAt,
+                                                 HeldButtonsCore::RuntimeLive(readAt, GetTickCount64()));
         }
     }
 
     HeldButtons HeldButtonsNow()
     {
-        return { s_runtimeHeldMask.load(), RuntimeHeldLive() ? 0u : s_engineHeldMask.load() };
+        return { s_runtimeHeldMask.load(), EngineHalf(s_engineHeldMask.load()) };
     }
 
     HeldButtons HeldButtonsPressedSince(std::uint64_t sinceTickMs)
@@ -122,7 +125,7 @@ namespace Magelight::VR {
             return out;
         };
         return { since(s_runtimeHeldMask.load(), s_runtimePressMs),
-                 RuntimeHeldLive() ? 0u : since(s_engineHeldMask.load(), s_enginePressMs) };
+                 EngineHalf(since(s_engineHeldMask.load(), s_enginePressMs)) };
     }
 
 }  // namespace Magelight::VR

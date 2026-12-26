@@ -158,9 +158,9 @@ the controller buttons are released (runtime: ...; engine: ...)`, then `controls
 closing press never reaches the game. The brackets name the buttons it waits for: `runtime` as the VR runtime reports
 them (left and right controller), `engine` as the game's input events did (its primary and secondary hand). A hold
 the time limit ends says first which of them never read as released (`controls hold still waiting at its time
-limit for ...`) and what was down then; none of them down there means the release check did not run. The `engine`
-half counts only while the VR runtime has not read the controllers for a moment: the game's own events can report
-a release late while a menu pauses it. Leaving UI mode does not hide
+limit for ...`) and what was down then; none of them down there means the release check did not run. An `engine`
+button counts until the VR runtime has read the controllers once since its press, then only while the runtime
+reads that button down too: the game's own events can report a release late while a menu pauses it. Leaving UI mode does not hide
 a page by itself (a mod may want it visible, HUD-style); a hotkey close does hide. If controls
 stay suspended after a crash-to-menu, load again: the host resets UI mode on every load.
 Leaving UI mode turns back on only the controls entering it turned off: a control another mod had

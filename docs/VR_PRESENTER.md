@@ -221,9 +221,12 @@ a button's press, so an exit with a controller button down that was pressed
 while the page was open keeps the focus menu and the suspended controls until
 those buttons have been up 100 ms (1.5 s at most; `EndControlsHold`): otherwise
 the game acts on the button that closed the page. The buttons are the runtime's
-own reading of the controllers (`PollHeldMask`, every frame); the input sink's
-engine events count only while that reading has not covered every controller
-for 250 ms. Under OpenComposite Unleashed the game reported the trigger's release
+own reading of the controllers (`PollHeldMask`, every frame); a button from the
+input sink's engine events counts only until the runtime has read the
+controllers once since its press (a B that closes a page can exit before that
+read), and after that only while the runtime reads that button down on either
+controller, or while the runtime's reading of every controller is 250 ms old
+(`src/HeldButtonsCore.h`, `tools/heldbuttons-test`). Under OpenComposite Unleashed the game reported the trigger's release
 only once the paused focus menu had closed, about 40 ms after it, while the hold
 kept that menu open until it saw the release: every hold waited out its 1.5 s and
 the game's cursor stayed up that long after each page closed (1.12.6 field log).

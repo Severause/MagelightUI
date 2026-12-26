@@ -95,8 +95,10 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
   button as down while either the VR runtime's reading of the controllers or the game's own button events said so.
   Under OpenComposite Unleashed the game reported the trigger's release only once the paused focus menu had closed,
   and the hold kept that menu open until it saw the release, so every hold ran to its 1.5 s limit, a click that
-  closes on the trigger's release included. The hold now goes by the runtime's reading, taken every frame; the
-  game's events count only while that reading is missing.
+  closes on the trigger's release included. The hold now goes by the runtime's reading, taken every frame: a
+  button from the game's events counts only until the runtime has read the controllers since its press (a B that
+  closes a page can exit first), then only while the runtime reads it down too (`src/HeldButtonsCore.h`, offline
+  gate `tools/heldbuttons-test`).
 - VR: the controls hold's log lines name its buttons. `controls held off until the controller buttons are
   released (runtime: ...; engine: ...)` lists them by half (`runtime`: left and right controller; `engine`: the
   game's primary and secondary hand), and a hold the time limit ends first logs which of them never read as
