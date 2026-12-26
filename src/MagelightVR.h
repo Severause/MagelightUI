@@ -227,7 +227,9 @@ namespace Magelight::VR {
     // Controller buttons held: bit hand*6+i for kHeldButtons[i]. `runtime` is OpenVR's state as of the last
     // frame (hand 0 = left controller); `engine` is the trigger, grip and B/Y events the input sink saw (hand
     // 0 = the game's secondary hand, so the two halves can disagree in left-handed mode: compare each with
-    // its own half). Any thread.
+    // its own half). While the runtime has read every controller in the last 250 ms the engine half is empty:
+    // the runtime's reading is the hand, the engine's can lag it while a menu pauses the game.
+    // Any thread.
     inline constexpr std::uint32_t kHeldButtons[] = { kVRButtonGrip, kVRButtonTrigger, kVRButtonMenu,
                                                       kVRButtonA, kVRButtonStickClick, kVRButtonTouchpad };
     struct HeldButtons {

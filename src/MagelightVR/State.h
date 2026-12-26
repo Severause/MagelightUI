@@ -139,7 +139,8 @@ namespace Magelight::VR {
     extern HandInput s_hands[2];
     extern std::atomic<std::uint32_t> s_runtimeHeldMask;
     extern std::atomic<std::uint64_t> s_runtimePressMs[12];
-    std::uint32_t PollHeldMask();
+    extern std::atomic<std::uint64_t> s_runtimeReadMs;   // GetTickCount64 of the last poll that read every controller
+    std::uint32_t PollHeldMask(bool& complete);
 
     // ── Laser.cpp: aim, hover, beams, the runtime keyboard ──────────────────────
     // Per-hand aim frame cache; see s_aim in Laser.cpp.

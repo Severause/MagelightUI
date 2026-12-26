@@ -114,10 +114,12 @@ namespace Magelight::VR {
         }
         if (GetState() != State::Live) { s_runtimeHeldMask.store(0); return; }
         {
-            const std::uint32_t mask = PollHeldMask();
+            bool complete = false;
+            const std::uint32_t mask = PollHeldMask(complete);
             const std::uint32_t pressed = mask & ~s_runtimeHeldMask.exchange(mask);
+            const std::uint64_t now = GetTickCount64();
+            if (complete) s_runtimeReadMs.store(now);
             if (pressed) {
-                const std::uint64_t now = GetTickCount64();
                 for (int i = 0; i < 12; ++i)
                     if (pressed & (1u << i)) s_runtimePressMs[i].store(now);
             }

@@ -220,7 +220,13 @@ up. Whatever we do goes through `GameTask::Post` (section 4). A page closes on
 a button's press, so an exit with a controller button down that was pressed
 while the page was open keeps the focus menu and the suspended controls until
 those buttons have been up 100 ms (1.5 s at most; `EndControlsHold`): otherwise
-the game acts on the button that closed the page.
+the game acts on the button that closed the page. The buttons are the runtime's
+own reading of the controllers (`PollHeldMask`, every frame); the input sink's
+engine events count only while that reading has not covered every controller
+for 250 ms. Under OpenComposite Unleashed the game reported the trigger's release
+only once the paused focus menu had closed, about 40 ms after it, while the hold
+kept that menu open until it saw the release: every hold waited out its 1.5 s and
+the game's cursor stayed up that long after each page closed (1.12.6 field log).
 
 **Keyboard/text.** UI mode raises the engine text-entry flag; on VR that is
 precisely the signal that pops OCU's auto keyboard and SteamVR's overlay
