@@ -90,6 +90,12 @@ The **"added in"** column is the version to put in `minHost` (manifest) /
   OpenComposite aim pose`. SteamVR is unchanged.
 - Offline gate: `tools/ocaim-test` (`src/OcAimCore.h`: the layout against OCU's struct, and the checks a pose passes
   first: marked valid, finite, a rotation, within 0.5 m of the controller).
+- VR: the log names the buttons a closing page's controls hold waits for. `controls held off until the controller
+  buttons are released` now lists them by half (`runtime`: the VR runtime's controller state, left and right;
+  `engine`: the game's input events, primary and secondary hand), and a hold the 1.5 s limit ends first logs which
+  of them never read as released and everything down at that moment (`controls hold still waiting at its time limit
+  for ...`). On OpenComposite every such hold ran to its limit, so the closing page's game cursor stayed up 1.5 s;
+  these lines show which button keeps it there. Nothing else about the hold changes.
 
 ## 1.12.5 - 2026-12-16
 

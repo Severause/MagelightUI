@@ -154,8 +154,11 @@ unless the page has taken Escape for itself (a dialog closing itself); the page'
 which always closes it; or the host toggle key (PageUp by default), which always leaves UI mode.
 On VR, B or Y leaves it unless the mod bound those buttons itself. On VR the game gets its
 controls back only once the buttons pressed to close the page are released (`controls held off until
-the controller buttons are released`, then `controls restored (...)`, 1.5 s at most), so the
-closing press never reaches the game. Leaving UI mode does not hide
+the controller buttons are released (runtime: ...; engine: ...)`, then `controls restored (...)`, 1.5 s at most), so the
+closing press never reaches the game. The brackets name the buttons it waits for: `runtime` as the VR runtime reports
+them (left and right controller), `engine` as the game's input events did (its primary and secondary hand). A hold
+the time limit ends says first which of them never read as released (`controls hold still waiting at its time
+limit for ...`) and what was down then; none of them down there means the release check did not run. Leaving UI mode does not hide
 a page by itself (a mod may want it visible, HUD-style); a hotkey close does hide. If controls
 stay suspended after a crash-to-menu, load again: the host resets UI mode on every load.
 Leaving UI mode turns back on only the controls entering it turned off: a control another mod had
